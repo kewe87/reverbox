@@ -1,0 +1,349 @@
+#!/bin/busybox.static sh
+# The rescue system's init: PID 1 of the image in boot_b (p11) of an Echo 2nd gen (docs/rescue-radar.md,
+# tools/build-rescue.py). No update ever writes that partition.
+#
+# The unlock's loader starts recovery (p12, TECHO5's own boot image) only while the bootloader message in MISC
+# asks for it, and clears the message as it does. With this system installed the message is written by a start
+# that has become healthy (rootfs/etc/techo5/boot.sh) and by nothing before it. So every start of p12 that
+# hangs, panics or loses power on the way comes here next.
+#
+# Here techo5-rescue decides: back to p12 (it counts how often in MISC, TECHO5-RETURN), after putting the last
+# good boot image back when a new one was on trial, or stay and serve the rescue page. If that program is
+# missing or keeps dying there is still a shell: on the network with SSH, and, on the 3.18 kernel, on the USB
+# console (the Linux 6.1 kernel has no gadget for one).
+#
+# Either kernel runs this file (tools/build-rescue.py, --linux-61).
+#
+# Nothing here needs the system partitions, the store or userdata. Each is used where it mounts, and what a
+# missing one would have given is all that goes with it.
+BB=/bin/busybox.static
+
+MISC=/dev/mmcblk0p8
+P11=/dev/mmcblk0p11 # this system's own, only read
+P12=/dev/mmcblk0p12
+STORE=/dev/mmcblk0p15 # cache: the slot store, /techo5 on it
+DATA=/dev/mmcblk0p16  # userdata: the known Wi-Fi, SSH keys, logs
+S=/store/techo5
+RESCUE=/usr/local/bin/techo5-rescue
+FW=/usr/share/techo5/firmware # the unit's own, put in by build-rescue.py
+
+TRIES_BLOCK=14  # TECHO5-TRIES, p12's count (tools/linux/init)
+RETURN_BLOCK=15 # TECHO5-RETURN, techo5-rescue's count
+# This system's own part of MISC: its breadcrumbs, away from p12's, which say how far the start that led here
+# got; and what it was doing that can bring the kernel down (tried).
+CRUMB_BLOCK=384
+MOUNT_BLOCK=383
+
+exec > /dev/kmsg 2>&1
+
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+# What Linux 6.1 kept of the start before is here, for the log the rescue page hands out. 3.18 has /proc/last_kmsg.
+$BB mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+$BB mount -t tmpfs -o mode=0755 tmpfs /dev
+# /dev/null first, by hand, as in tools/linux/init: a redirect into one that isn't there makes a plain file.
+$BB mknod -m 666 /dev/null c 1 3
+$BB mkdir -p /dev/pts /run /tmp /data /store
+$BB mount -t devpts devpts /dev/pts
+$BB mount -t tmpfs -o mode=0755 tmpfs /run
+$BB mount -t tmpfs tmpfs /tmp
+for p in $MISC $P11 $P12 $STORE $DATA; do $BB mknod -m 600 $p b 179 ${p##*p} 2>/dev/null; done
+$BB mdev -s
+echo 7 4 1 7 > /proc/sys/kernel/printk
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+
+# put_block <block> <text>: one 512-byte block of MISC, on the flash before anything else happens.
+put_block() {
+	printf '%s\n' "$2" | $BB dd of=$MISC bs=512 seek=$1 count=1 conv=notrunc,sync 2>/dev/null
+	$BB sync
+}
+get_block() { $BB dd if=$MISC bs=512 skip=$1 count=1 2>/dev/null | $BB tr -d '\000'; }
+
+CRUMB=0
+crumb() {
+	echo "techo5-rescue init: $*"
+	[ $CRUMB -lt 32 ] || return 0
+	put_block $((CRUMB_BLOCK + CRUMB)) "TECHO5-RESCUE $(printf %02d $CRUMB) $*"
+	CRUMB=$((CRUMB + 1))
+}
+
+# The first breadcrumb proves that this system starts on this unit, and which image it was, by the id in p11's header:
+# its SHA-1 and what tools/install-rescue.py put behind that, new each time it writes one. The one further down that
+# says "back to p12" names it too. That program lets p12 count on this system only once both are there.
+ID=$($BB dd if=$P11 bs=1 skip=576 count=32 2>/dev/null | $BB od -An -v -tx1 | $BB tr -d ' \n')
+crumb "image $ID started: $($BB uname -r), last p12 start: $(get_block $TRIES_BLOCK | $BB head -n 1)"
+
+# p12 gave up because no start was ever healthy. As long as it finds its words again it takes this system for one that
+# does not start (NO_P11 in tools/linux/init). The count itself, at which the unit stays here, is techo5-rescue's.
+case "$(get_block $RETURN_BLOCK)" in
+"TECHO5-RETURN 4 not healthy"*) put_block $RETURN_BLOCK "TECHO5-RETURN 4 rescue" ;;
+esac
+
+# A filesystem broken badly enough can panic the kernel as it is mounted, and so can the Wi-Fi as it is used, and this
+# is the system that has to come up regardless. So what is about to be done is noted first (tried <name> <count>), and
+# what never got past that twice in a row is left out once (the Wi-Fi in two steps: wifi_guarded). Each has a count of
+# its own: that the store went well says nothing about userdata. A healthy start of p12 clears them all (boot.sh).
+set -- $(get_block $MOUNT_BLOCK | $BB sed -n 's/^TECHO5-MOUNT store \([0-9]\) userdata \([0-9]\) wifi \([0-9]\)$/\1 \2 \3/p')
+tried_store=${1:-0} tried_userdata=${2:-0} tried_wifi=${3:-0}
+tried() {
+	eval "tried_$1=$2"
+	put_block $MOUNT_BLOCK "TECHO5-MOUNT store $tried_store userdata $tried_userdata wifi $tried_wifi"
+}
+# mount_guarded <name> <device> <dir> <options>...: mounts it, trying the options in turn.
+mount_guarded() {
+	local name=$1 dev=$2 dir=$3 n o
+	shift 3
+	eval "n=\$tried_$name"
+	if [ "$n" -ge 2 ]; then
+		tried $name 0
+		crumb "$name left out: the last $n starts ended while mounting it"
+		return 1
+	fi
+	tried $name $((n + 1))
+	for o in "$@"; do
+		if $BB mount -t ext4 -o $o $dev $dir 2>/dev/null; then
+			tried $name 0
+			return 0
+		fi
+	done
+	tried $name 0
+	crumb "$name would not mount"
+	return 1
+}
+
+# The store is what decides below, so it is checked first, as a slot checks userdata (lib/techo5-fsck.sh): at most
+# 90 seconds, or twice that when it has to be repaired.
+say() { crumb "$*"; }
+[ ! -r /lib/techo5-fsck.sh ] || . /lib/techo5-fsck.sh
+if type t5_fsck_dev > /dev/null 2>&1; then t5_fsck_dev $STORE; fi
+mount_guarded store $STORE /store noatime
+
+# --- A root shell over USB, as in tools/linux/init.
+usb_console() {
+	local g=/sys/class/android_usb/android0 sn i=0
+	[ -d $g ] || { crumb "no android_usb gadget in sysfs"; return 1; }
+	echo 1 > /sys/devices/platform/mt_usb/cmode 2>/dev/null
+	echo 0 > $g/enable 2>/dev/null
+	echo 18d1 > $g/idVendor 2>/dev/null
+	echo 4ee7 > $g/idProduct 2>/dev/null
+	echo "Echo 2" > $g/iManufacturer 2>/dev/null
+	echo "Rescue Mode" > $g/iProduct 2>/dev/null
+	sn=$($BB sed -n 's/.*androidboot.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+	[ -n "$sn" ] && echo "$sn" > $g/iSerial 2>/dev/null
+	echo 1 > $g/f_acm/instances 2>/dev/null
+	echo acm > $g/functions 2>/dev/null || { crumb "gadget will not take the acm function"; return 1; }
+	echo 02 > $g/bDeviceClass 2>/dev/null
+	echo 1 > $g/enable 2>/dev/null || { crumb "gadget will not enable"; return 1; }
+	while [ $i -lt 20 ] && [ ! -e /dev/ttyGS0 ]; do $BB mdev -s; $BB sleep 1; i=$((i + 1)); done
+	[ -e /dev/ttyGS0 ] || $BB mknod -m 600 /dev/ttyGS0 c 247 0 2>/dev/null
+	[ -e /dev/ttyGS0 ] || { crumb "no /dev/ttyGS0"; return 1; }
+}
+usb_shell() {
+	(
+		while true; do
+			$BB sh -l < /dev/ttyGS0 > /dev/ttyGS0 2>&1
+			$BB sleep 2
+		done
+	) &
+}
+# On the test start (rootfs/etc/techo5/boot.sh, rescue_probe) this system shows itself on USB before it goes back, so
+# that tools/install-dot.py, whose cable is still on the unit, can see that it started: half a minute at most, and less
+# once the installer has looked (/run/rescue-seen). Before the breadcrumb that says it went back, so that a start that
+# dies here does not count as passed.
+show_test() {
+	local i=0
+	usb_console || return 0
+	usb_shell
+	while [ $i -lt 30 ] && [ ! -e /run/rescue-seen ]; do $BB sleep 1; i=$((i + 1)); done
+	$BB sleep 2 # for the answer to get out
+}
+# What the installer tells this system from the firmware in p12 by.
+: > /run/rescue-system
+TEST=
+case "$(get_block $RETURN_BLOCK)" in "TECHO5-RETURN 0 test"*) TEST=1 ;; esac
+
+# --- Back to p12, or stay? The program's answer is its exit code: 0 back (it has written the message), 10 stay,
+# anything else a failure, which stays too. Exit code 0 is believed only once the message can be read back from
+# the flash itself: without it the loader would start this system again, and that would never end.
+back_to_p12() {
+	$BB sync
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+	[ "$($BB dd if=$MISC bs=32 count=1 2>/dev/null | $BB tr -d '\000')" = boot-recovery ]
+}
+
+if [ -x $RESCUE ]; then
+	$BB timeout -s KILL 180 $RESCUE decide --misc $MISC --store $S --p12 $P12
+	rc=$?
+	if [ $rc -eq 0 ]; then
+		if back_to_p12; then
+			[ -z "$TEST" ] || show_test
+			crumb "back to p12 from image $ID ($(get_block $RETURN_BLOCK | $BB head -n 1))"
+			$BB umount /store 2>/dev/null
+			$BB sync
+			$BB reboot -f
+			# Not reached; and never on into the rescue below while the reboot is under way.
+			while :; do $BB sleep 60; done
+		fi
+		crumb "the bootloader message did not stay in MISC; staying in rescue"
+	elif [ $rc -eq 10 ]; then
+		crumb "staying in rescue ($(get_block $RETURN_BLOCK | $BB head -n 1))"
+	else
+		crumb "techo5-rescue decide failed ($rc); staying in rescue"
+	fi
+else
+	crumb "no $RESCUE in this image; staying in rescue"
+fi
+
+# --- Rescue. Whoever sends the unit back to p12 from here gives it a fresh start: p12's own count of failed
+# starts would otherwise still be full, and p12 would hand the unit straight back.
+put_block $TRIES_BLOCK "TECHO5-TRIES 0 rescue"
+cat > /sbin/techo5-retry <<EOF
+#!/bin/busybox.static sh
+# Back to the firmware in p12 from a shell of the rescue system, with both counts of failed starts cleared.
+printf 'TECHO5-RETURN 0 retry\n' | $BB dd of=$MISC bs=512 seek=$RETURN_BLOCK count=1 conv=notrunc,sync 2>/dev/null
+printf 'TECHO5-TRIES 0 retry\n' | $BB dd of=$MISC bs=512 seek=$TRIES_BLOCK count=1 conv=notrunc,sync 2>/dev/null
+$BB sync
+printf boot-recovery | $BB dd of=$MISC bs=32 count=1 conv=notrunc,sync 2>/dev/null
+$BB sync
+echo "restarting into p12"
+$BB reboot -f
+EOF
+chmod 755 /sbin/techo5-retry
+
+# commit=60 to spare the eMMC, as the slots mount it (rootfs/etc/techo5/boot.sh), and without if it is refused.
+# A userdata that can only be read (the kernel mounts a damaged one so) still has the network and the keys. But a log
+# there would keep whatever writes it from starting, so the logs then go to /tmp.
+LOGDIR=/tmp
+writable() { $BB touch "$1/.writable" 2>/dev/null && $BB rm -f "$1/.writable"; }
+if mount_guarded userdata $DATA /data noatime,commit=60 noatime; then
+	$BB mkdir -p /data/techo5-linux 2>/dev/null
+	if writable /data/techo5-linux; then LOGDIR=/data/techo5-linux; else crumb "userdata can only be read"; fi
+	# The rescue network's password, where the running system can show it to the owner. It is this image's, so
+	# it is put back when userdata was wiped.
+	if [ -s /etc/techo5/rescue-password ] && $BB mkdir -p /data/misc/echolocal &&
+		! $BB cmp -s /etc/techo5/rescue-password /data/misc/echolocal/rescue-password; then
+		(umask 077; $BB cp /etc/techo5/rescue-password /data/misc/echolocal/rescue-password.new) &&
+			$BB mv -f /data/misc/echolocal/rescue-password.new /data/misc/echolocal/rescue-password
+	fi
+fi
+LOG=$LOGDIR/rescue.log
+[ "$($BB stat -c %s $LOG 2>/dev/null || echo 0)" -lt 262144 ] || $BB mv -f $LOG $LOG.1
+$BB touch $LOG && $BB chmod 600 $LOG
+
+if usb_console; then
+	usb_shell
+	crumb "root shell on the USB console"
+fi
+
+# --- Wi-Fi: the chip, brought up as in tools/linux/init, with the firmware this image carries. The kernel reads
+# it from paths compiled into it.
+wifi_chip() {
+	local f i=0
+	[ -s $FW/WIFI_RAM_CODE_8163 ] && [ -s $FW/WMT_SOC.cfg ] || { crumb "no Wi-Fi firmware in this image"; return 1; }
+	$BB rm -rf /system /vendor /etc/firmware 2>/dev/null
+	$BB mkdir -p /system/vendor /lib/firmware
+	$BB ln -sfn $FW /system/vendor/firmware
+	$BB ln -sfn /system/vendor /vendor
+	$BB ln -sfn $FW /etc/firmware
+	for f in $FW/*; do [ -e /lib/firmware/${f##*/} ] || $BB ln -s $f /lib/firmware/; done
+	# It stays running: the driver asks again after a chip reset, and blocks until answered.
+	/usr/local/bin/wmtup -patches $FW/ -power >> $LOGDIR/wmtup.log 2>&1 &
+	while [ $i -lt 45 ] && [ ! -e /sys/class/net/wlan0 ]; do $BB sleep 1; i=$((i + 1)); done
+	[ -e /sys/class/net/wlan0 ] || { crumb "no wlan0 after ${i}s"; return 1; }
+	crumb "wlan0 after ${i}s"
+}
+# What crashes the kernel can also be the unit's own network as it opens, minutes later, or the first phone on it. So
+# a start counts until the rescue page has run for ten minutes (wifi_calm), and after two that never got there the next
+# one uses only a network the unit knows. techo5-rescue opens its own by writing to the driver's node, and without that
+# it goes on trying the known ones. After a third there is no Wi-Fi at all, and the start after that tries everything
+# again. Pulling the plug within those minutes counts the same: nothing here can tell the two apart.
+wifi_guarded() {
+	if [ "$tried_wifi" -ge 3 ]; then
+		crumb "Wi-Fi left out: the last $tried_wifi starts ended soon after it came up; the next start tries it again"
+		tried wifi 0
+		return 1
+	fi
+	tried wifi $((tried_wifi + 1))
+	wifi_chip
+	[ "$tried_wifi" -eq 3 ] || return 0
+	$BB rm -f /dev/wmtWifi
+	crumb "no network of its own, only a known one: the last 2 starts ended soon after the Wi-Fi came up"
+}
+CALM=
+wifi_calm() {
+	[ -z "$CALM" ] || kill $CALM 2>/dev/null
+	CALM=
+	[ "$tried_wifi" -ne 0 ] || return 0
+	(
+		$BB sleep 600
+		tried wifi 0
+	) &
+	CALM=$!
+}
+
+# SSH, keys only, with the keys and the host key the slots use (tools/linux/init's rescue_ssh). It listens
+# before there is a network, so it is there on whichever one comes up. No key, no server.
+rescue_ssh() {
+	local keys=/data/misc/echolocal/ssh hostkeys=/data/techo5-linux/dropbear
+	[ -s $keys/authorized_keys ] || keys=/data/techo5-linux/ssh
+	[ -x /usr/sbin/dropbear ] && [ -s $keys/authorized_keys ] || { crumb "no SSH key on the unit, so no SSH"; return 0; }
+	[ $LOGDIR != /tmp ] || [ -s $hostkeys/dropbear_ed25519_host_key ] || hostkeys=/tmp/dropbear # none, and none can be made there
+	$BB mkdir -p $hostkeys /root
+	$BB chmod 700 $hostkeys /root
+	[ -s $hostkeys/dropbear_ed25519_host_key ] ||
+		/usr/bin/dropbearkey -t ed25519 -f $hostkeys/dropbear_ed25519_host_key > /dev/null 2>&1
+	$BB ln -sfn $keys /root/.ssh
+	/usr/sbin/dropbear -s -p 22 -r $hostkeys/dropbear_ed25519_host_key >> $LOGDIR/dropbear.log 2>&1 &&
+		crumb "ssh on port 22"
+}
+
+# Inbound closed except what the unit serves (techo5-firewall), and here, on Wi-Fi, the rescue page and the DHCP
+# and DNS of the rescue network.
+if /usr/local/sbin/techo5-firewall > /dev/null 2>&1; then
+	iptables-legacy -A INPUT -i wlan0 -p tcp --dport 80 -j ACCEPT
+	iptables-legacy -A INPUT -i wlan0 -p udp --dport 67 -j ACCEPT
+	iptables-legacy -A INPUT -i wlan0 -p udp --dport 53 -j ACCEPT
+	iptables-legacy -A INPUT -i wlan0 -p tcp --dport 53 -j ACCEPT
+	crumb "firewall up"
+else
+	crumb "firewall not applied"
+fi
+$BB ip link set lo up 2>/dev/null
+wifi_guarded
+rescue_ssh
+
+# --- The rescue page. Started again when it dies; one that dies five times without having run for ten minutes
+# in between is given up for the shell below.
+up() { $BB cut -d. -f1 /proc/uptime; }
+fails=0
+while [ -x $RESCUE ] && [ $fails -lt 5 ]; do
+	from=$(up)
+	writable ${LOG%/*} || LOG=/tmp/rescue.log # it can become so while this runs
+	crumb "starting techo5-rescue"
+	wifi_calm
+	$RESCUE serve --root / >> $LOG 2>&1
+	rc=$?
+	[ $(($(up) - from)) -lt 600 ] || fails=0
+	fails=$((fails + 1))
+	crumb "techo5-rescue ended ($rc), $fails of 5"
+	$BB sleep 3
+done
+
+# --- The shell: the network this unit knows, joined by the script the slots use, and SSH and the USB console from
+# above. Without userdata that script knows no network, except the copy kept in the store.
+crumb "rescue shell: techo5-retry goes back to p12"
+$BB killall hostapd dnsmasq udhcpc wpa_supplicant 2>/dev/null
+if [ ! -d /data/techo5-linux ] && [ -s $S/rescue-wifi.conf ]; then
+	(umask 077; $BB cp $S/rescue-wifi.conf /run/wpa_supplicant.conf)
+fi
+wifi_calm
+while true; do
+	if [ -e /sys/class/net/wlan0 ] && ! $BB ifconfig wlan0 2>/dev/null | $BB grep -q 'inet addr:'; then
+		IP=$(/usr/local/sbin/techo5-net restart 2>/tmp/net.err)
+		# Not the reason in MISC or a log that may be shared: it can name the network.
+		[ -n "$IP" ] && crumb "on the network"
+	fi
+	$BB sleep 60
+done

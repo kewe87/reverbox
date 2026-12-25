@@ -1,0 +1,58 @@
+#!/bin/sh
+# reverbox-rescue-now [--check | --image]: restart into the rescue system in boot_b (docs/rescue.md), and stay there.
+# The file keeps its old name, techo5-rescue-now, with reverbox-rescue-now as a link to it: the boot image of a unit
+# installed before 2026.12.1 takes a root filesystem without that file for an older one (tools/linux/init).
+#
+# --check only says, by its exit code, whether this unit has the rescue system. Without it nothing here may
+# happen: with an empty bootloader message such a unit would start Fire OS. The rule is tools/linux/init's:
+# the mark in boot_b's header and the file its installer leaves in the store last, and the header alone when
+# there is no store. --image says whether boot_b holds one at all, counted on yet or not.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+MISC=/dev/mmcblk0p8
+P11=/dev/mmcblk0p11
+S=/store/techo5
+die() { echo "reverbox-rescue-now: $*" >&2; exit 1; }
+
+image() {
+	[ -b $P11 ] || mknod -m 600 $P11 b 179 11 2>/dev/null
+	[ "$(dd if=$P11 bs=8 count=1 2>/dev/null | tr -d '\000')" = 'ANDROID!' ] || return 1
+	[ "$(dd if=$P11 bs=1 skip=48 count=16 2>/dev/null | tr -d '\000')" = TECHO5-RESCUE-1 ]
+}
+installed() {
+	image || return 1
+	[ -e $S/rescue-fixed ] || ! grep -q ' /store ' /proc/mounts
+}
+
+case "$1" in
+--check) installed; exit $? ;;
+--image) image; exit $? ;;
+"") ;;
+*) die "usage: reverbox-rescue-now [--check | --image]" ;;
+esac
+installed || die "this unit has no rescue system in boot_b; nothing was changed"
+[ -b $MISC ] || mknod -m 600 $MISC b 179 8 2>/dev/null
+
+# From here on this start no longer reports itself healthy (etc/techo5/boot.sh), which would ask for Reverbox
+# again. Then the count at which the rescue system stays, and only once that is there the empty message.
+mkdir -p /run/techo5
+: > /run/techo5/rescue-now
+printf 'TECHO5-RETURN 99 asked for\n' | dd of=$MISC bs=512 seek=15 count=1 conv=notrunc,sync 2>/dev/null
+sync
+case "$(dd if=$MISC bs=512 skip=15 count=1 2>/dev/null | tr -d '\000')" in
+"TECHO5-RETURN 99 "*) ;;
+*)
+	rm -f /run/techo5/rescue-now
+	die "the request could not be written to MISC; not restarting"
+	;;
+esac
+dd if=/dev/zero of=$MISC bs=32 count=1 conv=notrunc 2>/dev/null
+[ -d /data/techo5-linux ] && echo recovery > /data/techo5-linux/restart-reason 2>/dev/null
+sync
+echo "reverbox-rescue-now: restarting into the rescue system"
+# In order through init, so that both filesystems are left clean for the rescue system; and the hard way if
+# that does not come through.
+reboot
+sleep 45
+reboot -f

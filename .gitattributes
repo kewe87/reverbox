@@ -1,0 +1,15 @@
+# Shell scripts and everything that lands on the device must stay LF whatever
+# the checkout platform does; the rest follows the platform.
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+tools/linux/** text eol=lf
+# The init scripts of earlier boot images, which the tests run on the modelled unit.
+tools/testdata/** text eol=lf
+# NOTICE and LICENSE are copied into the images (usr/share/licenses/reverbox).
+NOTICE text eol=lf
+LICENSE text eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.tflite binary
+*.wav binary

@@ -1,0 +1,255 @@
+# Building Reverbox yourself
+
+Most installs don't need any of this: `tools/install.py` and Home Assistant's update card use the signed
+releases. This page is for changing the daemon, the kernel or the root filesystem.
+
+## 1. Set up your computer
+
+Everything is Go, Python 3 and bash. The kernel and bluez-alsa build on Linux.
+
+**Linux** (Ubuntu 24.04 or Debian; other distributions have the same packages under similar names):
+
+```
+sudo apt install git python3 build-essential bc bison flex libssl-dev curl xz-utils bzip2 pkgconf
+```
+
+and Go 1.26 or later from [go.dev/dl](https://go.dev/dl/) (distribution packages are often older).
+
+**Windows:** install [Git for Windows](https://git-scm.com/download/win) (Git Bash runs the `.sh`
+scripts), [Go](https://go.dev/dl/) and [Python 3](https://www.python.org/downloads/). For the kernel
+and bluez-alsa, install WSL with Ubuntu (`wsl --install -d Ubuntu`) and the Linux packages above inside
+it. On Windows, type `python` where this page says `python3`.
+
+**macOS:** `xcode-select --install` (git, bash, Python 3), then `brew install go`. Everything but the
+kernel and bluez-alsa builds on macOS; for those two, use a Linux machine or virtual machine, or the
+release's kernel and root filesystem.
+
+Get the code. The daemon lives in TECHO5 (Reverbox builds it from the `radar-fw` branch of its fork), so both
+repositories go side by side:
+
+```
+git clone -b radar-fw https://github.com/kewe87/techo5
+git clone https://github.com/kewe87/reverbox
+cd reverbox
+```
+
+## 2. Fetch the inputs
+
+```
+python3 ../techo5/tools/fetch-inputs.py --device dot --dot . --out inputs
+```
+
+That fills `inputs/` (git-ignored) with Alpine's base image, `busybox.static`, the wake word models, and
+the packages in [tools/linux/packages-rescue.txt](../tools/linux/packages-rescue.txt) (`apks-dot/`: the
+rescue environment's Wi-Fi, SSH and firewall), [tools/linux/packages-bt.txt](../tools/linux/packages-bt.txt)
+(`apks-bt-dot/`: BlueZ, bluez-alsa's libraries and codecs),
+[tools/linux/packages-rootfs.txt](../tools/linux/packages-rootfs.txt) (`apks-rootfs-dot/`: what only the
+running system needs, which the boot image is too small to carry) and
+[tools/linux/packages-hotspot.txt](../tools/linux/packages-hotspot.txt) (`apks-hotspot-dot/`: the sign-in
+hotspot's dnsmasq).
+
+No firmware is an input: each unit adopts its own from its Fire OS system partition into the slot store
+on first boot (`tools/linux/rootfs/etc/techo5/boot.sh`).
+
+## 3. The daemon and tools
+
+In bash (Linux, macOS, or Git Bash on Windows):
+
+```
+export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0
+L=github.com/HuskerMinion/techo5/echod/internal/layout
+(cd ../techo5/echod && go build -tags dot -trimpath -ldflags "-s -w -X '$L.Product=Reverbox'" \
+  -o ../../reverbox/bin/reverbox-echod-arm ./cmd/echod)
+go build -o bin/wmtup ./cmd/wmtup
+unset GOOS GOARCH GOARM CGO_ENABLED
+```
+
+`layout.Product` is the name the daemon gives itself; without it, it says TECHO5.
+
+The root filesystem carries no `btbridge` of its own: echod is it too (TECHO5's `echod/cmd/internal/multicall`),
+and `build-rootfs.py` makes `/usr/local/bin/btbridge` a hard link to `/usr/local/bin/echod`, stopping when the
+daemon does not carry it. It also leaves out what the packages bring that nothing on the unit uses
+(`DROP_UNUSED`: `eapol_test`, `btmon`, the GObject introspection files and a few libraries no program loads),
+makes `/bin/busybox` a hard link to the static busybox, and reads the tarball back to check that every library a
+program needs is in it (`tools/linux/elfdeps.py`).
+
+The vendor-wake helpers (`pryon_stream` and `vendorwake-exec`, installed at `/usr/local/lib/techo5/`) are built
+in TECHO5 with the Android NDK (`NDK=/path/to/ndk bash ../techo5/tools/vendorwake/build.sh`), writing to
+`../techo5/tools/vendorwake/out/`; `build-rootfs.py` looks in `bin/` and there (and runs `build.sh` on Linux when
+they are missing, failing if the NDK is absent).
+
+AirPlay 2 comes from TECHO5's `tools/linux/build-shairport-sync.sh` (Linux or WSL, with zig), which writes
+`bin/techo5-shairport-sync-arm` and `bin/techo5-nqptp-arm` there. Copy them into this repository's `bin/` as
+`techo5-shairport-sync` and `techo5-nqptp`; without them the image has the classic AirPlay receiver only, and
+`tools/release.ps1` refuses to publish it.
+
+## 4. The kernel (Linux)
+
+Reverbox's kernel is Linux 6.1, based on LibreEcho's ([hardware.md](hardware.md#linux-61-the-default)). It needs
+the Arm GNU Toolchain (`arm-none-linux-gnueabihf`) on PATH:
+
+```
+bash tools/linux/build-kernel-61.sh       # -> build/kernel-61/reverbox-kernel-61.zImage-dtb
+bash tools/linux/build-kernel-61.sh --source-only --source-tarball build/kernel-61/reverbox-kernel-61-source.tar.xz  # its source, which release.ps1 ships beside it
+```
+
+[Rescue Mode](rescue.md) runs on the same kernel; there is none to build for it.
+
+To build from a tree of our own kernel fork instead, give a repository (URL or local clone) and a full
+commit id, `--source REPO --commit ID`, or set `KERNEL_SOURCE` and `KERNEL_COMMIT`. That commit is built as
+it is, with its own `arch/arm/configs/reverbox_radar.config`.
+
+The script names the builder `kewe87@reverbox` in the kernel, with a fixed build number and the date of the
+commit that is built, so the same source gives the same image; `KBUILD_BUILD_USER`, `KBUILD_BUILD_HOST`,
+`KBUILD_BUILD_VERSION` and `KBUILD_BUILD_TIMESTAMP` override them.
+
+`--source-tarball FILE` writes the kernel's complete corresponding source, for a release to carry beside the
+binary; `--tree DIR`, run from the tarball's own `reverbox/` copy of the script, builds it again (the README in
+the tarball has the command).
+
+## 5. bluez-alsa (Linux)
+
+Alpine's `bluealsa` crashes at start-up on the Echo. [tools/linux/build-bluealsa.sh](../tools/linux/build-bluealsa.sh)
+builds 4.3.1 the way Alpine does, plus the upstream fix, from checksummed downloads:
+
+```
+bash tools/linux/build-bluealsa.sh        # -> build/bluealsa/bluealsa
+```
+
+Skipping steps 4 and 5? Take the release's kernel (the installer's default), and its bluez-alsa out of
+the release's root filesystem (`usr/bin/bluealsa` in `reverbox-rootfs-<version>.tar.gz`).
+
+## 6. The root filesystem
+
+```
+python3 tools/linux/build-rootfs.py --daemon bin/reverbox-echod-arm --release v0.0.0-test --out build/rootfs.tar.gz
+```
+
+[mkrootfs.py](../tools/linux/mkrootfs.py) unpacks the Alpine base and the packages, adds the binaries
+and [tools/linux/rootfs](../tools/linux/rootfs), and writes the tarball with root ownership. It needs no
+root, QEMU or Linux.
+
+AirPlay 2 is in the image only if `bin/` has its programs, `bin/techo5-shairport-sync` and `bin/techo5-nqptp`.
+Without them the script says so and builds the image without it.
+
+## 7. Install your build
+
+On a unit in TWRP or rooted Fire OS, the installer takes your files in place of the release's:
+
+```
+python3 tools/install.py --serial <serial> --rootfs build/rootfs.tar.gz --kernel build/kernel-61/reverbox-kernel-61.zImage-dtb --dry-run
+python3 tools/install.py --serial <serial> --rootfs build/rootfs.tar.gz --kernel build/kernel-61/reverbox-kernel-61.zImage-dtb
+```
+
+On a unit already running Reverbox (SSH switched on in Home Assistant, with a key):
+
+- a new kernel: `python3 tools/update-boot.py --serial <serial> --address <address> --kernel build/kernel-61/reverbox-kernel-61.zImage-dtb`;
+- a new daemon, until the next reboot:
+  `scp bin/reverbox-echod-arm root@<address>:/run/echod-test` then
+  `ssh root@<address> 'mount --bind /run/echod-test /usr/local/bin/echod && killall echod'`. It goes in
+  `/run`, root's alone and not capped, rather than `/tmp`, which is bounded at 32 MB, less than a daemon,
+  and which anyone on the device can write to.
+
+## Your own builds from a custom update server
+
+A daemon built with a custom update server asks that server for updates before this repository's
+releases (TECHO5's `echod/internal/update/custom.go`): a fleet controller, for example, that hands your
+units builds of your own. Its public key and address are stamped in at build time, and the server's
+manifest is believed only with that key's signature, as a release's is with the release key's:
+
+```
+export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0
+U=github.com/HuskerMinion/techo5/echod/internal/update
+L=github.com/HuskerMinion/techo5/echod/internal/layout
+(cd ../techo5/echod && go build -tags dot -trimpath \
+  -ldflags "-s -w -X '$U.customKey=<base64 ed25519 public key>' -X '$U.customURL=http://<server>:<port>' \
+    -X '$L.Product=Reverbox' -X '$L.Version=v2026.12.1.1-custom.1'" \
+  -o ../../reverbox/bin/reverbox-echod-arm ./cmd/echod)
+unset GOOS GOARCH GOARM CGO_ENABLED
+```
+
+Stamp the version, and stamp the same one as the manifest's `version` and in `--release` below. A
+daemon built without it reports `v0.0.0-dev`, so the server's build always looks newer than the one
+running: with automatic updates on, the unit installs the whole root filesystem again and reboots every
+night.
+
+A unit installs a whole root filesystem rather than a daemon, so put yours in the release's own one instead of
+building the image:
+
+```
+python3 tools/repack-rootfs.py --base reverbox-rootfs-v2026.12.1.tar.gz --echod bin/reverbox-echod-arm \
+  --release "reverbox v2026.12.1.1-custom.1" --out build/reverbox-rootfs-v2026.12.1.1-custom.1.tar.gz
+```
+
+Check the base against the release's signed `manifest.json` first. Everything but the daemon and
+`/etc/techo5-release` stays as the release has it, and the hard links to the daemon run yours. The tool
+refuses a base with a member name that has `..` in it or starts with `/`, and a daemon built for another
+machine than the base's busybox.
+
+The server serves `<customURL>/fetch/firmware/<arch>/manifest.json` and its `.sig`: base64 of the
+ed25519 signature over `TECHO5 custom manifest v1` and a newline, then the manifest's bytes. The
+manifest has the shape of a release's (`version`, `binaries`, `rootfs`, keyed by the unit's
+architecture, `arm-dot`). Give the version the next number up in the fourth place with a prerelease of your
+own (`v2026.12.1.1-custom.1` on top of v2026.12.1), so it ranks above the release it was built on; it is the
+version the daemon has stamped in. An unreachable server, or a manifest that is unsigned, signed by
+another key or expired, fails the check, so a release does not replace your build while the server is
+down. A 404 hands the check to the releases, though: if a newer release is out then, the unit installs
+it, and a release's daemon has no custom server, so the unit stays on the releases until you install
+your build again. Let the server answer 404 only for units that should go back to the releases.
+
+Stamp an `expires` into the manifest (RFC 3339, e.g. `"expires": "2027-06-30T00:00:00Z"`, as
+`mkmanifest -expires` does for a release's) and sign it again before then. Over plain http another
+device on the network can replay an old signed manifest and so hold the unit's updates back; an expired
+one is no longer believed.
+
+Install the first such build the usual way ([7](#7-install-your-build)); after that the unit takes the
+server's builds as updates.
+
+## Package versions
+
+The package lists name exact Alpine versions. Alpine keeps only the newest build of each package, so an
+old version eventually disappears from its mirror; `fetch-inputs.py` then takes the newest and says so.
+`build-rootfs.py` then stops with `does not match packages-rescue.txt`: bring the list's pin up to the
+version that was fetched, and build again. Releases don't depend on this: the rescue packages are published
+with each release, and the lists are brought up to date (and tested) before a release.
+
+## Releases (maintainer)
+
+```
+pwsh ./tools/release.ps1 -Version v2026.12.1 -Notes "..." -Techo5 ../techo5 -DryRun
+```
+
+A PowerShell script for the maintainer's Windows machine. The version is the year, the month and a count within
+that month: `v2026.12.1`, then `v2026.12.2` for the second release of the same month; it is also the tag. The
+TECHO5 version the daemon is made from is given with `-Techo5Base` and named in `CHANGELOG.md`. A version whose
+`CHANGELOG.md` heading says `(Beta)` has that in its title too.
+
+It builds the daemon from the TECHO5 checkout (`radar-fw` or `main`), `wmtup` and the root filesystem, and
+publishes them with the Linux 6.1 kernel, the kernel's source, the rescue packages and the Rescue Mode program
+`reverbox-rescue-arm`, which it also builds from the TECHO5 checkout. The daemon has to take its updates from
+this repository, which the script checks in the built file. It needs `-KernelRadar61` and
+`-KernelRadar61Source` (or what step 4 left in `build/kernel-61/`), the Android NDK and the programs in `bin/`.
+
+The manifest names every file with its sha256 and size, and is signed with the key in `REVERBOX_SIGN_KEY` (or
+`-SignKey`): that signature is the installer's only check on what it downloads. Sign with the key the daemon
+trusts (`echod/internal/update/trust.go`); `tools/reverboxlib.py` holds the same public key for the installer.
+The manifest is stamped with an expiry (`-ManifestExpires`, 180 days by default): a unit no longer believes it
+after that, so a release left that long has to be signed again. `SHA256SUMS` is published too, for checking a
+file by hand; nothing signs it, so no installer reads it.
+
+A real release (not `-DryRun`) needs `-ThirdPartySources`, the archive of the sources the licenses want beside
+the binaries, made from the inputs of [step 2](#2-fetch-the-inputs) and published as
+`reverbox-third-party-sources.tar.gz`:
+
+```
+python3 tools/linux/reverbox-sources.py --techo5 ../techo5 --inputs inputs --version v2026.12.1
+```
+
+It writes `build/reverbox-third-party-sources.tar.gz` and needs `git`.
+
+## Where things default
+
+Everything goes into git-ignored folders in this checkout, and each can be moved with an environment
+variable: `inputs/` (`REVERBOX_INPUTS`), `build/` (`REVERBOX_WORK`), `backups/` (`REVERBOX_BACKUPS`). The
+release script also reads `REVERBOX_KERNEL` and `REVERBOX_BLUEALSA`. A variable set under its earlier `TECHO5_`
+name is still read.

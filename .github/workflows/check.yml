@@ -1,0 +1,41 @@
+# Every push to main and every pull request: the installer and its helpers compile and the installer's
+# tests pass, from a clean checkout, so a file left out of a commit shows here at once (techo5 lost one,
+# mgmt.go, and main did not build for hours while tests on the working copy passed).
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Compile and test the installer
+        run: |
+          python3 -m py_compile tools/*.py
+          python3 tools/test_install.py
+          python3 tools/test_init_message.py
+          python3 tools/test_ipv6_private.py
+          python3 tools/test_boot_sysctls.py
+          python3 tools/test_repack_rootfs.py
+          python3 tools/test_rootfs.py
+          python3 tools/test_backup.py
+          python3 tools/test_update_boot.py
+          python3 tools/test_rescue_image.py
+          python3 tools/test_install_rescue.py
+      # The Echo 2nd gen's starts and everything that writes its boot image, on a model of the unit, with the power
+      # cut at some of the places (all of them: tools/rescue_tests.py without --quick). It runs in user namespaces,
+      # which Ubuntu 24.04 keeps from programs without an AppArmor profile. On a runner's four processors it takes
+      # about three quarters of an hour.
+      - name: Test the rescue system's boot chain
+        timeout-minutes: 90
+        run: |
+          sudo apt-get install -y -q busybox-static || { sudo apt-get update -q && sudo apt-get install -y -q busybox-static; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          python3 tools/rescue_tests.py --quick
