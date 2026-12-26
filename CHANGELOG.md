@@ -3,6 +3,30 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
+## 2026.12.2 (Beta)
+
+This version is based on TECHO5 Dot v1.0.116 and the changes made there since. Compared with 2026.12.1:
+
+### Added
+
+- A switch in Home Assistant for each installed add-on, to stop and start it. Thanks to gitze.
+
+### Improved
+
+- "Stop" is heard far better over the speaker's own voice.
+- The helper for Amazon's wake words is smaller.
+
+### Fixed
+
+- With Home Assistant's wake word check on, the light ring no longer flashes at a wake word that the check turns
+  down. It comes on once Home Assistant accepts the wake word.
+- Music from Music Assistant no longer stays silent when the clock is set after the music was already queued.
+  Snapcast is timed the same way now.
+- After the Sendspin switch is turned off and on again, Music Assistant finds the speaker again.
+- When the AirPlay receiver restarts, the sound stays in step instead of turning into loud static.
+- Starting an add-on while it is still stopping now starts it again.
+- On the setup page, settings you opened stay open while an add-on installs or the speaker updates.
+
 ## 2026.12.1 (Beta)
 
 The first public version, for the Echo 2nd gen only. This version is based on TECHO5 Dot v1.0.115. Compared with that

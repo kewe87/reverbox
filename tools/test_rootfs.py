@@ -469,15 +469,19 @@ class Release(unittest.TestCase):
                       self.src)
         self.assertIn('$program.Contains("https://github.com/$repo/releases")', self.src)
 
+    def test_the_vendor_wake_reader_is_built_for_size(self):
+        self.assertIn("(Join-Path $vwDir 'exec-flags.txt')", self.src)
+        self.assertIn("& $Go build -trimpath -ldflags '-s -w' @execFlags -o $execBuilt ./cmd/vendorwake-exec", self.src)
+
     def test_its_daemon_is_told_which_techo5_it_is_made_from(self):
-        self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.115'])
+        self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.116'])
         flags = self.src[self.src.index('$ldflags = '):self.src.index('Write-Host "== building reverbox-echod-arm')]
         self.assertIn("$ldflags += \" -X '$pkg.TECHO5Base=$Techo5Base' $product\"", flags)
         # What a person reads names the product: the daemon and the rescue program are both told it.
         self.assertIn("$product = \"-X '$pkg.Product=Reverbox'\"", flags)
         self.assertIn("foreach ($name in 'TECHO5Base', 'Product')", flags)
         changes = read(REPO, 'CHANGELOG.md')
-        self.assertIn('TECHO5 Dot v1.0.115', changes)
+        self.assertIn('TECHO5 Dot v1.0.116', changes)
         # The newest version is a Reverbox one: year, month, count within the month.
         self.assertRegex(re.search(r'^## (.*)$', changes, re.M).group(1),
                          r'^20\d\d\.([1-9]|1[0-2])\.[1-9]\d*( \(Beta\))?$')

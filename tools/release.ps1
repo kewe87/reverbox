@@ -59,7 +59,7 @@ param(
     [switch]$Prerelease,
     # The TECHO5 release the daemon is made from. Reverbox numbers its versions its own way, and add-ons name
     # the oldest TECHO5 they run on, so the daemon is told which one it is (layout.TECHO5Base).
-    [ValidatePattern('^v\d+\.\d+\.\d+(\.\d+)?$')][string]$Techo5Base = 'v1.0.115',
+    [ValidatePattern('^v\d+\.\d+\.\d+(\.\d+)?$')][string]$Techo5Base = 'v1.0.116',
     # The sources of the programs the root filesystem carries built from others' sources (Shairport Sync,
     # nqptp; NOTICE) and the Alpine packages' copyleft sources, as tools/linux/reverbox-sources.py packs them:
     # their licenses want the source beside the binaries. Published as reverbox-third-party-sources.tar.gz.
@@ -219,10 +219,13 @@ if ($IsLinux) {
     if ($LASTEXITCODE -ne 0) { throw 'pryon_stream build failed' }
     & $strip --strip-all $pryonBuilt
     if ($LASTEXITCODE -ne 0) { throw 'pryon_stream strip failed' }
+    # Built for size with the flags TECHO5's own build takes (tools/vendorwake/build-exec.sh), one a line.
+    $execFlags = @(Get-Content -ErrorAction Stop (Join-Path $vwDir 'exec-flags.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($execFlags.Count -lt 2) { throw "no flags in $(Join-Path $vwDir 'exec-flags.txt')" }
     $env:GOOS = 'linux'; $env:GOARCH = 'arm'; $env:GOARM = '7'; $env:CGO_ENABLED = '0'
     try {
         Push-Location (Join-Path $Techo5 'echod')
-        & $Go build -trimpath -ldflags '-s -w' -o $execBuilt ./cmd/vendorwake-exec
+        & $Go build -trimpath -ldflags '-s -w' @execFlags -o $execBuilt ./cmd/vendorwake-exec
         if ($LASTEXITCODE -ne 0) { throw 'vendorwake-exec build failed' }
         Pop-Location
     } finally {
