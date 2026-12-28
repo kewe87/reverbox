@@ -1,0 +1,23 @@
+Upstream-Commit: 0ef47396926cb8ce4827b6a5a593ebfc270b8e06
+From: Mingyu Jung <me@6r33n.kr>
+Date: Wed, 29 Jul 2026 22:12:12 +0900
+Subject: [PATCH] wpa_supplicant: upstream update
+
+Signed-off-by: Mingyu Jung <me@6r33n.kr>
+
+diff --git a/wpa_supplicant/mesh_rsn.c b/wpa_supplicant/mesh_rsn.c
+index 463137353..b59cc12ce 100644
+--- a/wpa_supplicant/mesh_rsn.c
++++ b/wpa_supplicant/mesh_rsn.c
+@@ -680,7 +680,7 @@ int mesh_rsn_process_ampe(struct wpa_supplicant *wpa_s, struct sta_info *sta,
+ 		return -1;
+ 	}
+ 
+-	if (!elems->mic || elems->mic_len < AES_BLOCK_SIZE) {
++	if (!elems->mic || elems->mic_len != AES_BLOCK_SIZE) {
+ 		wpa_msg(wpa_s, MSG_DEBUG, "Mesh RSN: missing mic ie");
+ 		return -1;
+ 	}
+-- 
+cgit v1.2.3
+
