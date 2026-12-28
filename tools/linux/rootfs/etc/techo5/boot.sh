@@ -177,21 +177,25 @@ BOOT_TRIAL=$([ -e $S/boot-trial ] && $BB md5sum < $S/boot-trial)
 # lose up to 60 s of writes nothing synced, such as routine log lines. No lazytime: the Dot 2's 3.18
 # kernel does not know it. A userdata already mounted without it is remounted with it, and a mount
 # that refuses it is made again with the options it had before.
+# nosuid,nodev: userdata holds data and add-ons, and neither needs set-uid programs or device files.
+# Not noexec: the add-ons themselves are programs on it.
 [ -r /lib/techo5-fsck.sh ] && . /lib/techo5-fsck.sh && t5_fsck_dev "$DATA"
-{ $BB mount -t ext4 -o noatime,commit=60 $DATA /data 2>/dev/null ||
-	$BB mount -t ext4 -o noatime $DATA /data 2>/dev/null; } && $BB mkdir -p /data/techo5-linux
+{ $BB mount -t ext4 -o noatime,nosuid,nodev,commit=60 $DATA /data 2>/dev/null ||
+	$BB mount -t ext4 -o noatime,nosuid,nodev $DATA /data 2>/dev/null; } && $BB mkdir -p /data/techo5-linux
 [ -L /data/techo5-linux/fsck-next-boot ] && $BB rm -f /data/techo5-linux/fsck-next-boot
 if [ -f /data/techo5-linux/fsck-next-boot ] && command -v e2fsck >/dev/null 2>&1; then
 	$BB sync
 	if $BB umount /data 2>/dev/null; then
 		t5_fsck_dev "$DATA" force
-		{ $BB mount -t ext4 -o noatime,commit=60 $DATA /data 2>/dev/null ||
-			$BB mount -t ext4 -o noatime $DATA /data 2>/dev/null; } &&
+		{ $BB mount -t ext4 -o noatime,nosuid,nodev,commit=60 $DATA /data 2>/dev/null ||
+			$BB mount -t ext4 -o noatime,nosuid,nodev $DATA /data 2>/dev/null; } &&
 			$BB mkdir -p /data/techo5-linux && $BB rm -f /data/techo5-linux/fsck-next-boot 2>/dev/null
 	fi
 fi
 [ -d /data/techo5-linux ] && command -v t5_fsck_flush_log >/dev/null 2>&1 && t5_fsck_flush_log /data/techo5-linux
-$BB grep -q ' /data ext4 .*commit=60' /proc/mounts || $BB mount -o remount,noatime,commit=60 /data 2>/dev/null
+$BB grep -q ' /data ext4 [^ ]*nosuid,nodev,[^ ]*commit=60' /proc/mounts ||
+	$BB mount -o remount,noatime,nosuid,nodev,commit=60 /data 2>/dev/null ||
+	$BB mount -o remount,noatime,nosuid,nodev /data 2>/dev/null
 say "userdata $([ -d /data/techo5-linux ] && echo mounted || echo unavailable)"
 # The daemon's state (the Home Assistant key and token, SSH keys) and the logs are root's alone.
 # EchoLocal's install left the state directory writable by everyone.
