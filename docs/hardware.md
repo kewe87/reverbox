@@ -115,9 +115,16 @@ is Android's, not configfs.
 Its stock zImage leaves the end offset at `0x2c` unset (`0xffffffff`); the device trees simply follow
 it.
 
-## Linux 6.1 (the default)
+<a id="linux-61-the-default"></a>
 
-Reverbox runs Linux 6.1 on the Echo 2nd gen, based on
+## Linux 6.18 and 6.1
+
+A new install runs Linux 6.1 on the Echo 2nd gen; `tools/update-boot.py` then moves it to Linux 6.18, and
+`--linux-61` moves it back ([how](details.md#linux-618-and-61-on-the-echo-2nd-gen)). 6.18 is built with
+`tools/linux/build-kernel-61.sh --linux-618`. On 6.18 the Echo cannot open its own setup hotspot, there is no USB
+console, and a start counts as healthy without a check of the Wi-Fi connection. The rest of this section is about 6.1.
+
+Linux 6.1 is based on
 [LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s kernel for the MT8163.
 `tools/linux/build-kernel-61.sh` builds it at a pinned commit with its
 `mt8163_arm32_defconfig` and `tools/linux/kernel-61-radar.fragment` (what Reverbox needs on top: 32 MMC
@@ -126,12 +133,12 @@ minors so the partition numbers match, eventfd and friends for Go, the firewall'
 `reverbox-kernel-61.zImage-dtb`:
 
 ```
-python3 tools/install.py                                                       # a new install
-python3 tools/update-boot.py --serial <serial> --address <address>             # a unit installed already
+python3 tools/install.py                                                        # a new install
+python3 tools/update-boot.py --serial <serial> --address <address> --linux-61   # a unit installed already
 ```
 
 An update from Home Assistant never changes the kernel. 6.1 has no USB console. [Rescue Mode](rescue.md)
-runs on this kernel too.
+runs on this kernel.
 
 The 6.1 kernel boots from the recovery partition like Amazon's kernel, packed the same way (the unit's own
 recovery header, no MediaTek header on the kernel).
@@ -156,7 +163,7 @@ The watchdog: the bootloader leaves it running and the kernel feeds it until use
 that (`CONFIG_WATCHDOG_OPEN_TIMEOUT=0`): a start that hangs with the kernel alive is not reset, and
 needs the plug. A kernel panic or oops restarts the board.
 
-The present build, with hotspot support, is in daily use on two units for voice and music. An earlier build
+The present 6.1 build, with hotspot support, is in daily use on two units for voice and music. An earlier build
 (2026-10-25) was also checked on one of them for the light ring, the buttons and the mute (button and Home
 Assistant). Not tried on this kernel yet: the hotspot, AirPlay 2, Bluetooth and the headphone jack.
 

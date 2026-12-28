@@ -120,8 +120,9 @@ Add `--ssh-key <file.pub>` if you want to log in over SSH later.
 
 [Rescue Mode](rescue.md) is a second, small system that lets you repair the Echo over Wi-Fi, without
 opening it, if Reverbox ever fails to start. While it is there, Fire OS no longer starts until you remove it. It
-needs the Echo to start from slot B, which the installer checks; if it can't be set up, the installer says why
-and how to try again, and Reverbox is installed without it.
+is part of every install. It needs the Echo to start from slot B, which the installer checks; where it can't be
+set up, the installer says why and stops before it writes anything. If it fails later, Reverbox is installed, and
+the installer reports the install as incomplete and how to finish it.
 
 **Keep the power and the wires connected until it finishes.** The first start can take several minutes. With
 Rescue Mode, the Echo then restarts once more by itself to test it, and the installer looks for the Echo on your
@@ -141,8 +142,8 @@ For Rescue Mode, the installer ends with one of these:
 | What it says | What it means |
 | --- | --- |
 | `Rescue Mode: ready (the one set up before).` | It was there already and has passed its test. Nothing to do. |
-| `Rescue Mode is NOT set up` | The line says why. Reverbox runs without it. |
-| `Rescue Mode: the test did not pass` | The Echo runs as normal, without Rescue Mode. If it is dark, pull the plug, hold **+** and plug it in again. |
+| `INCOMPLETE: Rescue Mode is part of the install and is not set up` | The line says why. Reverbox runs on Linux 6.1. Finish with a command the installer printed. |
+| `INCOMPLETE: the test of Rescue Mode did not pass` | The Echo runs as normal, without Rescue Mode. If it is dark, pull the plug, hold **+** and plug it in again. Then finish with a command the installer printed. |
 | `Rescue Mode: whether its test passed could not be seen` | The usual end: Linux 6.1 has no USB console, so only the Echo can say. Check as below. |
 
 In the last case, check later: switch SSH on in Home Assistant, with a key set (`--ssh-key` at install), and run
@@ -157,8 +158,15 @@ python3 tools/install-rescue.py check --serial <serial> --address <address>
 **Keep the `backups/<serial>/` folder.** It's your way back, and it holds the key and the Rescue Mode password.
 Keep it private.
 
-Reverbox runs on its own build of Linux 6.1. See
-[Linux 6.1 on the Echo 2nd gen](details.md#linux-61-on-the-echo-2nd-gen).
+A new install runs Reverbox's own build of Linux 6.1. Once Rescue Mode is ready, switch SSH on, with a key set, and
+move the Echo to Linux 6.18:
+
+```
+python3 tools/update-boot.py --serial <serial> --address <address>
+```
+
+Read [Linux 6.18 and 6.1 on the Echo 2nd gen](details.md#linux-618-and-61-on-the-echo-2nd-gen) first: on 6.18 the Echo
+cannot open its own setup hotspot.
 
 ## Step 5: Add it to Home Assistant
 
@@ -205,9 +213,11 @@ on its own if the new one doesn't start properly.
 
 **An update from Home Assistant replaces the system only, never the boot image,** which holds the kernel. When
 the notes of a release say its kernel changed, update the boot image from your computer with
-`tools/update-boot.py`, over SSH. See [Updating the boot image](details.md#updating-the-boot-image).
+`tools/update-boot.py`, over SSH. It puts Linux 6.18 on the Echo unless you add `--linux-61`. See
+[Updating the boot image](details.md#updating-the-boot-image).
 
-Neither way updates Rescue Mode. To renew it, go [back to TWRP](details.md#going-back-to-twrp-or-fire-os)
+An update from Home Assistant doesn't update Rescue Mode. `update-boot.py` does, before it writes Linux 6.18.
+Without that, to renew it, go [back to TWRP](details.md#going-back-to-twrp-or-fire-os)
 and run the installer again: it offers the newer one and keeps the password. Answer `y` to take it: the answer is
 no otherwise, since the newer one is tested only once it has replaced the one that works. A Rescue Mode an earlier
 build set up, on the older kernel, is offered to be replaced with yes as the answer.
@@ -221,12 +231,12 @@ build set up, on the older kernel, is offered to be replaced with yes as the ans
 | A backup copy `does not match the device` | Check the soldering and the cable, then run it again. |
 | `partition reads back ..., wanted ...` | Don't unplug. Your TWRP backup is at the path it prints. Ask in the issues. |
 | The installer says it `is in rescue` | Run `reverbox-retry` over SSH, or on the USB console where the kernel has one. See [Power cuts during boot](details.md#power-cuts-during-boot). |
-| You see no USB console | Linux 6.1 has none. Wait a few minutes and look in Home Assistant. |
+| You see no USB console | Neither Linux 6.1 nor 6.18 has one. Wait a few minutes and look in Home Assistant. |
 | Home Assistant doesn't find it | Add the ESPHome integration by hand: the Echo's address, port 6053 and the key. |
 | It came up in Fire OS | Hold **+** as you plug it in. No reinstall needed. If the power or the cable went while it was installing, see that row below. |
 | It stays dark for more than five minutes after installing | Pull the power plug, hold **+** and plug it in again. |
 | The power or the cable went while it was installing | Hold volume down as you plug it in, for fastboot, and run `fastboot flash recovery backups/<serial>/recovery.img`. Unplug it, plug it in holding **+** for TWRP, and run the installer again. With Rescue Mode already on the Echo, you may see its Wi-Fi network instead of a dark ring; the same steps apply. |
-| `Rescue Mode: not set up` | The line says why. Reverbox runs without it. To try again, go back to TWRP and run the command the installer printed. |
+| `INCOMPLETE: ... Rescue Mode` | The line says why. Reverbox runs without it. To try again, go back to TWRP and run the command the installer printed, or, with SSH on, the `update-boot.py` command it printed. |
 | You want TWRP or Fire OS back | See [Going back](details.md#going-back-to-twrp-or-fire-os). Fire OS needs Rescue Mode removed first: `python3 tools/install-rescue.py remove --serial <serial> --address <address>`. |
 
 Stuck on something else? Open an issue and paste what the installer said. Leave out your Wi-Fi password, the

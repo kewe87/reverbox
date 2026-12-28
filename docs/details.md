@@ -9,13 +9,14 @@ updates.
 - [Power cuts during boot](#power-cuts-during-boot)
 - [Going back to TWRP or Fire OS](#going-back-to-twrp-or-fire-os)
 - [Updating the boot image](#updating-the-boot-image)
-- [Linux 6.1 on the Echo 2nd gen](#linux-61-on-the-echo-2nd-gen)
+- [Linux 6.18 and 6.1 on the Echo 2nd gen](#linux-618-and-61-on-the-echo-2nd-gen)
 - [Changing Wi-Fi](#changing-wi-fi)
 
 ## What the installer does
 
-1. Checks the device: that it is an Echo 2nd gen, Fire OS 6, `adb` as root, and a Wi-Fi network. It takes a
-   unit in TWRP, or in Fire OS with root `adb`. It only checks for Fire OS 6, not which build.
+1. Checks the device: that it is an Echo 2nd gen, Fire OS 6, `adb` as root, and a Wi-Fi network. The unit has to
+   be in TWRP (from Fire OS with root `adb`: `adb reboot recovery`), because Rescue Mode can only be set up from
+   there. It only checks for Fire OS 6, not which build.
 2. Backs up every partition that boots the unit into `backups/<serial>/`, and checks each copy against the
    device. In TWRP it reads the real bootloader partitions, not amonet's decoys.
 3. Downloads the signed release, and checks its signature and every checksum. It builds this unit's boot
@@ -26,8 +27,11 @@ updates.
 7. Restarts into Reverbox. The release's kernel has no USB console, so it looks for the Echo on the network.
    With a kernel of your own that has one, it waits there for a healthy start.
 
-It also sets up [Rescue Mode](rescue.md) in `boot_b`, and keeps a copy of your TWRP on the unit, so you can get
-it back.
+It also sets up [Rescue Mode](rescue.md) in `boot_b`, which is part of every install, and keeps a copy of your TWRP
+on the unit, so you can get it back. Where Rescue Mode cannot be set up, the installer stops before it writes
+anything.
+
+A new install runs Linux 6.1. [Move it to Linux 6.18](#linux-618-and-61-on-the-echo-2nd-gen) afterwards.
 
 ## Installer flags
 
@@ -47,7 +51,7 @@ Run it with nothing and it asks what it needs.
 | `--rootfs <file>` | A root filesystem you built ([building.md](building.md)) |
 | `--kernel <file>` | A kernel you built |
 | `--no-bluetooth-kernel` | Keeps the unit's own kernel, without Bluetooth |
-| `--no-rescue` | For experts: do not set up [Rescue Mode](rescue.md), and leave `boot_b` as it is. Without it, Rescue Mode is always set up. `--rescue` is still accepted and changes nothing |
+| `--rescue` | Still accepted and changes nothing: [Rescue Mode](rescue.md) is part of every install |
 | `--rescue-kernel <file>`, `--rescue-program <file>` | A Linux 6.1 kernel or a rescue program you built, for Rescue Mode, instead of the release's |
 | `--wake-words <list>` | Which wake words go on a unit that has none |
 | `--backups <folder>`, `--work <folder>` | Where backups and downloads go. `REVERBOX_BACKUPS` and `REVERBOX_WORK` set the same |
@@ -161,6 +165,9 @@ Switch SSH on in Home Assistant, with a key set. Then:
 python3 tools/update-boot.py --serial <serial> --address <address>
 ```
 
+By default this puts [Linux 6.18](#linux-618-and-61-on-the-echo-2nd-gen) on the Echo, whichever kernel it runs now.
+Add `--linux-61` for Linux 6.1. Get the current tools first (`git pull`).
+
 It needs the `backups/<serial>/` folder from the install. If that's gone or on another computer, take a
 fresh set over SSH first:
 
@@ -170,9 +177,21 @@ python3 tools/backup.py --serial <serial> --address <address>
 
 It gets TWRP from the copy kept on the unit. `--boot-only` copies only what `update-boot.py` reads.
 
-`update-boot.py` restarts the unit and waits for a healthy start. It has no `--dry-run`.
+Before it writes Linux 6.18, `update-boot.py` sets up [Rescue Mode](rescue.md) or brings it up to date, and tests it
+on the Echo. That restarts the unit and takes about 8 minutes; leave it powered. If the test does not pass, Linux 6.18
+is not written and the Echo keeps the kernel it had. Then it writes the new image, restarts the unit and waits for a
+healthy start. It has no `--dry-run`.
 
-If the new image doesn't come up, a unit with Rescue Mode puts the last good image back by itself. Without it:
+If the new image doesn't come up, a unit with Rescue Mode puts the last good image back by itself. A start counts as
+healthy without a check of the Wi-Fi connection, though: a later problem is not undone by itself.
+
+On Linux 6.18 the Echo cannot open its own setup hotspot. **Go back to Linux 6.1 before you change your router or its
+password.** An Echo on 6.18 that has already lost its network needs fastboot: hold volume down while powering on, run
+`fastboot flash recovery backups/<serial>/recovery.img`, unplug it, plug it in while holding **+** to start TWRP, and
+[run the installer](#what-the-installer-does) again, with `--wifi "<network name>"` for the new network. That puts it
+back on Linux 6.1. (`back-to-linux.sh` would bring the 6.18 image back.)
+
+On a unit without Rescue Mode, if a new image doesn't come up:
 
 - If it gets as far as the boot image's rescue environment, reach it over SSH, or on the USB console where the
   kernel has one.
@@ -181,24 +200,33 @@ If the new image doesn't come up, a unit with Rescue Mode puts the last good ima
   TWRP, then run `adb shell sh /cache/techo5/back-to-linux.sh`. You're back on the last image that started
   healthy.
 
-## Linux 6.1 on the Echo 2nd gen
+## Linux 6.18 and 6.1 on the Echo 2nd gen
 
-Linux 6.1 is the standard kernel. It's Reverbox's own build, based on
-[LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s.
+A new install starts on Linux 6.1, Reverbox's own build, based on
+[LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s. Then you move it to Linux 6.18, once, from the computer
+that installed the Echo, with SSH switched on:
 
 ```
-python3 tools/install.py
-python3 tools/update-boot.py --serial <serial> --address <address>
+python3 tools/install.py                                                        # a new install: Linux 6.1
+python3 tools/update-boot.py --serial <serial> --address <address>              # to Linux 6.18
+python3 tools/update-boot.py --serial <serial> --address <address> --linux-61   # back to Linux 6.1
 ```
 
-The first is for a new install. The second moves an Echo that is already installed, one still on Linux 3.18
-too, to the release's 6.1 kernel; an update from Home Assistant never does, because it leaves the kernel alone.
-`--linux-61` is still accepted and changes nothing.
+The second command also moves an Echo that is still on Linux 3.18. An update from Home Assistant never changes the
+kernel. [Updating the boot image](#updating-the-boot-image) says what the command does.
 
-[Rescue Mode](rescue.md) runs on the same kernel.
+[Rescue Mode](rescue.md) is part of the change to 6.18, and itself stays on Linux 6.1.
+
+Known limits of Linux 6.18:
+
+- The Echo cannot open its own setup hotspot. Go back to 6.1 before you change your router or its password. One that
+  has already lost its network needs [the fastboot steps](#updating-the-boot-image).
+- A start counts as healthy without a check of the Wi-Fi connection. After that, a later problem is not undone by
+  itself.
+- There is no USB console, as on Linux 6.1.
 
 On two units, 6.1 with hotspot support is in daily use for voice and music. The hotspot, AirPlay 2 and
-Bluetooth have not been tried on this kernel yet, nor has the headphone jack. 6.1 has no USB console. More is
+Bluetooth have not been tried on 6.1 yet, nor has the headphone jack. More is
 in [hardware.md](hardware.md#linux-61-the-default).
 
 ## Changing Wi-Fi

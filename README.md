@@ -60,8 +60,10 @@ What changed in each version is in the [changelog](CHANGELOG.md).
 
 No other Echo is supported.
 
-The speaker runs Reverbox's own build of Linux 6.1. Voice and music are in daily use on two units; the Wi-Fi
-hotspot, AirPlay 2 and Bluetooth have not been tried on this kernel yet.
+The speaker runs Reverbox's own build of Linux. A new install starts on Linux 6.1; you then move it to Linux 6.18
+from your computer ([how, and the limits of 6.18](docs/details.md#linux-618-and-61-on-the-echo-2nd-gen)). On Linux
+6.1, voice and music are in daily use on two units; the Wi-Fi hotspot, AirPlay 2 and Bluetooth have not been tried on
+that kernel yet.
 
 ## Getting started
 

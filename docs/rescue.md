@@ -2,11 +2,13 @@
 
 An Echo 2nd gen has no button combination that reaches a recovery mode without opening the case. If Reverbox's boot
 image or its kernel does not come up, nothing on the unit helps. The rescue system is a second, small system in
-`boot_b` (p11), where Fire OS's boot image is otherwise. It is written once and by no update. It opens a Wi-Fi network
-and a page to repair the unit with, and SSH besides.
+`boot_b` (p11), where Fire OS's boot image is otherwise. It is part of every install and of the change to Linux 6.18.
+No update from Home Assistant touches it. It opens a Wi-Fi network and a page to repair the unit with, and SSH
+besides.
 
-It runs on the same Linux 6.1 kernel as Reverbox ([building it](#building-it)). That kernel has no USB console: where
-this page mentions one, it is that of a Rescue Mode an earlier build set up on the older kernel.
+It runs on Linux 6.1 ([building it](#building-it)), also where Reverbox itself has moved to Linux 6.18. That kernel
+has no USB console: where this page mentions one, it is that of a Rescue Mode an earlier build set up on the older
+kernel.
 
 A unit without it starts Reverbox the same way; only the way to repair it without opening it is missing.
 
@@ -22,12 +24,13 @@ The installer does it: one run of `tools/install.py` sets up Reverbox and Rescue
 ([step 4](install.md#step-4-install-reverbox)). Nothing to build, and no second tool. What happens:
 
 1. The installer sets it up without asking, also without a terminal and with `--for-someone-else`; then it names the
-   file with the password, which you give to the new owner. Leaving it out is for experts
-   ([installer flags](details.md#installer-flags)).
+   file with the password, which you give to the new owner. There is no flag to leave it out
+   ([installer flags](details.md#installer-flags)). Where it cannot be set up, the installer stops before it writes
+   anything.
 2. It takes the kernel and the program from the signed release, reads the Wi-Fi firmware off your Echo and builds the
    image for this one unit. It saves what `boot_b` holds in `backups/<serial>/`, writes the image, and reads it back;
-   if that differs, the old contents go back. If any of this can't be done, Reverbox is installed all the same, and the
-   installer says why and how to try again.
+   if that differs, the old contents go back. If any of this fails, Reverbox is installed all the same, and the
+   installer reports the install as incomplete, and says why and how to finish it.
 3. It asks the Echo to test it. After the first healthy start, `boot.sh` clears the bootloader message and restarts
    once, into `boot_b`. The rescue system leaves a mark, and goes back to Reverbox by itself. Only when both marks are
    there for this very image does the Echo count on it (`rescue-fixed`). The installer says **ready** only when the
@@ -45,8 +48,13 @@ and one that never passed its test is written again. A newer one is offered with
 there has passed its test, the answer is no unless you say yes. One an earlier build set up on the older 3.18 kernel is
 offered to be replaced with yes as the answer.
 
+**On a unit installed already,** `tools/update-boot.py` does it over SSH on the way to Linux 6.18
+([updating the boot image](details.md#updating-the-boot-image)). A current Rescue Mode that the unit counts on is left
+alone. A missing or older one is written, keeping the password, and tested on the unit in the same run. Linux 6.18 is
+written only after that test has passed.
+
 The rest of this page is how it works. [Building it](#building-it) and [installing it](#installing-it) by hand are for
-adding it to a unit later, over SSH, or for a kernel or a program of your own.
+adding it over SSH without changing the kernel, or for a kernel or a program of your own.
 
 ## Which system starts
 
@@ -211,7 +219,7 @@ stores it on the unit as `/data/misc/echolocal/rescue-password`, readable for ro
 
 By hand, on a unit that already runs Reverbox: `tools/install-rescue.py` does it over SSH in separate steps, because
 nothing but a real start proves that the loader starts this image. Until then the unit does not count on it.
-`remove` here also takes out a Rescue Mode the installer set up. Each step takes `--serial <serial> --address <address>`, and
+`remove` here also takes out a Rescue Mode the installer or `update-boot.py` set up. Each step takes `--serial <serial> --address <address>`, and
 `--dry-run` names every write without making one.
 
 Should p11 not start, holding volume up at power-on is the way back. One unit has shown that this works with an empty
@@ -248,9 +256,10 @@ never p12, nor `misc`, nor any of the loader's. Each step on the unit compares t
 
 ## A newer kernel
 
-No update ever writes p11, so the rescue system keeps the kernel it was built with until somebody puts another one
-there. That is deliberate and never happens by itself: a kernel that does not start in p11 cannot be put right from
-outside the unit. To do it:
+No update from Home Assistant writes p11, so the rescue system keeps the kernel it was built with until somebody puts
+another one there. That never happens by itself: a kernel that does not start in p11 cannot be put right from
+outside the unit. `update-boot.py`, on its way to Linux 6.18, puts the release's rescue system there when the one in
+p11 differs from it, also over one of your own. To put a kernel of your own there:
 
 1. Run that kernel on the unit from p12 first, as Reverbox's own kernel, with its Wi-Fi and, for the rescue network, its
    access point working.
