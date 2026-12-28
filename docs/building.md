@@ -85,8 +85,9 @@ AirPlay 2 comes from TECHO5's `tools/linux/build-shairport-sync.sh` (Linux or WS
 
 ## 4. The kernel (Linux)
 
-Reverbox's kernel is Linux 6.1, based on LibreEcho's ([hardware.md](hardware.md#linux-61-the-default)). It needs
-the Arm GNU Toolchain (`arm-none-linux-gnueabihf`) on PATH:
+Reverbox has two kernels, both based on LibreEcho's ([hardware.md](hardware.md#linux-618-and-61)): Linux 6.1, which a
+new install and Rescue Mode run, and [Linux 6.18](#linux-618), built with the same script. They need the Arm GNU
+Toolchain (`arm-none-linux-gnueabihf`) on PATH. Linux 6.1:
 
 ```
 bash tools/linux/build-kernel-61.sh       # -> build/kernel-61/reverbox-kernel-61.zImage-dtb
