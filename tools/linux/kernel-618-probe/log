@@ -1,0 +1,131 @@
+# The helper of a probe image (init beside this file), run from its own tmpfs, /probe, by the busybox there:
+#
+# 1. Takes the hardware watchdog over from the kernel. The probe kernel feeds it for 120 s after it started and no
+#    longer (kernel-618-probe.fragment), so a start that hangs before this restarts by itself; from here on one where
+#    userspace stops running does.
+# 2. Writes the kernel log to userdata as it grows, so that it is there even after the power was pulled:
+#    data/techo5-linux/probe-log/NNNN.log, the last 8 starts, about 4 MB each at most. It begins once the slot has
+#    mounted userdata, or 30 s after the partition appeared, and the copy then starts with the oldest record there
+#    is. It writes nowhere else on the way, and never formats or checks a file system.
+# 3. Lights the ring: one blue light once init has started it, two once the log is on userdata.
+# 4. After a healthy start, notes the image as on trial again (boot.sh took the note away), so that the rescue system
+#    puts the previous image back should a later start of this one fail.
+B=./busybox
+# Paths stay relative to here: /dev is another one once the slot is running.
+LIMIT=4194304
+$B mkdir -p proc sys dev data store
+$B mount -t proc proc proc
+$B mount -t sysfs sysfs sys
+$B mknod -m 666 dev/null c 1 3
+$B mknod -m 600 dev/kmsg c 1 11
+$B mknod -m 600 dev/watchdog c 10 130
+$B mknod -m 600 dev/data b 179 16
+$B mknod -m 600 dev/store b 179 15
+say() { echo "reverbox probe: $*" > dev/kmsg; }
+say "writer started"
+
+(
+	n=0
+	until $B grep -q ' watchdog$' proc/misc; do
+		n=$((n + 1))
+		[ $n -lt 100 ] || { say "no watchdog device"; exit 0; }
+		$B sleep 1
+	done
+	exec 9> dev/watchdog || { say "the watchdog did not open"; exit 0; }
+	say "watchdog fed from here on"
+	while :; do
+		printf . >&9
+		$B sleep 10
+	done
+) &
+
+# ring <72 hex digits>: 12 segments of red, green, blue.
+ring() { echo "$1" 2>dev/null > sys/bus/i2c/devices/0-003f/frame; }
+OFF=000000000000000000000000000000
+ring 000040${OFF}000000$OFF
+
+n=0
+until $B grep -q " mmcblk0p16\$" proc/partitions; do
+	n=$((n + 1))
+	[ $n -lt 60 ] || { say "no userdata partition; no log"; exit 0; }
+	$B sleep 1
+done
+# The slot checks userdata before it mounts it (boot.sh), and the check is refused while anything else has the file
+# system. So this waits until userdata has been mounted for a moment: /sys/fs/ext4 has it wherever that is, and a
+# check that was asked for unmounts it again at once. A start that does not get that far is written down all the
+# same after 30 s.
+n=0
+held=0
+while [ $held -lt 3 ] && [ $n -lt 30 ]; do
+	if [ -d sys/fs/ext4/mmcblk0p16 ]; then held=$((held + 1)); else held=0; fi
+	n=$((n + 1))
+	[ $held -ge 3 ] || $B sleep 1
+done
+n=0
+until $B mount -t ext4 -o noatime dev/data data; do
+	# A check that still runs has the partition to itself: again in a while.
+	n=$((n + 1))
+	[ $n -lt 30 ] || { say "userdata did not mount; not touched, no log"; exit 0; }
+	$B sleep 5
+done
+dir=data/techo5-linux/probe-log
+umask 077
+if [ -L data/techo5-linux ] || [ -L $dir ] || ! $B mkdir -p $dir; then
+	say "no folder for the log"
+	exit 0
+fi
+
+set -- $dir/[0-9][0-9][0-9][0-9].log
+[ -e "$1" ] || set --
+last=0
+for f; do
+	last=${f##*/}
+	last=${last%.log}
+done
+last=${last#"${last%%[!0]*}"}
+while [ $# -ge 8 ]; do
+	$B rm -f "$1"
+	shift
+done
+log=$dir/$(printf %04d $((${last:-0} + 1))).log
+echo "probe log, $($B cat proc/version)" > $log
+copy() {
+	$B dd if=dev/kmsg bs=8192 >> $log 2>dev/null &
+	dd=$!
+}
+copy
+ring 000040${OFF}000040$OFF
+say "log on userdata: ${log#data}"
+
+arm() {
+	$B mount -t ext4 -o noatime dev/store store || { say "the store did not mount; no trial noted"; return; }
+	if [ -f store/techo5/linux-prev.img ]; then
+		echo probe > store/techo5/boot-trial.new && $B mv -f store/techo5/boot-trial.new store/techo5/boot-trial &&
+			$B sync && say "the image is noted as on trial again"
+	else
+		say "no linux-prev.img to go back to; no trial noted"
+	fi
+	$B umount store
+}
+
+healthy=
+restarts=0
+full=
+while :; do
+	$B sync
+	$B sleep 2
+	if [ -z "$healthy" ] && $B grep -q 'reverbox boot: healthy; the next start' $log; then
+		healthy=1
+		arm
+	fi
+	if [ -z "$full" ] && [ $($B wc -c < $log) -ge $LIMIT ]; then
+		full=1
+		kill $dd 2>dev/null
+		say "the log is full"
+	fi
+	# Records overwritten before they were read end the copy: it starts again with the oldest there is.
+	if [ -z "$full" ] && [ $restarts -lt 3 ] && ! kill -0 $dd 2>dev/null; then
+		restarts=$((restarts + 1))
+		copy
+	fi
+done

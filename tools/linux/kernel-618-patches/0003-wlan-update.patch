@@ -1,0 +1,63 @@
+From a6e24613073dfa679665da26a9e929a44682d3d5 Mon Sep 17 00:00:00 2001
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 09:58:39 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+ .../conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c     | 9 +++++++++
+ .../drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c        | 8 ++++++++
+ 2 files changed, 17 insertions(+)
+
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c
+index c04b07786..90a3a41f8 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c
+@@ -2184,6 +2184,11 @@ int p2pDoIOCTL(struct net_device *prDev, struct ifreq *prIFReq, int i4Cmd)
+ 	case IOC_P2P_SET_STRUCT:
+ 	case IOC_P2P_GET_REQ_DEVICE_INFO:
+ 	case IOC_P2P_GET_OP_CHAN:
++		/* permission check for private Wi-Fi commands */
++		if (!capable(CAP_NET_ADMIN)) {
++			ret = -EPERM;
++			break;
++		}
+ 		ret =
+ 		    rP2PIwPrivHandler[i4Cmd - SIOCIWFIRSTPRIV] (prDev, &rIwReqInfo, &(prIwReq->u),
+ 								(char *)&(prIwReq->u));
+@@ -3283,6 +3288,10 @@ mtk_p2p_wext_get_op_chan(
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	UINT_32 chan;
+ 
++	/* permission check for private Wi-Fi commands */
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	ASSERT(prDev);
+ 
+ 	prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prDev));
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c
+index 1585345bd..43d536bb9 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c
+@@ -3205,6 +3205,10 @@ int priv_support_driver_cmd(IN struct net_device *prNetDev, IN OUT struct ifreq
+ 	int i4TotalLen = 0;
+ 	priv_driver_cmd_t priv_cmd;
+ 
++	/* permission check for private Wi-Fi commands (driver commands, wlan and p2p) */
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	if (!prReq->ifr_data) {
+ 		ret = -EINVAL;
+ 		goto exit;
+@@ -3504,6 +3508,10 @@ static int compat_priv(IN struct net_device *prNetDev,
+ 	struct iw_point iwp;
+ #endif
+ 
++	/* permission check for private Wi-Fi commands (every priv_set_* and priv_get_* handler) */
++	if (!capable(CAP_NET_ADMIN))
++		return -EPERM;
++
+ 	if (!prIwReqData)
+ 		return -EINVAL;
+ 

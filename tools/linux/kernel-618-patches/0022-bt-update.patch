@@ -1,0 +1,32 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:08:53 +0100
+Subject: [PATCH] bt: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c
+index 4ca7dca6a..ff4754a12 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c
+@@ -99,6 +99,10 @@ static struct cdev BT_cdev;
+ #define BT_BUFFER_SIZE 2048
+ static UINT8 i_buf[BT_BUFFER_SIZE];	/* Input buffer of read() */
+ static UINT8 o_buf[BT_BUFFER_SIZE];	/* Output buffer of write() */
++/* The most one STP packet carries: the 2000 bytes the BTIF transport takes (STP_MAX_PACKAGE_ALLOWED), less
++ * the header (4), the CRC (2) and the optional delimiter (2).
++ */
++#define BT_WRITE_MAX 1992
+ 
+ static struct semaphore wr_mtx, rd_mtx;
+ static unsigned long bt_in_use;	/* bit 0: the device is open */
+@@ -582,8 +586,9 @@ ssize_t BT_write(struct file *filp, const char __user *buf, size_t count, loff_t
+ 	}
+ 
+ 	if (count > 0) {
+-		if (count > BT_BUFFER_SIZE) {
+-			BT_ERR_FUNC("write count %zd exceeds max buffer size %d", count, BT_BUFFER_SIZE);
++		/* Refused as a whole, so that the caller never has to guess how much of a packet went out. */
++		if (count > BT_WRITE_MAX) {
++			BT_ERR_FUNC("write count %zd exceeds one STP packet of %d", count, BT_WRITE_MAX);
+ 			retval = -EINVAL;
+ 			goto OUT;
+ 		}

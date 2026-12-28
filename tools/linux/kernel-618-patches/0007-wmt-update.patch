@@ -1,0 +1,19 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:26:40 +0100
+Subject: [PATCH] wmt: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pri/include/wmt_dev.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pri/include/wmt_dev.h
+index 74a42950a..186aabdc9 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pri/include/wmt_dev.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pri/include/wmt_dev.h
+@@ -23,7 +23,8 @@
+ #define STP_SDIO      0x04
+ 
+ #define CFG_WMT_DBG_SUPPORT 1	/* support wmt_dbg or not */
+-#define CFG_WMT_PROC_FOR_AEE 1
++/* /proc/wmt_aee is not used here. */
++#define CFG_WMT_PROC_FOR_AEE 0
+ 
+ extern VOID wmt_dev_rx_event_cb(VOID);
+ extern VOID wmt_dev_rx_wait_arm(P_OSAL_EVENT pEvent);

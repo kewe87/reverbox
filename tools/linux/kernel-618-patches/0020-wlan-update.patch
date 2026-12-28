@@ -1,0 +1,19 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:02:42 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
+index 2e200744c..03625c86c 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
+@@ -1182,7 +1182,8 @@ assocCheckRxReAssocRspFrameStatus(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRf
+ 		/* Update the information in the structure used to query and set
+ 		   OID_802_11_ASSOCIATION_INFORMATION. */
+ 		kalUpdateReAssocRspInfo(prAdapter->prGlueInfo,
+-					(PUINT_8) &prAssocRspFrame->u2CapInfo, (UINT_32) (prSwRfb->u2PacketLen));
++					(PUINT_8) &prAssocRspFrame->u2CapInfo,
++					(UINT_32) (prSwRfb->u2PacketLen - prSwRfb->u2HeaderLen));
+ #endif
+ 	}
+ 	/* 4 <5> Update CAP_INFO and ASSOC_ID */

@@ -1,0 +1,43 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:08:55 +0100
+Subject: [PATCH] btif: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/btif/common/mtk_btif.c b/drivers/misc/mediatek/mt8163-connectivity/btif/common/mtk_btif.c
+index 69df6f04b..993898043 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/btif/common/mtk_btif.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/btif/common/mtk_btif.c
+@@ -16,7 +16,8 @@
+ #endif
+ #define DFT_TAG "MTK-BTIF"
+ 
+-#define BTIF_CDEV_SUPPORT 1
++/* No /dev/btif: its users are in the kernel, and nothing in userspace opens it. */
++#define BTIF_CDEV_SUPPORT 0
+ 
+ #include "btif_pub.h"
+ #include "btif_dma_pub.h"
+@@ -32,11 +33,13 @@ static int mtk_btif_drv_resume(struct device *dev);
+ static int mtk_btif_drv_suspend(struct device *pdev);
+ 
+ static int mtk_btif_restore_noirq(struct device *device);
++#if BTIF_CDEV_SUPPORT
+ static int btif_file_open(struct inode *pinode, struct file *pfile);
+ static int btif_file_release(struct inode *pinode, struct file *pfile);
+ static ssize_t btif_file_read(struct file *pfile,
+ 			      char __user *buf, size_t count, loff_t *f_ops);
+ static unsigned int btif_poll(struct file *filp, poll_table *wait);
++#endif
+ static int _btif_irq_reg(P_MTK_BTIF_IRQ_STR p_irq,
+ 		  mtk_btif_irq_handler irq_handler, void *data);
+ static int _btif_irq_free(P_MTK_BTIF_IRQ_STR p_irq, void *data);
+@@ -73,7 +76,8 @@ static int _btif_dma_write(p_mtk_btif p_btif,
+ 
+ static unsigned int btif_bbs_wr_direct(p_btif_buf_str p_bbs,
+ 				unsigned char *p_buf, unsigned int buf_len);
+-static unsigned int btif_bbs_read(p_btif_buf_str p_bbs,
++/* Only the character device reads the buffer this way. */
++static unsigned int __maybe_unused btif_bbs_read(p_btif_buf_str p_bbs,
+ 			   unsigned char *p_buf, unsigned int buf_len);
+ static unsigned int btif_bbs_write(p_btif_buf_str p_bbs,
+ 			    unsigned char *p_buf, unsigned int buf_len);

@@ -1,0 +1,31 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:26:41 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/que_mgt.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/que_mgt.c
+index bac5b58bd..ef9d097a8 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/que_mgt.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/que_mgt.c
+@@ -3383,6 +3383,10 @@ VOID qmHandleEventRxAddBa(IN P_ADAPTER_T prAdapter, IN P_WIFI_EVENT_T prEvent)
+ 	u4WinSize = (((prEventRxAddBa->u2BAParameterSet) & BA_PARAM_SET_BUFFER_SIZE_MASK)
+ 		     >> BA_PARAM_SET_BUFFER_SIZE_MASK_OFFSET);
+ 
++	/* The range of the per-station tables. */
++	if (u4Tid >= CFG_RX_MAX_BA_TID_NUM)
++		return;
++
+ 	if (!qmAddRxBaEntry(prAdapter,
+ 			    prStaRec->ucIndex,
+ 			    (UINT_8) u4Tid,
+@@ -3426,6 +3430,10 @@ VOID qmHandleEventRxDelBa(IN P_ADAPTER_T prAdapter, IN P_WIFI_EVENT_T prEvent)
+ 		return;
+ #endif
+ 
++	/* As above: the TID indexes the tables. */
++	if (prEventRxDelBa->ucTid >= CFG_RX_MAX_BA_TID_NUM)
++		return;
++
+ 	qmDelRxBaEntry(prAdapter, prStaRec->ucIndex, prEventRxDelBa->ucTid, TRUE);
+ 
+ }

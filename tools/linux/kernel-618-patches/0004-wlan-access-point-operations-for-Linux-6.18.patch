@@ -1,0 +1,118 @@
+From 2c975150d8e30cab6778ecb4300f1beaba189620 Mon Sep 17 00:00:00 2001
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:00:00 +0100
+Subject: [PATCH] wlan: the access point's cfg80211 operations as Linux 6.18
+ has them
+
+set_wiphy_params, set_tx_power and get_tx_power name the radio (and the link), change_beacon gets the beacon
+inside struct cfg80211_ap_update, and set_monitor_channel gets the device.
+---
+ .../mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c         | 13 +++++++------
+ .../mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h    | 12 +++++++-----
+ 2 files changed, 14 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
+index 4e6b59f0c..cca582dc5 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
+@@ -444,7 +444,7 @@ int mtk_p2p_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *req
+ 	return i4RetRslt;
+ }				/* mtk_p2p_cfg80211_scan */
+ 
+-int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed)
++int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
+ {
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -514,7 +514,7 @@ int mtk_p2p_cfg80211_leave_ibss(struct wiphy *wiphy, struct net_device *dev)
+ }
+ 
+ int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
+-				 struct wireless_dev *wdev,
++				 struct wireless_dev *wdev, int radio_idx,
+ 				 enum nl80211_tx_power_setting type, int mbm)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -530,7 +530,7 @@ int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
+ 
+ int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy,
+ 				 struct wireless_dev *wdev,
+-				 int *dbm)
++				 int radio_idx, unsigned int link_id, int *dbm)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 
+@@ -583,7 +583,7 @@ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struc
+ 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+ 
+ #if 1
+-		mtk_p2p_cfg80211_set_channel(wiphy, chandef);
++		mtk_p2p_cfg80211_set_channel(wiphy, dev, chandef);
+ #else
+ 		prGlueInfo->prAdapter->rWifiVar.prP2PConnSettings->ucOperatingChnl =
+ 		    (chandef->chan->center_freq - 2407) / 5;
+@@ -716,8 +716,9 @@ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struc
+ 	return i4Rslt;
+ }				/* mtk_p2p_cfg80211_start_ap */
+ 
+-int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *info)
++int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_update *params)
+ {
++	struct cfg80211_beacon_data *info = params ? &params->beacon : NULL;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_MSG_P2P_BEACON_UPDATE_T prP2pBcnUpdateMsg = (P_MSG_P2P_BEACON_UPDATE_T) NULL;
+@@ -1297,7 +1298,7 @@ mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
+ }				/* mtk_p2p_cfg80211_change_iface */
+ 
+ int mtk_p2p_cfg80211_set_channel(IN struct wiphy *wiphy,
+-				 struct cfg80211_chan_def *chandef)
++				 struct net_device *dev, struct cfg80211_chan_def *chandef)
+ {
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
+index 0ecb188dc..8de5f1b0d 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
+@@ -524,7 +524,7 @@ mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
+ int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
+ 					const u8 *mac, struct station_info *sinfo);
+ 
+-int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed);
++int mtk_p2p_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed);
+ 
+ int mtk_p2p_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_connect_params *sme);
+ 
+@@ -547,9 +547,11 @@ int mtk_p2p_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *req
+ int mtk_p2p_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy, struct wireless_dev *wdev, u64 cookie);
+ 
+ int mtk_p2p_cfg80211_set_txpower(struct wiphy *wiphy,
+-				 struct wireless_dev *wdev, enum nl80211_tx_power_setting type, int mbm);
++				 struct wireless_dev *wdev, int radio_idx,
++				 enum nl80211_tx_power_setting type, int mbm);
+ 
+-int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy, struct wireless_dev *wdev, int *dbm);
++int mtk_p2p_cfg80211_get_txpower(struct wiphy *wiphy, struct wireless_dev *wdev,
++				 int radio_idx, unsigned int link_id, int *dbm);
+ 
+ int mtk_p2p_cfg80211_deauth(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_deauth_request *req);
+ 
+@@ -557,7 +559,7 @@ int mtk_p2p_cfg80211_disassoc(struct wiphy *wiphy, struct net_device *dev, struc
+ 
+ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_settings *settings);
+ 
+-int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_beacon_data *info);
++int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_ap_update *params);
+ 
+ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			     struct wireless_dev *wdev,
+@@ -568,7 +570,7 @@ int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev, unsign
+ 
+ int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, struct station_del_parameters *params);
+ 
+-int mtk_p2p_cfg80211_set_channel(struct wiphy *wiphy, struct cfg80211_chan_def *chandef);
++int mtk_p2p_cfg80211_set_channel(struct wiphy *wiphy, struct net_device *dev, struct cfg80211_chan_def *chandef);
+ 
+ void mtk_p2p_cfg80211_mgmt_frame_register(struct wiphy *wiphy, struct wireless_dev *wdev, u16 frame_type, bool reg);
+ void mtk_p2p_cfg80211_update_mgmt_frame_registrations(struct wiphy *wiphy, struct wireless_dev *wdev,

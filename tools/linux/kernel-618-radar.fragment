@@ -1,0 +1,23 @@
+# What Linux 6.18 needs on top of kernel-61-radar.fragment (build-kernel-61.sh --linux-618): the build
+# merges both and checks every line. The 6.1 fragment's watchdog deadline of 0 overrides the 180 s of
+# LibreEcho's 6.18 defconfig, which would reset a healthy unit here every few minutes.
+# 6.18 builds the iptables-legacy tables only with this; without it IP_NF_FILTER and IP6_NF_FILTER drop out
+# and the firewall has no tables.
+CONFIG_NETFILTER_XTABLES_LEGACY=y
+# The sysfs GPIO numbers the daemon falls back on (/sys/class/gpio).
+CONFIG_GPIO_SYSFS_LEGACY=y
+# No access point (CONFIG_MTK_COMBO_WIFI_AP): the daemon opens its sign-in hotspot on 3.18 and 6.1 only. Its
+# changes are in kernel-618-patches/.
+CONFIG_MTK_COMBO_WIFI_AP=n
+# Cheap hardening of the memory the drivers work in, a canary on the stack, and the kernel log (addresses,
+# network names) for root only. No FORTIFY_SOURCE: with CONFIG_PANIC_ON_OOPS an old driver that oversteps a
+# field without harm would restart the unit.
+CONFIG_STACKPROTECTOR=y
+CONFIG_STACKPROTECTOR_STRONG=y
+CONFIG_SECURITY_DMESG_RESTRICT=y
+CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
+CONFIG_HARDENED_USERCOPY=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_SLAB_FREELIST_HARDENED=y
+# iptables' owner match, for firewall rules per user, so that each add-on's user gets its own.
+CONFIG_NETFILTER_XT_MATCH_OWNER=y

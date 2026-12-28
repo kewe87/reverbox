@@ -1,0 +1,769 @@
+From eaf6b49addf04273c0159d71e993d33c43e92b9b Mon Sep 17 00:00:00 2001
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 09:48:15 +0100
+Subject: [PATCH] wlan: build the access point code on Linux 6.1
+
+CONFIG_MTK_COMBO_WIFI_AP (default n) sets CFG_ENABLE_WIFI_DIRECT and builds the P2P objects, which
+bring their own wiphy and p2p0.
+
+Move the P2P code to the 6.1 interfaces: cfg80211_ops signatures (link_id, del_station parameters,
+change_virtual_intf, update_mgmt_frame_registrations), ndo_select_queue, eth_hw_addr_set,
+cfg80211_scan_info, cfg80211_disconnected, cfg80211_rx_mgmt flags, station_info, settings->chandef.
+
+Build without WFD: keep the P2P and NoA elements outside the WFD guard and append vendor elements
+instead of copying them over each other. Do not require CONFIG_NL80211_TESTMODE.
+
+Add length checks and zeroed command buffers that the 3.18 driver of this unit has. Keep the station
+code's ASSERT_BREAK as it was and the P2P code's as in 3.18.
+---
+ drivers/misc/mediatek/Kconfig                 | 11 ++++++
+ .../mt8163-connectivity/compat/legacy_time.h  |  3 +-
+ .../conn_soc/drv_wlan/mt_wifi/wlan/Makefile   | 21 +++++++++++
+ .../drv_wlan/mt_wifi/wlan/common/wlan_oid.c   |  6 ++--
+ .../drv_wlan/mt_wifi/wlan/common/wlan_p2p.c   |  4 +++
+ .../drv_wlan/mt_wifi/wlan/include/config.h    |  4 +++
+ .../mt_wifi/wlan/include/mgmt/p2p_fsm.h       |  4 +++
+ .../drv_wlan/mt_wifi/wlan/mgmt/ais_fsm.c      |  4 +++
+ .../drv_wlan/mt_wifi/wlan/mgmt/p2p_func.c     | 31 ++++++++++++++--
+ .../drv_wlan/mt_wifi/wlan/mgmt/p2p_ie.c       | 16 +++++----
+ .../drv_wlan/mt_wifi/wlan/mgmt/p2p_scan.c     |  2 ++
+ .../drv_wlan/mt_wifi/wlan/os/linux/gl_init.c  |  2 ++
+ .../drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c   | 11 +++---
+ .../mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c   | 36 ++++++++++++-------
+ .../mt_wifi/wlan/os/linux/gl_p2p_init.c       | 12 +++----
+ .../mt_wifi/wlan/os/linux/gl_p2p_kal.c        |  9 ++---
+ .../mt_wifi/wlan/os/linux/gl_wext_priv.c      |  2 +-
+ .../wlan/os/linux/include/gl_p2p_ioctl.h      | 22 ++++++------
+ .../mt_wifi/wlan/os/linux/include/gl_p2p_os.h |  4 +--
+ 19 files changed, 146 insertions(+), 58 deletions(-)
+
+diff --git a/drivers/misc/mediatek/Kconfig b/drivers/misc/mediatek/Kconfig
+index 68fb5ca4b..372488d40 100644
+--- a/drivers/misc/mediatek/Kconfig
++++ b/drivers/misc/mediatek/Kconfig
+@@ -74,6 +74,17 @@ config MTK_COMBO_WIFI
+ 	bool
+ 	default y if MTK_MT8163_CONSYS
+ 
++config MTK_COMBO_WIFI_AP
++	bool "MT8163 Wi-Fi access point (p2p0)"
++	depends on MTK_COMBO_WIFI
++	default n
++	help
++	  Build the Wi-Fi Direct half of the MT8163 Wi-Fi driver, which also
++	  provides the access point interface. User space brings p2p0 up by
++	  writing S to /dev/wmtWifi; wlan0 stays as it is.
++
++	  If unsure, say N.
++
+ config MTK_WIFI_ANTENNA_SWITCH
+ 	bool "MT8163 manual Wi-Fi antenna switching"
+ 	depends on MTK_MT8163_CONSYS
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/compat/legacy_time.h b/drivers/misc/mediatek/mt8163-connectivity/compat/legacy_time.h
+index 62cfe29bf..ebb69bde7 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/compat/legacy_time.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/compat/legacy_time.h
+@@ -17,7 +17,8 @@
+ #define STATION_INFO_TX_PACKETS BIT_ULL(NL80211_STA_INFO_TX_PACKETS)
+ #define STATION_INFO_TX_FAILED BIT_ULL(NL80211_STA_INFO_TX_FAILED)
+ #define WIPHY_FLAG_SUPPORTS_SCHED_SCAN 0
+-#define ASSERT_BREAK(_exp)						\
++#define ASSERT_BREAK(_exp)		MT8163_ASSERT_BREAK(_exp)
++#define MT8163_ASSERT_BREAK(_exp)					\
+ 	{								\
+ 		if (!(_exp)) {						\
+ 			ASSERT(FALSE);					\
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/Makefile b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/Makefile
+index 0b6d37dae..1cee65ea3 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/Makefile
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/Makefile
+@@ -181,6 +181,27 @@ MGMT_OBJS += $(MGMT_DIR)stats.o
+ # P2P Objects List
+ # ---------------------------------------------------
+ 
++ifeq ($(CONFIG_MTK_COMBO_WIFI_AP), y)
++COMMON_OBJS += $(COMMON_DIR)wlan_p2p.o
++
++NIC_OBJS += $(NIC_DIR)p2p_nic.o
++
++OS_OBJS += $(OS_DIR)gl_p2p.o \
++           $(OS_DIR)gl_p2p_cfg80211.o \
++           $(OS_DIR)gl_p2p_init.o \
++           $(OS_DIR)gl_p2p_kal.o
++
++MGMT_OBJS += $(MGMT_DIR)p2p_assoc.o \
++             $(MGMT_DIR)p2p_bss.o \
++             $(MGMT_DIR)p2p_fsm.o \
++             $(MGMT_DIR)p2p_func.o \
++             $(MGMT_DIR)p2p_rlm.o \
++             $(MGMT_DIR)p2p_rlm_obss.o \
++             $(MGMT_DIR)p2p_scan.o \
++             $(MGMT_DIR)p2p_ie.o \
++             $(MGMT_DIR)p2p_state.o
++endif
++
+ ifeq ($(CONFIG_MTK_WAPI_SUPPORT), y)
+ MGMT_OBJS += $(MGMT_DIR)wapi.o
+ endif
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c
+index e49c34a53..a5ab4638c 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c
+@@ -6862,10 +6862,10 @@ wlanoidSetAcpiDevicePowerState(IN P_ADAPTER_T prAdapter,
+ 		break;
+ 	case ParamDeviceStateD1:
+ 		DBGLOG(OID, INFO, "Set Power State: D1\n");
+-		/* no break here */
++		fallthrough;
+ 	case ParamDeviceStateD2:
+ 		DBGLOG(OID, INFO, "Set Power State: D2\n");
+-		/* no break here */
++		fallthrough;
+ 	case ParamDeviceStateD3:
+ 		DBGLOG(OID, INFO, "Set Power State: D3\n");
+ 		fgRetValue = nicpmSetAcpiPowerD3(prAdapter);
+@@ -11609,7 +11609,7 @@ WLAN_STATUS
+ wlanoidSetWfdDebugMode(IN P_ADAPTER_T prAdapter,
+ 			       IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4SetInfoLen)
+ {
+-#if CFG_ENABLE_WIFI_DIRECT
++#if CFG_ENABLE_WIFI_DIRECT && CFG_SUPPORT_WFD
+ 	P_CMD_WFD_DEBUG_MODE_INFO_T prCmdWfdDebugModeInfo;
+ 
+ 	DEBUGFUNC("wlanoidSetWFDDebugMode");
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_p2p.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_p2p.c
+index 63de91d35..615eeda63 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_p2p.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_p2p.c
+@@ -571,6 +571,8 @@ wlanoidSetP2pNetworkAddress(IN P_ADAPTER_T prAdapter,
+ 	if (prCmdNetworkAddressList == NULL)
+ 		return WLAN_STATUS_FAILURE;
+ 
++	kalMemZero(prCmdNetworkAddressList, u4CmdSize);
++
+ 	/* fill P_CMD_SET_NETWORK_ADDRESS_LIST */
+ 	prCmdNetworkAddressList->ucNetTypeIndex = NETWORK_TYPE_P2P_INDEX;
+ 	prCmdNetworkAddressList->ucAddressCount = (UINT_8) u4IpAddressCount;
+@@ -769,6 +771,8 @@ wlanoidSetP2pSetNetworkAddress(IN P_ADAPTER_T prAdapter,
+ 	if (prCmdNetworkAddressList == NULL)
+ 		return WLAN_STATUS_FAILURE;
+ 
++	kalMemZero(prCmdNetworkAddressList, u4CmdSize);
++
+ 	/* fill P_CMD_SET_NETWORK_ADDRESS_LIST */
+ 	prCmdNetworkAddressList->ucNetTypeIndex = NETWORK_TYPE_P2P_INDEX;
+ 
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/config.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/config.h
+index b0a3fe6cf..c7015fae6 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/config.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/config.h
+@@ -1378,7 +1378,11 @@
+  * Flags of Wi-Fi Direct support
+  *------------------------------------------------------------------------------
+  */
++#ifdef CONFIG_MTK_COMBO_WIFI_AP
++#define CFG_ENABLE_WIFI_DIRECT          1
++#else
+ #define CFG_ENABLE_WIFI_DIRECT          0
++#endif
+ #define CFG_SUPPORT_802_11W             0
+ 
+ #define CFG_SUPPORT_PERSISTENT_GROUP     0
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/mgmt/p2p_fsm.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/mgmt/p2p_fsm.h
+index bce4574d1..30b7f003e 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/mgmt/p2p_fsm.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/mgmt/p2p_fsm.h
+@@ -1775,6 +1775,10 @@ do { \
+ 	for ((_u2Offset) = 0; ((_u2Offset) < (_u2AttriBufLen)); \
+ 		(_u2Offset) += WFD_ATTRI_SIZE(_pucAttriBuf), ((_pucAttriBuf) += WFD_ATTRI_SIZE(_pucAttriBuf)))
+ 
++/* The P2P code is written for this definition, not for the one the compat header brings: empty
++ * without DBG. Station code that includes this header and uses the macro puts the other one back.
++ */
++#undef ASSERT_BREAK
+ #if DBG
+ #define ASSERT_BREAK(_exp) \
+ 	{ \
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/ais_fsm.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/ais_fsm.c
+index 07dda8372..ff4be1213 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/ais_fsm.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/ais_fsm.c
+@@ -982,6 +982,10 @@
+ #include "precomp.h"
+ #include "mgmt/ais_fsm_recovery.h"
+ 
++/* The station's checks stay as they are when the P2P headers are built in (p2p_fsm.h). */
++#undef ASSERT_BREAK
++#define ASSERT_BREAK(_exp)		MT8163_ASSERT_BREAK(_exp)
++
+ /*******************************************************************************
+ *                              C O N S T A N T S
+ ********************************************************************************
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_func.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_func.c
+index d85a24d9d..99745734e 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_func.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_func.c
+@@ -264,6 +264,7 @@ p2pFuncSwitchOPMode(IN P_ADAPTER_T prAdapter,
+ 			switch (eOpMode) {
+ 			case OP_MODE_INFRASTRUCTURE:
+ 				DBGLOG(P2P, TRACE, "p2pFuncSwitchOPMode: Switch to Client.\n");
++				fallthrough;
+ 			case OP_MODE_ACCESS_POINT:
+ /* if (!IS_BSS_ACTIVE(prP2pBssInfo)) { */
+ /* SET_NET_ACTIVE(prAdapter, NETWORK_TYPE_P2P_INDEX); */
+@@ -311,6 +312,8 @@ p2pFuncSwitchOPMode(IN P_ADAPTER_T prAdapter,
+ 			if (1) {
+ 				P2P_DISCONNECT_INFO rP2PDisInfo;
+ 
++				kalMemZero(&rP2PDisInfo, sizeof(P2P_DISCONNECT_INFO));
++
+ 				rP2PDisInfo.ucRole = 2;
+ 				wlanSendSetQueryCmd(prAdapter,
+ 						    CMD_ID_P2P_ABORT,
+@@ -1428,7 +1431,7 @@ p2pFuncValidateAuth(IN P_ADAPTER_T prAdapter,
+ 			break;
+ 		}
+ 		/* Hotspot Blacklist */
+-		if (prAuthFrame->aucSrcAddr) {
++		{
+ 			if (kalP2PCmpBlackList(prAdapter->prGlueInfo, prAuthFrame->aucSrcAddr)) {
+ 				fgReplyAuth = TRUE;
+ 				*pu2StatusCode = STATUS_CODE_ASSOC_DENIED_OUTSIDE_STANDARD;
+@@ -1592,8 +1595,10 @@ BOOLEAN p2pFuncValidateAssocReq(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb,
+ 	BOOLEAN fgNeedFree = FALSE;
+ #endif
+ 	/* UINT_16 u2AttriListLen = 0; */
++#if CFG_SUPPORT_WFD
+ 	UINT_16 u2WfdDevInfo = 0;
+ 	P_WFD_DEVICE_INFORMATION_IE_T prAttriWfdDevInfo;
++#endif
+ 
+ 	/* TODO(Kevin): Call P2P functions to check ..
+ 	   2. Check we can accept connection from thsi peer
+@@ -2165,6 +2170,12 @@ p2pFuncParseBeaconContent(IN P_ADAPTER_T prAdapter,
+ 					    && (u2SubTypeVersion == VERSION_WPA)) {
+ 						kalP2PSetCipher(prAdapter->prGlueInfo, IW_AUTH_CIPHER_TKIP);
+ 						ucNewSecMode = TRUE;
++						if (IE_SIZE(pucIE) > (ELEM_HDR_LEN + ELEM_MAX_LEN_WPA)) {
++							DBGLOG(P2P, ERROR,
++								"wpa type only max %d bytes but %d received\n",
++								(ELEM_HDR_LEN + ELEM_MAX_LEN_WPA), IE_SIZE(pucIE));
++							break;
++						}
+ 						kalMemCopy(prP2pSpecificBssInfo->aucWpaIeBuffer, pucIE,
+ 							   IE_SIZE(pucIE));
+ 						prP2pSpecificBssInfo->u2WpaIeLen = IE_SIZE(pucIE);
+@@ -2176,6 +2187,13 @@ p2pFuncParseBeaconContent(IN P_ADAPTER_T prAdapter,
+ 				} else if (p2pFuncParseCheckForP2PInfoElem(prAdapter, pucIE, &ucOuiType)) {
+ 					/* TODO Store the whole P2P IE & generate later. */
+ 					/* Be aware that there may be one or more P2P IE. */
++					if (prP2pSpecificBssInfo->u2AttributeLen + IE_SIZE(pucIE)
++						> P2P_MAXIMUM_ATTRIBUTES_CACHE_SIZE) {
++						DBGLOG(P2P, ERROR,
++							"u2AttributesCache only %d bytes but received more\n",
++							P2P_MAXIMUM_ATTRIBUTES_CACHE_SIZE);
++						break;
++					}
+ 					if (ucOuiType == VENDOR_OUI_TYPE_P2P) {
+ 						kalMemCopy(&prP2pSpecificBssInfo->aucAttributesCache
+ 							   [prP2pSpecificBssInfo->u2AttributeLen], pucIE,
+@@ -2191,7 +2209,13 @@ p2pFuncParseBeaconContent(IN P_ADAPTER_T prAdapter,
+ 						prP2pSpecificBssInfo->u2AttributeLen += IE_SIZE(pucIE);
+ 					}
+ 				} else {
+-
++					if (prP2pSpecificBssInfo->u2AttributeLen + IE_SIZE(pucIE)
++						> P2P_MAXIMUM_ATTRIBUTES_CACHE_SIZE) {
++						DBGLOG(P2P, ERROR,
++							"u2AttributesCache only %d bytes but received more\n",
++							P2P_MAXIMUM_ATTRIBUTES_CACHE_SIZE);
++						break;
++					}
+ 					kalMemCopy(&prP2pSpecificBssInfo->aucAttributesCache
+ 						   [prP2pSpecificBssInfo->u2AttributeLen], pucIE,
+ 						   IE_SIZE(pucIE));
+@@ -2650,7 +2674,8 @@ P_MSDU_INFO_T p2pFuncProcessP2pProbeRsp(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO
+ 				} else {
+ 					if ((prAdapter->prGlueInfo->prP2PInfo->u2VenderIELen +
+ 						IE_SIZE(pucIEBuf)) < 512) {
+-						kalMemCopy(prAdapter->prGlueInfo->prP2PInfo->aucVenderIE,
++						kalMemCopy(prAdapter->prGlueInfo->prP2PInfo->aucVenderIE +
++							   prAdapter->prGlueInfo->prP2PInfo->u2VenderIELen,
+ 							pucIEBuf, IE_SIZE(pucIEBuf));
+ 						prAdapter->prGlueInfo->prP2PInfo->u2VenderIELen +=
+ 						    IE_SIZE(pucIEBuf);
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_ie.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_ie.c
+index 45d49a929..fc0440cd9 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_ie.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_ie.c
+@@ -1,7 +1,7 @@
+ #include "p2p_precomp.h"
+ 
+-#if CFG_SUPPORT_WFD
+-#if CFG_SUPPORT_WFD_COMPOSE_IE
++/* The file is not WFD only: the P2P and NoA elements below are needed without it too. */
++#if CFG_SUPPORT_WFD && CFG_SUPPORT_WFD_COMPOSE_IE
+ #if 0
+ APPEND_VAR_ATTRI_ENTRY_T txProbeRspWFDAttributesTable[] = {
+ 	{(WFD_ATTRI_HDR_LEN + WFD_ATTRI_MAX_LEN_DEV_INFO), NULL, wfdFuncAppendAttriDevInfo}	/* 0 */
+@@ -99,6 +99,8 @@ VOID p2pGenerate_IEForAssocReq(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsdu
+ 
+ }				/* p2pGenerate_IEForAssocReq */
+ 
++#if CFG_SUPPORT_WFD
++
+ UINT_32
+ wfdFuncAppendAttriDevInfo(IN P_ADAPTER_T prAdapter,
+ 			  IN BOOLEAN fgIsAssocFrame, IN PUINT_16 pu2Offset, IN PUINT_8 pucBuf, IN UINT_16 u2BufSize)
+@@ -364,7 +366,9 @@ wfdFuncAppendAttriSessionInfo(IN P_ADAPTER_T prAdapter,
+ 
+ /* wfdFuncAppendAttriSessionInfo */
+ 
+-#if CFG_SUPPORT_WFD_COMPOSE_IE
++#endif /* CFG_SUPPORT_WFD */
++
++#if CFG_SUPPORT_WFD && CFG_SUPPORT_WFD_COMPOSE_IE
+ VOID
+ wfdFuncGenerateWfd_IE(IN P_ADAPTER_T prAdapter,
+ 		      IN BOOLEAN fgIsAssocFrame,
+@@ -457,7 +461,7 @@ wfdFuncCalculateWfdIELenForAssocRsp(IN P_ADAPTER_T prAdapter,
+ 				    IN ENUM_NETWORK_TYPE_INDEX_T eNetTypeIndex, IN P_STA_RECORD_T prStaRec)
+ {
+ 
+-#if CFG_SUPPORT_WFD_COMPOSE_IE
++#if CFG_SUPPORT_WFD && CFG_SUPPORT_WFD_COMPOSE_IE
+ 	P_WFD_CFG_SETTINGS_T prWfdCfgSettings = (P_WFD_CFG_SETTINGS_T) NULL;
+ 
+ 	prWfdCfgSettings = &(prAdapter->rWifiVar.prP2pFsmInfo->rWfdConfigureSettings);
+@@ -479,7 +483,7 @@ wfdFuncCalculateWfdIELenForAssocRsp(IN P_ADAPTER_T prAdapter,
+ VOID wfdFuncGenerateWfdIEForAssocRsp(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
+ {
+ 
+-#if CFG_SUPPORT_WFD_COMPOSE_IE
++#if CFG_SUPPORT_WFD && CFG_SUPPORT_WFD_COMPOSE_IE
+ 	P_WFD_CFG_SETTINGS_T prWfdCfgSettings = (P_WFD_CFG_SETTINGS_T) NULL;
+ 	P_STA_RECORD_T prStaRec;
+ 
+@@ -608,5 +612,3 @@ VOID p2pFuncGenerateP2P_IE_NoA(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsdu
+ 				   prMsduInfo /*prMsduInfo->ucBssIndex, prIeP2P->aucP2PAttributes, &u4AttributeLen */);
+ 
+ }
+-
+-#endif
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_scan.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_scan.c
+index cab67e1ac..1f6e0ee86 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_scan.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/p2p_scan.c
+@@ -661,6 +661,8 @@ VOID scnEventReturnChannel(IN P_ADAPTER_T prAdapter, IN UINT_8 ucScnSeqNum)
+ 
+ 	CMD_SCAN_CANCEL rCmdScanCancel;
+ 
++	kalMemZero(&rCmdScanCancel, sizeof(CMD_SCAN_CANCEL));
++
+ 	/* send cancel message to firmware domain */
+ 	rCmdScanCancel.ucSeqNum = ucScnSeqNum;
+ 	rCmdScanCancel.ucIsExtChannel = (UINT_8) FALSE;
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_init.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_init.c
+index 60e018b02..030b34a51 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_init.c
+@@ -815,8 +815,10 @@ static struct ieee80211_channel mtk_5ghz_channels[] = {
+ };
+ 
+ /* for cfg80211 - rate table */
++#ifndef RATETAB_ENT
+ #define RATETAB_ENT(_rate, _rateid, _flags)	\
+ 	{ .bitrate = (_rate), .hw_value = (_rateid), .flags = (_flags) }
++#endif
+ static struct ieee80211_rate mtk_rates[] = {
+ 	RATETAB_ENT(10, 0x1000, 0),
+ 	RATETAB_ENT(20, 0x1001, 0),
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c
+index 48d2581dc..c04b07786 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p.c
+@@ -744,7 +744,7 @@ static struct cfg80211_ops mtk_p2p_config_ops = {
+ 	.del_station = mtk_p2p_cfg80211_del_station,
+ 	.set_monitor_channel = mtk_p2p_cfg80211_set_channel,
+ 	.set_bitrate_mask = mtk_p2p_cfg80211_set_bitrate_mask,
+-	.mgmt_frame_register = mtk_p2p_cfg80211_mgmt_frame_register,
++	.update_mgmt_frame_registrations = mtk_p2p_cfg80211_update_mgmt_frame_registrations,
+ 	.get_station = mtk_p2p_cfg80211_get_station,
+ 	/* ================ */
+ 	.add_key = mtk_p2p_cfg80211_add_key,
+@@ -1015,7 +1015,7 @@ unsigned int _p2p_cfg80211_classify8021d(struct sk_buff *skb)
+ static const UINT_16 au16Wlan1dToQueueIdx[8] = { 1, 0, 0, 1, 2, 2, 3, 3 };
+ 
+ static UINT_16 p2pSelectQueue(struct net_device *dev, struct sk_buff *skb,
+-				void *accel_priv, select_queue_fallback_t fallback)
++				struct net_device *sb_dev)
+ {
+ 	skb->priority = _p2p_cfg80211_classify8021d(skb);
+ 
+@@ -1339,7 +1339,7 @@ VOID p2pUpdateChannelTableByDomain(P_GLUE_INFO_T prGlueInfo)
+ 	UINT_8 i, j, uc2gChIdx, uc5gChIdx;
+ 	UINT_8 ucMaxChannelNum = ARRAY_SIZE(mtk_2ghz_channels) + ARRAY_SIZE(mtk_5ghz_a_channels);
+ 	UINT_8 ucNumOfChannel = ucMaxChannelNum;
+-	RF_CHANNEL_INFO_T aucChannelList[ucMaxChannelNum];
++	RF_CHANNEL_INFO_T aucChannelList[ARRAY_SIZE(mtk_2ghz_channels) + ARRAY_SIZE(mtk_5ghz_a_channels)];
+ 
+ 	uc2gChIdx = uc5gChIdx = 0;
+ 
+@@ -1606,7 +1606,7 @@ BOOLEAN glRegisterP2P(P_GLUE_INFO_T prGlueInfo, const char *prDevName, BOOLEAN f
+ 	/* 4.2 fill hardware address */
+ 	COPY_MAC_ADDR(rMacAddr, prAdapter->rMyMacAddr);
+ 	rMacAddr[0] ^= 0x2;	/* change to local administrated address */
+-	ether_addr_copy(prDevHandler->dev_addr, rMacAddr);
++	eth_hw_addr_set(prDevHandler, rMacAddr);
+ 	ether_addr_copy(prDevHandler->perm_addr, prDevHandler->dev_addr);
+ 
+ 	/* 4.3 register callback functions */
+@@ -1822,7 +1822,8 @@ static int p2pStop(IN struct net_device *prDev)
+ 	GLUE_RELEASE_SPIN_LOCK(prGlueInfo, SPIN_LOCK_NET_DEV);
+ 
+ 	if (prScanRequest)
+-		cfg80211_scan_done(prScanRequest, TRUE);
++		cfg80211_scan_done(prScanRequest,
++			&(struct cfg80211_scan_info) { .aborted = true });
+ #if 0
+ 
+ 	/* 1. stop TX queue */
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
+index c936782b6..4e6b59f0c 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
+@@ -151,7 +151,7 @@
+ 
+ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+ 			     struct net_device *ndev,
+-			     u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
++			     int link_id, u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -210,7 +210,7 @@ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+ 
+ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+ 			     struct net_device *ndev,
+-			     u8 key_index,
++			     int link_id, u8 key_index,
+ 			     bool pairwise,
+ 			     const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *)
+ )
+@@ -227,7 +227,7 @@ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+ }
+ 
+ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+-			     struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr)
++			     struct net_device *ndev, int link_id, u8 key_index, bool pairwise, const u8 *mac_addr)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	PARAM_REMOVE_KEY_T prRemoveKey;
+@@ -262,7 +262,7 @@ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+ 
+ int
+ mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
+-				 struct net_device *netdev, u8 key_index, bool unicast, bool multicast)
++				 struct net_device *netdev, int link_id, u8 key_index, bool unicast, bool multicast)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 
+@@ -301,7 +301,7 @@ int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
+ 		p2pFuncGetStationInfo(prGlueInfo->prAdapter, (PUINT_8)mac, &rP2pStaInfo);
+ 
+ 		/* Inactive time. */
+-		sinfo->filled |= STATION_INFO_INACTIVE_TIME;
++		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME);
+ 		sinfo->inactive_time = rP2pStaInfo.u4InactiveTime;
+ 		sinfo->generation = prP2pGlueInfo->i4Generation;
+ 
+@@ -573,8 +573,7 @@ int mtk_p2p_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev, struc
+ 	PUINT_8 pucBuffer = (PUINT_8) NULL;
+ 	/* P_IE_SSID_T prSsidIE = (P_IE_SSID_T)NULL; */
+ 
+-	struct wireless_dev *wdev = dev->ieee80211_ptr;
+-	struct cfg80211_chan_def *chandef = &wdev->preset_chandef;
++	struct cfg80211_chan_def *chandef = &settings->chandef;
+ 
+ 	do {
+ 		if ((wiphy == NULL) || (settings == NULL))
+@@ -828,7 +827,7 @@ int mtk_p2p_cfg80211_change_beacon(struct wiphy *wiphy, struct net_device *dev,
+ 	return i4Rslt;
+ }				/* mtk_p2p_cfg80211_change_beacon */
+ 
+-int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
++int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev, unsigned int link_id)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -1100,12 +1099,13 @@ int mtk_p2p_cfg80211_change_bss(struct wiphy *wiphy, struct net_device *dev, str
+ 	return i4Rslt;
+ }				/* mtk_p2p_cfg80211_change_bss */
+ 
+-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, const u8 *mac)
++int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, struct station_del_parameters *params)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_MSG_P2P_CONNECTION_ABORT_T prDisconnectMsg = (P_MSG_P2P_CONNECTION_ABORT_T) NULL;
+ 	UINT_8 aucBcMac[] = BC_MAC_ADDR;
++	const u8 *mac = params->mac;
+ 
+ 	do {
+ 		if ((wiphy == NULL) || (dev == NULL))
+@@ -1233,7 +1233,7 @@ int mtk_p2p_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *dev, u16
+ int
+ mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
+ 			      IN struct net_device *ndev,
+-			      IN enum nl80211_iftype type, IN u32 *flags, IN struct vif_params *params)
++			      IN enum nl80211_iftype type, IN struct vif_params *params)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+ 	INT_32 i4Rslt = -EINVAL;
+@@ -1266,6 +1266,7 @@ mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
+ 		switch (type) {
+ 		case NL80211_IFTYPE_P2P_CLIENT:
+ 			DBGLOG(P2P, TRACE, "NL80211_IFTYPE_P2P_CLIENT.\n");
++			fallthrough;
+ 		case NL80211_IFTYPE_STATION:
+ 			if (type == NL80211_IFTYPE_STATION)
+ 				DBGLOG(P2P, TRACE, "NL80211_IFTYPE_STATION.\n");
+@@ -1273,6 +1274,7 @@ mtk_p2p_cfg80211_change_iface(IN struct wiphy *wiphy,
+ 			break;
+ 		case NL80211_IFTYPE_AP:
+ 			DBGLOG(P2P, TRACE, "NL80211_IFTYPE_AP.\n");
++			fallthrough;
+ 		case NL80211_IFTYPE_P2P_GO:
+ 			if (type == NL80211_IFTYPE_P2P_GO)
+ 				DBGLOG(P2P, TRACE, "NL80211_IFTYPE_P2P_GO not AP.\n");
+@@ -1323,7 +1325,7 @@ int mtk_p2p_cfg80211_set_channel(IN struct wiphy *wiphy,
+ int
+ mtk_p2p_cfg80211_set_bitrate_mask(IN struct wiphy *wiphy,
+ 				  IN struct net_device *dev,
+-				  IN const u8 *peer, IN const struct cfg80211_bitrate_mask *mask)
++				  IN unsigned int link_id, IN const u8 *peer, IN const struct cfg80211_bitrate_mask *mask)
+ {
+ 	INT_32 i4Rslt = -EINVAL;
+ 	P_GLUE_INFO_T prGlueInfo = (P_GLUE_INFO_T) NULL;
+@@ -1421,6 +1423,16 @@ void mtk_p2p_cfg80211_mgmt_frame_register(IN struct wiphy *wiphy,
+ 
+ }				/* mtk_p2p_cfg80211_mgmt_frame_register */
+ 
++void mtk_p2p_cfg80211_update_mgmt_frame_registrations(IN struct wiphy *wiphy,
++						      struct wireless_dev *wdev,
++						      IN struct mgmt_frame_regs *upd)
++{
++	mtk_p2p_cfg80211_mgmt_frame_register(wiphy, wdev, MAC_FRAME_PROBE_REQ,
++					     !!(upd->interface_stypes & BIT(IEEE80211_STYPE_PROBE_REQ >> 4)));
++	mtk_p2p_cfg80211_mgmt_frame_register(wiphy, wdev, MAC_FRAME_ACTION,
++					     !!(upd->interface_stypes & BIT(IEEE80211_STYPE_ACTION >> 4)));
++}
++
+ BOOLEAN
+ mtk_p2p_cfg80211func_channel_format_switch(IN struct ieee80211_channel *channel,
+ 					   IN enum nl80211_channel_type channel_type,
+@@ -1479,7 +1491,7 @@ mtk_p2p_cfg80211func_channel_format_switch(IN struct ieee80211_channel *channel,
+ 
+ /* mtk_p2p_cfg80211func_channel_format_switch */
+ 
+-#if CONFIG_NL80211_TESTMODE
++#ifdef CONFIG_NL80211_TESTMODE
+ int mtk_p2p_cfg80211_testmode_cmd(IN struct wiphy *wiphy, IN struct wireless_dev *wdev, IN void *data, IN int len)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_init.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_init.c
+index 4478f80d0..5aed48b02 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_init.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_init.c
+@@ -149,8 +149,7 @@ void p2pHandleSystemSuspend(void)
+ 
+ 	/* <3> get the IPv4 address */
+ 	if (!prDev || !(prDev->ip_ptr) ||
+-	    !((struct in_device *)(prDev->ip_ptr))->ifa_list ||
+-	    !(&(((struct in_device *)(prDev->ip_ptr))->ifa_list->ifa_local))) {
++	    !((struct in_device *)(prDev->ip_ptr))->ifa_list) {
+ 		DBGLOG(P2P, INFO, "ip is not available.\n");
+ 		return;
+ 	}
+@@ -164,8 +163,7 @@ void p2pHandleSystemSuspend(void)
+ #ifdef CONFIG_IPV6
+ 	/* <5> get the IPv6 address */
+ 	if (!prDev || !(prDev->ip6_ptr) ||
+-	    !((struct in_device *)(prDev->ip6_ptr))->ifa_list ||
+-	    !(&(((struct in_device *)(prDev->ip6_ptr))->ifa_list->ifa_local))) {
++	    !((struct in_device *)(prDev->ip6_ptr))->ifa_list) {
+ 		DBGLOG(P2P, INFO, "ipv6 is not available.\n");
+ 		return;
+ 	}
+@@ -263,8 +261,7 @@ void p2pHandleSystemResume(void)
+ 
+ 	/* <3> get the IPv4 address */
+ 	if (!prDev || !(prDev->ip_ptr) ||
+-	    !((struct in_device *)(prDev->ip_ptr))->ifa_list ||
+-	    !(&(((struct in_device *)(prDev->ip_ptr))->ifa_list->ifa_local))) {
++	    !((struct in_device *)(prDev->ip_ptr))->ifa_list) {
+ 		DBGLOG(P2P, INFO, "ip is not available.\n");
+ 		return;
+ 	}
+@@ -275,8 +272,7 @@ void p2pHandleSystemResume(void)
+ #ifdef CONFIG_IPV6
+ 	/* <5> get the IPv6 address */
+ 	if (!prDev || !(prDev->ip6_ptr) ||
+-	    !((struct in_device *)(prDev->ip6_ptr))->ifa_list ||
+-	    !(&(((struct in_device *)(prDev->ip6_ptr))->ifa_list->ifa_local))) {
++	    !((struct in_device *)(prDev->ip6_ptr))->ifa_list) {
+ 		DBGLOG(P2P, INFO, "ipv6 is not available.\n");
+ 		return;
+ 	}
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_kal.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_kal.c
+index dc515eabd..bc3d8162b 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_kal.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_p2p_kal.c
+@@ -906,7 +906,8 @@ VOID kalP2PIndicateScanDone(IN P_GLUE_INFO_T prGlueInfo, IN BOOLEAN fgIsAbort)
+ 			scanReportBss2Cfg80211(prGlueInfo->prAdapter, BSS_TYPE_P2P_DEVICE, NULL);
+ 
+ 			DBGLOG(INIT, TRACE, "DBG:p2p_cfg_scan_done\n");
+-			cfg80211_scan_done(prScanRequest, fgIsAbort);
++			cfg80211_scan_done(prScanRequest,
++				&(struct cfg80211_scan_info) { .aborted = fgIsAbort });
+ 		}
+ 
+ 	} while (FALSE);
+@@ -1024,7 +1025,7 @@ VOID kalP2PIndicateRxMgmtFrame(IN P_GLUE_INFO_T prGlueInfo, IN P_SW_RFB_T prSwRf
+ 		cfg80211_rx_mgmt(prGlueP2pInfo->prWdev,	/* struct net_device * dev, */
+ 				 i4Freq,
+ 				 RCPI_TO_dBm(prSwRfb->prHifRxHdr->ucRcpi),
+-				 prSwRfb->pvHeader, prSwRfb->u2PacketLen, GFP_ATOMIC);
++				 prSwRfb->pvHeader, prSwRfb->u2PacketLen, 0);
+ 	} while (FALSE);
+ 
+ }				/* kalP2PIndicateRxMgmtFrame */
+@@ -1054,7 +1055,7 @@ kalP2PGCIndicateConnectionStatus(IN P_GLUE_INFO_T prGlueInfo,
+ 		} else {
+ 			/* Disconnect, what if u2StatusReason == 0? */
+ 			cfg80211_disconnected(prGlueP2pInfo->prDevHandler,	/* struct net_device * dev, */
+-					      u2StatusReason, pucRxIEBuf, u2RxIELen, GFP_KERNEL);
++					      u2StatusReason, pucRxIEBuf, u2RxIELen, false, GFP_KERNEL);
+ 		}
+ 
+ 	} while (FALSE);
+@@ -1073,7 +1074,7 @@ VOID kalP2PGOStationUpdate(IN P_GLUE_INFO_T prGlueInfo, IN P_STA_RECORD_T prCliS
+ 		prP2pGlueInfo = prGlueInfo->prP2PInfo;
+ 
+ 		if (fgIsNew) {
+-			rStationInfo.filled = STATION_INFO_ASSOC_REQ_IES;
++			kalMemZero(&rStationInfo, sizeof(rStationInfo));
+ 			rStationInfo.generation = ++prP2pGlueInfo->i4Generation;
+ 
+ 			rStationInfo.assoc_req_ies = prCliStaRec->pucAssocReqIe;
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c
+index f08f2a417..1585345bd 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/gl_wext_priv.c
+@@ -3123,7 +3123,7 @@ int priv_driver_set_chip_config(IN struct net_device *prNetDev, IN char *pcComma
+ 
+ int priv_driver_set_miracast(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+-#if !CFG_ENABLE_WIFI_DIRECT
++#if !CFG_ENABLE_WIFI_DIRECT || !CFG_SUPPORT_WFD
+ 	return -EOPNOTSUPP;
+ #else
+ 	P_ADAPTER_T prAdapter = NULL;
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
+index cad48ca36..0ecb188dc 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
+@@ -501,25 +501,25 @@ typedef struct iw_p2p_version {
+ #if (CFG_ENABLE_WIFI_DIRECT_CFG_80211 != 0)
+ int mtk_p2p_cfg80211_change_iface(struct wiphy *wiphy,
+ 				  struct net_device *ndev,
+-				  enum nl80211_iftype type, u32 *flags, struct vif_params *params);
++				  enum nl80211_iftype type, struct vif_params *params);
+ 
+ int mtk_p2p_cfg80211_add_key(struct wiphy *wiphy,
+ 			     struct net_device *ndev,
+-			     u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params);
++			     int link_id, u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params);
+ 
+ int mtk_p2p_cfg80211_get_key(struct wiphy *wiphy,
+ 			     struct net_device *ndev,
+-			     u8 key_index,
++			     int link_id, u8 key_index,
+ 			     bool pairwise,
+ 			     const u8 *mac_addr, void *cookie, void (*callback) (void *cookie, struct key_params *)
+ );
+ 
+ int mtk_p2p_cfg80211_del_key(struct wiphy *wiphy,
+-			     struct net_device *ndev, u8 key_index, bool pairwise, const u8 *mac_addr);
++			     struct net_device *ndev, int link_id, u8 key_index, bool pairwise, const u8 *mac_addr);
+ 
+ int
+ mtk_p2p_cfg80211_set_default_key(struct wiphy *wiphy,
+-				 struct net_device *netdev, u8 key_index, bool unicast, bool multicast);
++				 struct net_device *netdev, int link_id, u8 key_index, bool unicast, bool multicast);
+ 
+ int mtk_p2p_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
+ 					const u8 *mac, struct station_info *sinfo);
+@@ -564,13 +564,15 @@ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			     struct cfg80211_mgmt_tx_params *params,
+ 			     u64 *cookie);
+ 
+-int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev);
++int mtk_p2p_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev, unsigned int link_id);
+ 
+-int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, const u8 *mac);
++int mtk_p2p_cfg80211_del_station(struct wiphy *wiphy, struct net_device *dev, struct station_del_parameters *params);
+ 
+ int mtk_p2p_cfg80211_set_channel(struct wiphy *wiphy, struct cfg80211_chan_def *chandef);
+ 
+ void mtk_p2p_cfg80211_mgmt_frame_register(struct wiphy *wiphy, struct wireless_dev *wdev, u16 frame_type, bool reg);
++void mtk_p2p_cfg80211_update_mgmt_frame_registrations(struct wiphy *wiphy, struct wireless_dev *wdev,
++						      struct mgmt_frame_regs *upd);
+ 
+ BOOLEAN
+ mtk_p2p_cfg80211func_channel_format_switch(IN struct ieee80211_channel *channel,
+@@ -580,9 +582,9 @@ mtk_p2p_cfg80211func_channel_format_switch(IN struct ieee80211_channel *channel,
+ int
+ mtk_p2p_cfg80211_set_bitrate_mask(IN struct wiphy *wiphy,
+ 				  IN struct net_device *dev,
+-				  IN const u8 *peer, IN const struct cfg80211_bitrate_mask *mask);
++				  IN unsigned int link_id, const u8 *peer, IN const struct cfg80211_bitrate_mask *mask);
+ 
+-#if CONFIG_NL80211_TESTMODE
++#ifdef CONFIG_NL80211_TESTMODE
+ int mtk_p2p_cfg80211_testmode_cmd(IN struct wiphy *wiphy, IN struct wireless_dev *wdev, IN void *data, IN int len);
+ int mtk_p2p_cfg80211_testmode_p2p_sigma_pre_cmd(IN struct wiphy *wiphy, IN void *data, IN int len);
+ int mtk_p2p_cfg80211_testmode_p2p_sigma_cmd(IN struct wiphy *wiphy, IN void *data, IN int len);
+@@ -592,8 +594,6 @@ int mtk_p2p_cfg80211_testmode_wfd_update_cmd(IN struct wiphy *wiphy, IN void *da
+ #endif
+ 
+ int mtk_p2p_cfg80211_testmode_hotspot_block_cmd(IN struct wiphy *wiphy, IN void *data, IN int len);
+-#else
+-#error "Please ENABLE kernel config (CONFIG_NL80211_TESTMODE) to support Wi-Fi Direct"
+ #endif
+ 
+ #endif
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_os.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_os.h
+index c5eb25629..0d36e5de7 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_os.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/include/gl_p2p_os.h
+@@ -103,10 +103,8 @@ struct _GL_P2P_INFO_T {
+ 	UINT_8 aucWSCIE[3][400];	/* 0 for beacon, 1 for probe req, 2 for probe response */
+ 	UINT_16 u2WSCIELen[3];
+ 
+-#if CFG_SUPPORT_WFD
+ 	UINT_8 aucVenderIE[1024];	/* Save the other IE for prove resp */
+ 	UINT_16 u2VenderIELen;
+-#endif
+ 
+ 	UINT_8 ucOperatingChnl;
+ 	UINT_8 ucInvitationType;
+@@ -130,7 +128,7 @@ struct _GL_P2P_INFO_T {
+ #endif
+ };
+ 
+-#if CONFIG_NL80211_TESTMODE
++#ifdef CONFIG_NL80211_TESTMODE
+ typedef struct _NL80211_DRIVER_TEST_PRE_PARAMS {
+ 	UINT_16 idx_mode;
+ 	UINT_16 idx;

@@ -1,0 +1,34 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:26:45 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
+index 7632dc06a..39c27ce44 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
+@@ -1695,6 +1695,7 @@ static VOID rlmBssReset(P_ADAPTER_T prAdapter, P_BSS_INFO_T prBssInfo)
+ VOID rlmProcessSpecMgtAction(P_ADAPTER_T prAdapter, P_SW_RFB_T prSwRfb)
+ {
+ 	P_ACTION_CHANNEL_SWITCH_FRAME prRxFrame;
++	P_BSS_INFO_T prAisBssInfo;
+ 
+ 	ASSERT(prAdapter);
+ 	ASSERT(prSwRfb);
+@@ -1702,6 +1703,16 @@ VOID rlmProcessSpecMgtAction(P_ADAPTER_T prAdapter, P_SW_RFB_T prSwRfb)
+ 	DBGLOG(RLM, INFO, "[5G DFS]rlmProcessSpecMgtAction \r\n");
+ 
+ 	prRxFrame = (P_ACTION_CHANNEL_SWITCH_FRAME) prSwRfb->pvHeader;
++	/* A channel switch is taken from the access point this station is connected to,
++	 * in a complete frame.
++	 */
++	prAisBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX]);
++	if (prSwRfb->u2PacketLen <
++			OFFSET_OF(_ACTION_CHANNEL_SWITCH_FRAME, aucInfoElem[0]) + sizeof(IE_CHANNEL_SWITCH_T) ||
++	    prAisBssInfo->eConnectionState != PARAM_MEDIA_STATE_CONNECTED ||
++	    UNEQUAL_MAC_ADDR(prRxFrame->aucBSSID, prAisBssInfo->aucBSSID) ||
++	    UNEQUAL_MAC_ADDR(prRxFrame->aucSrcAddr, prAisBssInfo->aucBSSID))
++		return;
+ 	DBGLOG(RLM, INFO, "[5G DFS]prRxFrame->ucAction[%d] \r\n", prRxFrame->ucAction);
+ 	if (prRxFrame->ucAction == ACTION_CHNL_SWITCH)
+ 		rlmProcessChannelSwitchIE(prAdapter, (P_IE_CHANNEL_SWITCH_T) prRxFrame->aucInfoElem);

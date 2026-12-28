@@ -83,7 +83,17 @@ def kernel_is_61(path, board):
 def config_is_61(config, board):
     """Whether config, a kernel's (or None), is that of board's Linux 6.1 kernel."""
     want = KERNEL_61_VERSIONS.get(board)
-    return bool(want and config and re.search(rb'^CONFIG_LOCALVERSION="%s"$' % re.escape(want.encode()), config, re.M))
+    if not (want and config and re.search(rb'^CONFIG_LOCALVERSION="%s"$' % re.escape(want.encode()), config, re.M)):
+        return False
+    # Linux 6.18 (build-kernel-61.sh --linux-618) has the same local version; the header of its configuration tells.
+    header = re.search(rb'^# Linux/\S+ (\d+\.\d+)\.', config, re.M)
+    return not header or header.group(1) == b'6.1'
+
+
+def kernel_is_probe(path):
+    """Whether a zImage-dtb is the probe kernel (build-kernel-61.sh --linux-618 --probe), which only starts in an
+    image with the probe's init (build_boot_image with probe): without it, it restarts after two minutes."""
+    return bool(re.search(rb'^CONFIG_LOCALVERSION="-techo5-radar-probe"$', kernel_config(path) or b'', re.M))
 
 
 class ReverboxRelease:
@@ -126,13 +136,15 @@ class ReverboxRelease:
         return self.rel.asset(name)
 
 
-def build_boot_image(recovery, out, alpine_tgz, busybox, wmtup, apks, kernel=None):
+def build_boot_image(recovery, out, alpine_tgz, busybox, wmtup, apks, kernel=None, probe=False):
     """A unit's boot image: its own recovery backup's header (and kernel, without one given), the rescue
-    initramfs on Alpine's base, and the slot, network and TWRP tools."""
+    initramfs on Alpine's base, and the slot, network and TWRP tools. probe: for the probe kernel, with the
+    probe's init in front of the ordinary one (tools/linux/kernel-618-probe/)."""
     j = os.path.join
     linux = j(repo_root(), 'tools', 'linux')
     mk = [sys.executable, j(linux, 'mkimage.py'), '--kernel-image', recovery, '--rootfs', alpine_tgz,
-          '--init', j(linux, 'init'), '--add', busybox + '=/bin/busybox.static',
+          '--init', j(linux, 'kernel-618-probe', 'init') if probe else j(linux, 'init'),
+          '--add', busybox + '=/bin/busybox.static',
           '--cmdline-drop', 'skip_initramfs', '--cmdline-drop', 'root=', '--cmdline-drop', 'dm=',
           '--cmdline-append', 'techo5.stay_minutes=15', '-o', out,
           '--add', wmtup + '=/usr/local/bin/wmtup']
@@ -144,6 +156,8 @@ def build_boot_image(recovery, out, alpine_tgz, busybox, wmtup, apks, kernel=Non
     mk += ['--copy', j(linux, 'rootfs', 'etc', 'mdev.conf') + '=/etc/mdev.conf']
     for t in ('slotctl', 'techo5-net', 'wifi-set', 'to-twrp', 'techo5-firewall'):
         mk += ['--script', j(linux, 'rootfs', 'usr', 'local', 'sbin', t) + '=/usr/local/sbin/' + t]
+    if probe:
+        mk += ['--script', j(linux, 'init') + '=/init.reverbox', '--script', j(linux, 'kernel-618-probe', 'log') + '=/probe-log']
     if subprocess.run(mk).returncode != 0:
         fail('building the boot image failed')
 

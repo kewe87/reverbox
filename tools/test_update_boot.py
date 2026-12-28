@@ -55,7 +55,7 @@ class Unit:
 class AfterTheRestart(unittest.TestCase):
     def update(self, unit):
         """Runs update-boot.py against unit: (why it stopped or None, whether linux.img was replaced)."""
-        def build(donor, out, *_):
+        def build(donor, out, *_, **kw):
             with open(out, 'wb') as f:
                 f.write(b'ANDROID!' + b'n' * 1000)
             unit.md5['new'] = reverboxlib.md5(out)
@@ -164,7 +164,7 @@ class ARelease(unittest.TestCase):
                 self.manifest = {'rootfs': {imagelib.ROOTFS_KEYS['radar']: entry('rootfs.tar.gz')},
                                  'assets': {n: entry(n) for n in (imagelib.APKS_ASSET,) + assets}}
 
-        def build(donor, out, alpine, busybox, wmtup, apks, kernel, *_):
+        def build(donor, out, alpine, busybox, wmtup, apks, kernel, *_, **kw):
             built.append(os.path.basename(kernel))
             with open(out, 'wb') as f:
                 f.write(b'ANDROID!' + b'n' * 1000)

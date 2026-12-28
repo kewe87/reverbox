@@ -25,6 +25,11 @@ back the last image that booted healthy.
 A unit with the rescue system in boot_b (docs/rescue.md) needs none of that: the new image is on
 trial there, and the rescue system puts linux-prev.img back when it does not come up, or when the power went
 while it was being written.
+
+--probe-618 tries the Linux 6.18 probe kernel (build-kernel-61.sh --linux-618 --probe, docs/building.md) on a
+unit that runs 6.1 and has the rescue system: the image gets the probe's init, which feeds the watchdog and keeps
+the kernel log on userdata, linux.img stays the 6.1 image, and the image stays on trial, so that the rescue system
+puts 6.1 back when a later start fails twice.
 """
 import argparse
 import hashlib
@@ -37,7 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from reverboxlib import default_dir, fail, head_is_android, md5, need, note, run_main, step  # noqa: E402
 from image import (BOARD_TYPE_IDS, KERNEL_61_VERSIONS, ReverboxRelease, build_boot_image,  # noqa: E402
-                   is_linux_image, kernel_board, kernel_is_61)
+                   is_linux_image, kernel_board, kernel_is_61, kernel_is_probe)
 
 
 # What writes the image on the unit. With the rescue system in boot_b (docs/rescue.md; the rule is
@@ -109,6 +114,21 @@ exit 1
 '''
 
 
+# Whether the unit can take a probe image back by itself: the rescue system counted on (as in FLASH) and a last good
+# image to put back.
+PROBE_READY = r'''S=/store/techo5
+P11=/dev/mmcblk0p11
+[ -b $P11 ] || mknod -m 600 $P11 b 179 11 2>/dev/null || true
+[ "$(dd if=$P11 bs=8 count=1 2>/dev/null | tr -d '\000')" = 'ANDROID!' ] &&
+	[ "$(dd if=$P11 bs=1 skip=48 count=16 2>/dev/null | tr -d '\000')" = TECHO5-RESCUE-1 ] &&
+	[ -e $S/rescue-fixed ] && [ -s $S/linux.img ] && echo probe-ready'''
+# The probe's helper notes the image as on trial again after each healthy start; this makes sure of it right away.
+PROBE_TRIAL = r'''S=/store/techo5
+[ -e $S/boot-trial ] || { echo probe > $S/boot-trial.new && mv -f $S/boot-trial.new $S/boot-trial; }
+sync
+[ -s $S/boot-trial ] && [ -s $S/linux-prev.img ] && echo probe-on-trial'''
+
+
 def flash_command(image):
     """The shell command that writes image, already on the unit as linux-next.img, to p12."""
     with open(image, 'rb') as f:
@@ -124,6 +144,8 @@ def main():
     ap.add_argument('--no-bluetooth-kernel', action='store_true', help="keep the kernel from the unit's recovery backup")
     ap.add_argument('--linux-61', action='store_true', help="the release's Linux 6.1 kernel, which every unit "
                     "gets anyway")
+    ap.add_argument('--probe-618', action='store_true', help="try the Linux 6.18 probe kernel given with --kernel; "
+                    "linux.img stays the 6.1 image, and the image stays on trial")
     ap.add_argument('--release', default='latest', help="a release tag (vX.Y.Z), or latest")
     ap.add_argument('--backups', default=default_dir('BACKUPS', 'backups'))
     ap.add_argument('--work', default=default_dir('WORK', 'build'))
@@ -159,8 +181,18 @@ def main():
     if a.linux_61 and (a.kernel or a.no_bluetooth_kernel):
         fail("--linux-61 chooses the release's kernel; leave out --kernel and --no-bluetooth-kernel")
     r = re.search(r'^release=(\S*)$', out, re.M)
-    # uname -r: 6.1.178-techo5-radar, with a + after it when built from a tree without a release tag.
-    on61 = bool(r and KERNEL_61_VERSIONS[board] in r.group(1))
+    # uname -r: 6.1.178-techo5-radar, with a + after it when built from a tree without a release tag. 6.18 has the
+    # same local version (6.18.71-techo5-radar, the probe's -techo5-radar-probe).
+    on61 = bool(r and r.group(1).startswith('6.1.') and KERNEL_61_VERSIONS[board] in r.group(1))
+    if a.probe_618:
+        if not a.kernel or a.no_bluetooth_kernel:
+            fail('--probe-618 takes the probe kernel with --kernel')
+        if not on61:
+            fail('the probe starts from Linux 6.1; %s runs %s. Nothing was flashed' % (a.address, r.group(1) if r else '?'))
+        rc, out = remote(PROBE_READY)
+        if 'probe-ready' not in out:
+            fail('%s has no rescue system that would put 6.1 back by itself (docs/rescue.md), or no linux.img; '
+                 'nothing was flashed' % a.address)
     # Every unit gets the release's 6.1 kernel. --no-bluetooth-kernel keeps the recovery backup's kernel, but
     # never takes a unit off 6.1 that way.
     linux61 = on61 or not a.no_bluetooth_kernel
@@ -191,9 +223,13 @@ def main():
                 kernel, 'built for %s' % kb if kb else 'a kernel whose board cannot be read', board))
     if kernel and not os.path.exists(kernel):
         fail('no kernel at %s' % kernel)
+    if kernel and kernel_is_probe(kernel) != a.probe_618:
+        fail('%s is a probe kernel, which only starts with --probe-618; nothing was flashed' % kernel
+             if not a.probe_618 else '%s is not the probe kernel (build-kernel-61.sh --linux-618 --probe); '
+             'nothing was flashed' % kernel)
     note('kernel: %s' % ('%s (%s)' % (os.path.basename(kernel), 'Linux 6.1' if kernel_is_61(kernel, board) else 'not 6.1')
                          if kernel else 'from the recovery backup (no Bluetooth)'))
-    build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel)
+    build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel, probe=a.probe_618)
     want = md5(image)
     size = os.path.getsize(image)
 
@@ -252,6 +288,16 @@ def main():
              '   let it boot TWRP, and run: adb shell sh /cache/techo5/back-to-linux.sh\n'
              '   That puts back the last Linux image that booted healthy (linux.img in the store was not replaced).'
              % recovery)
+    if a.probe_618:
+        _, out = remote(PROBE_TRIAL)
+        if 'probe-on-trial' not in out:
+            fail('the probe is up, but it could not be noted as on trial again (%s); put 6.1 back with '
+                 'update-boot.py --serial %s --address %s' % (out, a.serial, a.address))
+        _, out = remote('uname -r')
+        note('kernel %s' % out)
+        print("Done: %s booted the probe healthy. linux.img is still the 6.1 image and the probe stays on trial; put 6.1 "
+              "back with the same command without --kernel and --probe-618." % a.serial)
+        return
     _, out = remote('mv -f /store/techo5/linux-next.img /store/techo5/linux.img; sync; uname -r')
     note('kernel %s' % out)
     print("Done: %s booted the new image healthy; it is now the unit's linux.img." % a.serial)

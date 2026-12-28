@@ -1,0 +1,57 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 13:56:53 +0100
+Subject: [PATCH] bt: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c
+index c033f382c..536507eae 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/stp_chrdev_bt.c
+@@ -458,7 +458,12 @@ ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos
+ {
+ 	INT32 retval = 0;
+ 
+-	down(&rd_mtx);
++	/* Both waits of a read are interruptible: they last as long as the chip has nothing to say, which an
++	 * uninterruptible sleep turns into a task that is reported as hung and that no signal ends. Nothing
++	 * has been taken from the chip while they wait, so the read can simply be started again.
++	 */
++	if (down_interruptible(&rd_mtx))
++		return -ERESTARTSYS;
+ 
+ 	BT_DBG_FUNC("%s: count %zd pos %lld\n", __func__, count, *f_pos);
+ 	if (rstflag) {
+@@ -473,7 +478,10 @@ ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos
+ 				goto OUT;
+ 			}
+ 
+-			wait_event(BT_wq, flag != 0);
++			if (wait_event_interruptible(BT_wq, flag != 0)) {
++				retval = -ERESTARTSYS;
++				goto OUT;
++			}
+ 			flag = 0;
+ 		}
+ 		/*
+@@ -517,13 +525,19 @@ ssize_t BT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos
+ 				goto OUT;
+ 			}
+ 
+-			wait_event(BT_wq, flag != 0);
++			if (wait_event_interruptible(BT_wq, flag != 0)) {
++				retval = -ERESTARTSYS;
++				goto OUT;
++			}
+ 			flag = 0;
+ 		} else {	/* Got something from STP driver */
+ 			BT_DBG_FUNC("Read bytes %d\n", retval);
+ 			break;
+ 		}
+-	} while (!mtk_wcn_stp_is_rxqueue_empty(BT_TASK_INDX) && rstflag == 0);
++		/* The event flag stays set for data a read took without waiting, so a wait can end with
++		 * nothing to take: wait again, rather than failing the read.
++		 */
++	} while (rstflag == 0);
+ 
+ 	if (retval == 0) {
+ 		if (rstflag != 2) {	/* Should never happen */

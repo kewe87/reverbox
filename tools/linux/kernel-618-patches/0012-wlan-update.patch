@@ -1,0 +1,32 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:26:47 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
+index 06211cf57..2e200744c 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
+@@ -1469,7 +1469,7 @@ WLAN_STATUS assocProcessRxAssocReqFrame(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T
+ 	prAssocReqFrame = (P_WLAN_ASSOC_REQ_FRAME_T) prSwRfb->pvHeader;
+ 
+ 	/* 4 <2> Parse the Header of Association Req Frame. */
+-	if ((prSwRfb->u2PacketLen - prSwRfb->u2HeaderLen) < (CAP_INFO_FIELD_LEN + LISTEN_INTERVAL_FIELD_LEN)) {
++	if (prSwRfb->u2PacketLen < prSwRfb->u2HeaderLen + CAP_INFO_FIELD_LEN + LISTEN_INTERVAL_FIELD_LEN) {
+ 		ASSERT(0);
+ 		return WLAN_STATUS_FAILURE;
+ 	}
+@@ -1485,6 +1485,13 @@ WLAN_STATUS assocProcessRxAssocReqFrame(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T
+ 	if (MAC_FRAME_REASSOC_REQ == u2RxFrameCtrl) {
+ 		prStaRec->fgIsReAssoc = TRUE;
+ 
++		/* A reassociation request carries the current access point as well, so its
++		 * fixed fields are longer.
++		 */
++		if (prSwRfb->u2PacketLen - prSwRfb->u2HeaderLen <
++		    OFFSET_OF(WLAN_REASSOC_REQ_FRAME_T, aucInfoElem[0]) - WLAN_MAC_MGMT_HEADER_LEN)
++			return WLAN_STATUS_FAILURE;
++
+ 		u2IELength = (prSwRfb->u2PacketLen - prSwRfb->u2HeaderLen) -
+ 		    (UINT_16) (OFFSET_OF(WLAN_REASSOC_REQ_FRAME_T, aucInfoElem[0]) - WLAN_MAC_MGMT_HEADER_LEN);
+ 

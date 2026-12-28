@@ -1,0 +1,101 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:08:52 +0100
+Subject: [PATCH] radar mic: security and stability update
+
+---
+diff --git a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+index be9fccbe8..fa604c19d 100644
+--- a/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
++++ b/sound/soc/mediatek/mt8163-amzn-spi/amzn-mt-spi-pcm.c
+@@ -269,6 +269,7 @@ static void amzn_spi_data_read(struct work_struct *work)
+ 	unsigned int flushed = 0;
+ 	u32 previous_fpga_ts = 0;
+ 	bool active_regdiag_dumped = false;
++	bool failed = false;
+ 	ktime_t current_time;
+ 	ktime_t previous_time;
+ 
+@@ -277,6 +278,7 @@ static void amzn_spi_data_read(struct work_struct *work)
+ 	timestamp_frame = kmalloc(SPI_BYTES_PER_PERIOD, GFP_KERNEL);
+ 	if (!tx_frame || !rx_frame || !timestamp_frame) {
+ 		dev_err(&priv->spi->dev, "failed to allocate SPI frame buffers\n");
++		failed = true;
+ 		goto out;
+ 	}
+ 
+@@ -284,7 +286,6 @@ static void amzn_spi_data_read(struct work_struct *work)
+ 	priv->cur_write_offset = 0;
+ 	priv->kernel_overruns = 0;
+ 	priv->fpga_overruns = 0;
+-	amzn_spi_set_running(priv, true);
+ 	sched_set_fifo(current);
+ 
+ 	current_time = ktime_get_raw();
+@@ -300,8 +301,9 @@ static void amzn_spi_data_read(struct work_struct *work)
+ 		ret = amzn_spi_txrx(priv, tx_frame, rx_frame,
+ 				    sizeof(*rx_frame));
+ 		if (ret) {
+-			dev_err(&priv->spi->dev, "SPI audio receive failed: %d\n",
+-				ret);
++			dev_err_ratelimited(&priv->spi->dev,
++					    "SPI audio receive failed: %d\n", ret);
++			failed = true;
+ 			break;
+ 		}
+ 
+@@ -426,9 +428,15 @@ static void amzn_spi_data_read(struct work_struct *work)
+ 	kfree(timestamp_frame);
+ 	kfree(rx_frame);
+ 	kfree(tx_frame);
+-	amzn_spi_set_running(priv, false);
+ 	dev_dbg(&priv->spi->dev, "capture stopped, cycle range %lu-%lu us\n",
+ 		wakeup_min, wakeup_max);
++	/*
++	 * No more data will come for a stream that still wants it: report an xrun, so that the reader
++	 * returns and can start again.  The stop takes the stream lock and calls the STOP trigger; it
++	 * does not wait for this work, only sync_stop does, later and from the reader's context.
++	 */
++	if (failed && amzn_spi_is_running(priv))
++		snd_pcm_stop_xrun(substream);
+ }
+ 
+ static int amzn_spi_start_workqueue(struct amzn_spi_priv *priv,
+@@ -507,6 +515,21 @@ static int amzn_mt_spi_pcm_hw_free(struct snd_soc_component *component,
+ 	return snd_pcm_lib_free_pages(substream);
+ }
+ 
++/*
++ * Before a prepare, hw_params or hw_free after a stop: wait for the capture work.  Called without the
++ * stream lock, which the work takes.
++ */
++static int amzn_mt_spi_pcm_sync_stop(struct snd_soc_component *component,
++				     struct snd_pcm_substream *substream)
++{
++	struct amzn_spi_priv *priv = snd_soc_component_get_drvdata(component);
++
++	if (priv->spi_wq)
++		flush_work(&priv->spi_work);
++
++	return 0;
++}
++
+ static int amzn_mt_spi_pcm_trigger(struct snd_soc_component *component,
+ 				   struct snd_pcm_substream *substream, int cmd)
+ {
+@@ -522,6 +545,8 @@ static int amzn_mt_spi_pcm_trigger(struct snd_soc_component *component,
+ 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
+ 		if (!priv->spi_wq)
+ 			return -EPIPE;
++		/* Set here and never by the work: a STOP that comes before the work runs must hold. */
++		amzn_spi_set_running(priv, true);
+ 		queue_work(priv->spi_wq, &priv->spi_work);
+ 		return 0;
+ 	case SNDRV_PCM_TRIGGER_STOP:
+@@ -604,6 +629,7 @@ static const struct snd_soc_component_driver amzn_mt_spi_component = {
+ 	.hw_params = amzn_mt_spi_pcm_hw_params,
+ 	.hw_free = amzn_mt_spi_pcm_hw_free,
+ 	.trigger = amzn_mt_spi_pcm_trigger,
++	.sync_stop = amzn_mt_spi_pcm_sync_stop,
+ 	.pointer = amzn_mt_spi_pcm_pointer,
+ 	.copy = amzn_mt_spi_pcm_copy,
+ 	.pcm_construct = amzn_mt_spi_pcm_construct,

@@ -1,0 +1,40 @@
+From b3c0fb068a2624f7dbe6e3ed8b9518eb97bf4731 Mon Sep 17 00:00:00 2001
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 09:48:15 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+ .../conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c     | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
+index aa0c8e3d9..06211cf57 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/assoc.c
+@@ -435,6 +435,12 @@ VERIFY_IE_ENTRY_T rxAssocReqIETable[] = {
+ 	{ELEM_ID_RESERVED, NULL}	/* 255 */
+ };
+ 
++/* Read-only and always 1: marks a kernel with the change below. User space
++ * offers its hotspot only when this is there (/sys/module/wlan_mt/parameters/techo5_ap_ie_checked).
++ */
++static bool techo5_ap_ie_checked = true;
++module_param(techo5_ap_ie_checked, bool, 0444);
++
+ APPEND_VAR_IE_ENTRY_T txAssocRespIETable[] = {
+ 	{(ELEM_HDR_LEN + ELEM_MAX_LEN_ERP), NULL, rlmRspGenerateErpIE}
+ 	,			/* 42 */
+@@ -1565,7 +1571,12 @@ WLAN_STATUS assocProcessRxAssocReqFrame(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T
+ 		default:
+ 			for (i = 0; i < (sizeof(rxAssocReqIETable) / sizeof(VERIFY_IE_ENTRY_T)); i++) {
+ 
+-				if ((IE_ID(pucIE)) == rxAssocReqIETable[i].ucElemID) {
++				/* Only an entry with a function is used. The table ends with a placeholder
++				 * for element 255, the Element ID Extension, which has none; such an
++				 * element is skipped.
++				 */
++				if ((IE_ID(pucIE)) == rxAssocReqIETable[i].ucElemID &&
++				    rxAssocReqIETable[i].pfnVarifyIE) {
+ 					rxAssocReqIETable[i].pfnVarifyIE(prAdapter, prSwRfb, (P_IE_HDR_T) pucIE,
+ 									 &u2StatusCode);
+ 

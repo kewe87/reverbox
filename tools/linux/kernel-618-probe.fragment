@@ -1,0 +1,9 @@
+# The probe kernel (build-kernel-61.sh --linux-618 --probe): for a try on one unit, never in a release
+# (tools/image.py does not take it for a 6.1 kernel). tools/update-boot.py --probe-618 puts it in an image
+# whose init feeds the watchdog and keeps the kernel log (kernel-618-probe/).
+CONFIG_LOCALVERSION="-techo5-radar-probe"
+# The kernel feeds the watchdog the loader left running for this long after its driver started, and no longer:
+# a start that has not reached the probe's init by then restarts.
+CONFIG_WATCHDOG_OPEN_TIMEOUT=120
+# A talking kernel: every message, every initcall, and a buffer that holds them.
+CONFIG_CMDLINE="clk_ignore_unused ignore_loglevel log_buf_len=1M initcall_debug"

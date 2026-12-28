@@ -107,6 +107,33 @@ commit that is built, so the same source gives the same image; `KBUILD_BUILD_USE
 binary; `--tree DIR`, run from the tarball's own `reverbox/` copy of the script, builds it again (the README in
 the tarball has the command).
 
+### Linux 6.18
+
+```
+bash tools/linux/build-kernel-61.sh --linux-618           # -> build/kernel-618/reverbox-kernel-618.zImage-dtb
+bash tools/linux/build-kernel-61.sh --linux-618 --probe   # -> build/kernel-618-probe/reverbox-kernel-618-probe.zImage-dtb
+```
+
+6.18.71 from LibreEcho's pinned commit, with the changes in `tools/linux/kernel-618-patches/` and the settings in
+`tools/linux/kernel-618-radar.fragment`. Releases ship it for the unit's boot image, which `tools/update-boot.py`
+writes; the rescue system runs the 6.1 kernel. It has no access point: the daemon opens its sign-in hotspot on
+3.18 and 6.1 only.
+
+The probe is the build for a first start on one unit with the rescue system in boot_b:
+
+```
+python3 tools/update-boot.py --serial <serial> --address <address> --probe-618 \
+    --kernel build/kernel-618-probe/reverbox-kernel-618-probe.zImage-dtb
+python3 tools/linux/kernel-618-probe/collect.py --address <address>   # once it runs again, or from Rescue Mode
+python3 tools/update-boot.py --serial <serial> --address <address>    # back to the release's 6.1
+```
+
+Its image starts with `tools/linux/kernel-618-probe/init`, which feeds the watchdog (the probe kernel stops
+feeding it by itself after 120 s) and writes the kernel log to `/data/techo5-linux/probe-log/`, the last 8
+starts. `linux.img` stays the 6.1 image and the probe stays on trial, so the rescue system puts 6.1 back when a
+later start fails twice. The log begins once the slot has checked and mounted userdata, or 30 s after the
+partition appeared.
+
 ## 5. bluez-alsa (Linux)
 
 Alpine's `bluealsa` crashes at start-up on the Echo. [tools/linux/build-bluealsa.sh](../tools/linux/build-bluealsa.sh)

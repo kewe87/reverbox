@@ -1,0 +1,78 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:02:42 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/nic/adapter.h b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/nic/adapter.h
+index c00cbb5b4..234812afa 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/nic/adapter.h
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/include/nic/adapter.h
+@@ -929,6 +929,12 @@ struct _BSS_INFO_T {
+ 
+ 	/* Beacons in a row that show another security mode than the one of the connection. */
+ 	UINT_8 ucSecChangeBeacons;
++
++	/* The radio parameters the firmware last got by their own command; not valid after a BSS info
++	 * command or a new or ended connection.
++	 */
++	CMD_SET_BSS_RLM_PARAM_T rRlmParamSent;
++	BOOLEAN fgRlmParamSent;
+ };
+ 
+ struct _AIS_SPECIFIC_BSS_INFO_T {
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
+index 83c0c49d4..c6b6d2b90 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
+@@ -1381,8 +1381,16 @@ VOID rlmProcessBcn(P_ADAPTER_T prAdapter, P_SW_RFB_T prSwRfb, PUINT_8 pucIE, UIN
+ 
+ 			/* Appy new parameters if necessary */
+ 			if (fgNewParameter) {
++				CMD_SET_BSS_RLM_PARAM_T rParam;
++
+ 				DBGLOG(RLM, TRACE, "rlmProcessBcn\n");
+-				rlmSyncOperationParams(prAdapter, prBssInfo);
++				/* Every beacon ends up here: the firmware gets a command only for a change. The
++				 * structure has no padding and every member is filled.
++				 */
++				rlmFillSyncCmdParam(&rParam, prBssInfo);
++				if (!prBssInfo->fgRlmParamSent ||
++				    kalMemCmp(&rParam, &prBssInfo->rRlmParamSent, sizeof(rParam)) != 0)
++					rlmSyncOperationParams(prAdapter, prBssInfo);
+ 				fgNewParameter = FALSE;
+ 			}
+ 		}		/* end of IS_BSS_ACTIVE() */
+@@ -1536,6 +1544,11 @@ VOID rlmSyncOperationParams(P_ADAPTER_T prAdapter, P_BSS_INFO_T prBssInfo)
+ 
+ 	ASSERT(rStatus == WLAN_STATUS_PENDING);
+ 
++	if (rStatus == WLAN_STATUS_PENDING) {
++		prBssInfo->rRlmParamSent = *prCmdBody;
++		prBssInfo->fgRlmParamSent = TRUE;
++	}
++
+ 	cnmMemFree(prAdapter, prCmdBody);
+ }
+ 
+@@ -1676,6 +1689,8 @@ static VOID rlmBssReset(P_ADAPTER_T prAdapter, P_BSS_INFO_T prBssInfo)
+ 
+ 	/* A new or ended connection starts counting again. */
+ 	prBssInfo->ucSecChangeBeacons = 0;
++	/* The next beacon sends the radio parameters again. */
++	prBssInfo->fgRlmParamSent = FALSE;
+ 
+ 	prBssInfo->fgObssErpProtectMode = 0;	/* GO only */
+ 	prBssInfo->eObssHtProtectMode = 0;	/* GO only */
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic.c
+index edd87e34e..5a519bae0 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic.c
+@@ -2095,6 +2095,8 @@ WLAN_STATUS nicUpdateBss(IN P_ADAPTER_T prAdapter, IN ENUM_NETWORK_TYPE_INDEX_T
+ 				       FALSE,
+ 				       FALSE,
+ 				       NULL, NULL, sizeof(CMD_SET_BSS_INFO), (PUINT_8)&rCmdSetBssInfo, NULL, 0);
++	/* This command carries radio parameters too: the next beacon sends its own again. */
++	prBssInfo->fgRlmParamSent = FALSE;
+ 
+ 	/* if BSS-INFO is going to be disconnected state, free all correlated station records */
+ 	if (prBssInfo->eConnectionState == PARAM_MEDIA_STATE_DISCONNECTED) {

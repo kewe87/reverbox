@@ -1,0 +1,25 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:08:56 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c
+index a5ab4638c..fc72a8cee 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/common/wlan_oid.c
+@@ -8786,6 +8786,15 @@ wlanoidSetWSCAssocInfo(IN P_ADAPTER_T prAdapter,
+ 	if (u4SetBufferLen == 0)
+ 		return WLAN_STATUS_INVALID_LENGTH;
+ 
++	/* The element is taken when the field holds it; otherwise the association request
++	 * goes without one.
++	 */
++	if (u4SetBufferLen > sizeof(prAdapter->prGlueInfo->aucWSCAssocInfoIE)) {
++		*pu4SetInfoLen = sizeof(prAdapter->prGlueInfo->aucWSCAssocInfoIE);
++		prAdapter->prGlueInfo->u2WSCAssocInfoIELen = 0;
++		return WLAN_STATUS_INVALID_LENGTH;
++	}
++
+ 	*pu4SetInfoLen = u4SetBufferLen;
+ 
+ 	kalMemCopy(prAdapter->prGlueInfo->aucWSCAssocInfoIE, pvSetBuffer, u4SetBufferLen);

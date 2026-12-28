@@ -1,0 +1,87 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 13:57:12 +0100
+Subject: [PATCH] echo: security and stability update
+
+---
+diff --git a/drivers/iio/light/libreecho/ams_tsl2540_als.c b/drivers/iio/light/libreecho/ams_tsl2540_als.c
+index 25910bf21..b44d1d684 100644
+--- a/drivers/iio/light/libreecho/ams_tsl2540_als.c
++++ b/drivers/iio/light/libreecho/ams_tsl2540_als.c
+@@ -345,7 +345,7 @@ int tsl2540_get_lux(struct tsl2540_chip *chip)
+ 
+ 	if (!chip->als_gain_auto) {
+ 		if (ch0 <= TSL2540_MIN_ALS_VALUE) {
+-			dev_info(&chip->client->dev, "%s: darkness (%ld <= %d)\n",
++			dev_dbg(&chip->client->dev, "%s: darkness (%ld <= %d)\n",
+ 				__func__, ch0, TSL2540_MIN_ALS_VALUE);
+ 		} else if (ch0 >= chip->als_inf.saturation) {
+ 			dev_info(&chip->client->dev, "%s: saturation (%ld >= %d\n",
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic_pwr_mgt.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic_pwr_mgt.c
+index b4f4e4cdf..e3284b755 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic_pwr_mgt.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/nic/nic_pwr_mgt.c
+@@ -330,12 +330,12 @@ BOOLEAN nicpmSetDriverOwn(IN P_ADAPTER_T prAdapter)
+ 
+ 	while (1) {
+ 		if (i == 0 || i == 1)
+-			pr_err("ECHO_WLAN_HIF: before WHLPCR read iter=%u base=%p cpu=%u jiffies=%lu irq=%u preempt=%x\n",
++			pr_debug("ECHO_WLAN_HIF: before WHLPCR read iter=%u base=%p cpu=%u jiffies=%lu irq=%u preempt=%x\n",
+ 			       i, HifInfo->HifRegBaseAddr, raw_smp_processor_id(), jiffies,
+ 			       irqs_disabled(), preempt_count());
+ 		HAL_MCR_RD(prAdapter, MCR_WHLPCR, &u4RegValue);
+ 		if (i == 0 || i == 1)
+-			pr_err("ECHO_WLAN_HIF: after WHLPCR read iter=%u value=0x%08x cpu=%u jiffies=%lu\n",
++			pr_debug("ECHO_WLAN_HIF: after WHLPCR read iter=%u value=0x%08x cpu=%u jiffies=%lu\n",
+ 			       i, u4RegValue, raw_smp_processor_id(), jiffies);
+ 
+ 		if (u4RegValue & WHLPCR_FW_OWN_REQ_SET) {
+@@ -359,12 +359,12 @@ BOOLEAN nicpmSetDriverOwn(IN P_ADAPTER_T prAdapter)
+ 		if ((i & (LP_OWN_BACK_CLR_OWN_ITERATION - 1)) == 0) {
+ 			/* Software get LP ownership - per 256 iterations. */
+ 			if (i == 0)
+-				pr_err("ECHO_WLAN_HIF: before WHLPCR own-clear write value=0x%08lx base=%p cpu=%u jiffies=%lu\n",
++				pr_debug("ECHO_WLAN_HIF: before WHLPCR own-clear write value=0x%08lx base=%p cpu=%u jiffies=%lu\n",
+ 				       (unsigned long)WHLPCR_FW_OWN_REQ_CLR,
+ 				       HifInfo->HifRegBaseAddr, raw_smp_processor_id(), jiffies);
+ 			HAL_MCR_WR(prAdapter, MCR_WHLPCR, WHLPCR_FW_OWN_REQ_CLR);
+ 			if (i == 0)
+-				pr_err("ECHO_WLAN_HIF: after WHLPCR own-clear write cpu=%u jiffies=%lu\n",
++				pr_debug("ECHO_WLAN_HIF: after WHLPCR own-clear write cpu=%u jiffies=%lu\n",
+ 				       raw_smp_processor_id(), jiffies);
+ 		}
+ 
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/hif/ahb/ahb.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/hif/ahb/ahb.c
+index b96dd0120..1ff7251c4 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/hif/ahb/ahb.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/os/linux/hif/ahb/ahb.c
+@@ -1662,7 +1662,7 @@ static irqreturn_t HifAhbISR(IN int Irq, IN void *Arg)
+ 	/* Init */
+ 	IsrCnt++;
+ 	if (IsrCnt <= 5 || (IsrCnt % 1000) == 0)
+-		pr_err("ECHO_WLAN_IRQ: enter count=%u irq=%d cpu=%u jiffies=%lu\n",
++		pr_debug("ECHO_WLAN_IRQ: enter count=%u irq=%d cpu=%u jiffies=%lu\n",
+ 		       IsrCnt, Irq, raw_smp_processor_id(), jiffies);
+ 	ASSERT(prNetDevice);
+ 	GlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prNetDevice));
+@@ -1682,7 +1682,7 @@ static irqreturn_t HifAhbISR(IN int Irq, IN void *Arg)
+ 
+ 	HIF_REG_WRITEL(HifInfo, MCR_WHLPCR, WHLPCR_INT_EN_CLR);
+ 	if (IsrCnt <= 5 || (IsrCnt % 1000) == 0)
+-		pr_err("ECHO_WLAN_IRQ: after INT_EN_CLR count=%u cpu=%u jiffies=%lu\n",
++		pr_debug("ECHO_WLAN_IRQ: after INT_EN_CLR count=%u cpu=%u jiffies=%lu\n",
+ 		       IsrCnt, raw_smp_processor_id(), jiffies);
+ 
+ #if 0
+diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
+index c4b029ea2..2bb3265d0 100644
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+@@ -311,7 +311,7 @@ static int mtk_wdt_ping(struct watchdog_device *wdt_dev)
+ 	void __iomem *wdt_base = mtk_wdt->wdt_base;
+ 
+ 	iowrite32(WDT_RST_RELOAD, wdt_base + WDT_RST);
+-	pr_info_ratelimited("mtk-wdt 10007000.toprgu: keepalive ping mode=0x%x req_mode=0x%x req_irq=0x%x\n",
++	pr_debug_ratelimited("mtk-wdt 10007000.toprgu: keepalive ping mode=0x%x req_mode=0x%x req_irq=0x%x\n",
+ 			    ioread32(wdt_base + WDT_MODE),
+ 			    ioread32(wdt_base + MT8163_WDT_REQ_MODE),
+ 			    ioread32(wdt_base + MT8163_WDT_REQ_IRQ_EN));

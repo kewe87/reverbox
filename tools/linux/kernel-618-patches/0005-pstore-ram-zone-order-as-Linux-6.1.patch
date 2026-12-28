@@ -1,0 +1,40 @@
+From d62c8c982df66d3eee93b2444f06fe47552270e5 Mon Sep 17 00:00:00 2001
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:00:00 +0100
+Subject: [PATCH] pstore/ram: the pmsg zone after ftrace's, as Linux 6.1 lays
+ the region out
+
+6.18 puts pmsg before ftrace. Rescue Mode and the way back run 6.1 on the same reserved memory: with another
+order it reads neither what 6.18 wrote to pmsg nor the other way round.
+---
+ fs/pstore/ram.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/fs/pstore/ram.c b/fs/pstore/ram.c
+index a11036272..a6b75b50d 100644
+--- a/fs/pstore/ram.c
++++ b/fs/pstore/ram.c
+@@ -798,11 +798,6 @@ static int ramoops_probe(struct platform_device *pdev)
+ 	if (err)
+ 		goto fail_init;
+ 
+-	err = ramoops_init_prz("pmsg", dev, cxt, &cxt->mprz, &paddr,
+-				cxt->pmsg_size, 0);
+-	if (err)
+-		goto fail_init;
+-
+ 	cxt->max_ftrace_cnt = (cxt->flags & RAMOOPS_FLAG_FTRACE_PER_CPU)
+ 				? nr_cpu_ids
+ 				: 1;
+@@ -814,6 +809,11 @@ static int ramoops_probe(struct platform_device *pdev)
+ 	if (err)
+ 		goto fail_init;
+ 
++	err = ramoops_init_prz("pmsg", dev, cxt, &cxt->mprz, &paddr,
++				cxt->pmsg_size, 0);
++	if (err)
++		goto fail_init;
++
+ 	cxt->pstore.data = cxt;
+ 	/*
+ 	 * Prepare frontend flags based on which areas are initialized.

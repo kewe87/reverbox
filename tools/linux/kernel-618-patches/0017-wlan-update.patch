@@ -1,0 +1,43 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:02:39 +0100
+Subject: [PATCH] wlan: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
+index 39c27ce44..d11e75455 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/drv_wlan/mt_wifi/wlan/mgmt/rlm.c
+@@ -1731,19 +1731,31 @@ VOID rlmProcessSpecMgtAction(P_ADAPTER_T prAdapter, P_SW_RFB_T prSwRfb)
+ VOID rlmProcessChannelSwitchIE(P_ADAPTER_T prAdapter, P_IE_CHANNEL_SWITCH_T prChannelSwitchIE)
+ {
+ 	P_BSS_INFO_T prAisBssInfo;
++	UINT_8 ucChannel;
+ 
+ 	ASSERT(prAdapter);
+ 	ASSERT(prChannelSwitchIE);
+ 
++	/* Only a complete element is read. */
++	if (prChannelSwitchIE->ucLength != sizeof(IE_CHANNEL_SWITCH_T) - ELEM_HDR_LEN)
++		return;
++
+ 	DBGLOG(RLM, INFO, "[5G DFS] rlmProcessChannelSwitchIE \r\n");
+ 	DBGLOG(RLM, INFO, "[5G DFS] ucChannelSwitchMode[%d], ucChannelSwitchCount[%d], ucNewChannelNum[%d] \r\n",
+ 	       prChannelSwitchIE->ucChannelSwitchMode,
+ 	       prChannelSwitchIE->ucChannelSwitchCount, prChannelSwitchIE->ucNewChannelNum);
+ 	if (prChannelSwitchIE->ucChannelSwitchMode == 1) {
+ 		prAisBssInfo = &(prAdapter->rWifiVar.arBssInfo[NETWORK_TYPE_AIS_INDEX]);
++		ucChannel = prChannelSwitchIE->ucNewChannelNum;
++		/* A channel of the current band that this device may use. The DFS channels 52 to 144 are
++		 * not in the driver's domain tables (CFG_CUSTOM_REG), but an access point may move to them.
++		 */
++		if (!rlmDomainIsLegalChannel(prAdapter, prAisBssInfo->eBand, ucChannel) &&
++		    !(prAisBssInfo->eBand == BAND_5G && ucChannel >= 52 && ucChannel <= 144 && !(ucChannel % 4)))
++			return;
+ 		DBGLOG(RLM, INFO, "[5G DFS] switch channel [%d]->[%d] \r\n", prAisBssInfo->ucPrimaryChannel,
+-		       prChannelSwitchIE->ucNewChannelNum);
+-		prAisBssInfo->ucPrimaryChannel = prChannelSwitchIE->ucNewChannelNum;
++		       ucChannel);
++		prAisBssInfo->ucPrimaryChannel = ucChannel;
+ 		nicUpdateBss(prAdapter, prAisBssInfo->ucNetTypeIndex);
+ 	}
+ 

@@ -95,7 +95,10 @@ class Source(unittest.TestCase):
                 (('--commit', self.with_fragment), 'go together'),
                 (('--source', self.repo, '--commit', 'HEAD'), 'full commit id'),
                 (('--source', self.repo, '--commit', self.without_fragment), 'has no ' + FRAGMENT),
-                (('--tree', self.repo), '--tree goes with -o only')):
+                (('--tree', self.repo), '--tree goes with -o only'),
+                (('--probe',), '--probe goes with --linux-618'),
+                (('--linux-618', '--source', self.repo, '--commit', self.with_fragment),
+                 'goes without --source and --commit')):
             with self.subTest(args=args):
                 r = self.run_script(*args)
                 self.assertNotEqual(r.returncode, 0)

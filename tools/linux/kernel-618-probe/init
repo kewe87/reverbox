@@ -1,0 +1,12 @@
+#!/bin/busybox.static sh
+# PID 1 of a probe image (tools/update-boot.py --probe-618): starts the probe's helper (log beside this file) and then
+# the ordinary init (tools/linux/init, here /init.reverbox) as PID 1. Nothing here may hold the start up.
+#
+# The helper lives on a tmpfs of its own with its own copy of busybox: the switch into the slot deletes the
+# initramfs's files, and /proc, /sys and /dev move away from under it.
+BB=/bin/busybox.static
+if $BB mkdir -p /probe && $BB mount -t tmpfs -o mode=0700,size=4m tmpfs /probe &&
+	$BB cp $BB /probe/busybox && $BB cp /probe-log /probe/log; then
+	(cd /probe && exec ./busybox sh ./log) < /dev/null > /dev/null 2>&1 &
+fi
+exec /init.reverbox "$@"

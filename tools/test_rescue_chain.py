@@ -203,6 +203,24 @@ class Starts(Case):
                 self.assertEqual(f.store('boot-trial.failed').split()[0], trial(kernel)['boot-trial'].strip())
                 self.assertIsNone(f.store('boot-trial'))
 
+    def test_the_probes_note_brings_the_previous_image_back(self):
+        # The Linux 6.18 probe notes itself as on trial again after each healthy start, with no sum
+        # (tools/linux/kernel-618-probe/log): should a later start fail, the previous image comes back.
+        noted = {'boot-trial': 'probe\n', 'linux-prev.img': sim.image(b'OK')}
+        for kernel in (b'HANG', b'PANIC'):
+            with self.subTest(kernel=kernel):
+                f = self.flash(p12=sim.image(kernel), store=noted)
+                self.cut_everywhere(f.copy(f.path + 'c'), ('up',), 12)
+                self.settle(f, 'up', 7)
+                with open(os.path.join(f.path, 'p12'), 'rb') as p12:
+                    self.assertEqual(p12.read(), sim.image(b'OK'))
+                self.assertIsNone(f.store('boot-trial'))
+        # And the counter-check: without the note the image stays, and the rescue system is where it ends.
+        f = self.flash(p12=sim.image(b'HANG'), store={'linux-prev.img': sim.image(b'OK')})
+        self.settle(f, 'rescue', 10)
+        with open(os.path.join(f.path, 'p12'), 'rb') as p12:
+            self.assertEqual(p12.read(), sim.image(b'HANG'))
+
     def test_a_good_boot_image_on_trial_is_kept(self):
         f = self.flash(store=trial(b'OK', b'HANG'))
         self.cut_everywhere(f.copy(f.path + 'c'), ('up',), 4)

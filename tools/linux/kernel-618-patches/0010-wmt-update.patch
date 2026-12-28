@@ -1,0 +1,29 @@
+From: kewe87 <91867712+kewe87@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:26:43 +0100
+Subject: [PATCH] wmt: security and stability update
+
+---
+diff --git a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/bgw_desense.c b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/bgw_desense.c
+index 359c90680..d9da21119 100644
+--- a/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/bgw_desense.c
++++ b/drivers/misc/mediatek/mt8163-connectivity/conn_soc/common/linux/pub/bgw_desense.c
+@@ -101,13 +101,18 @@ static void nl_data_handler(struct sk_buff *__skb)
+ 
+ 	MSG("we got netlink message\n");
+ 	len = NLMSG_SPACE(MAX_NL_MSG_LEN);
++	/* Administrators' messages of the expected size only; the code below reads the first
++	 * three bytes of one.
++	 */
++	if (!netlink_capable(__skb, CAP_NET_ADMIN) || __skb->len < NLMSG_LENGTH(3))
++		return;
+ 	skb = skb_get(__skb);
+ 	if (skb == NULL)
+ 		ERR("skb_get return NULL");
+ 	if (skb->len >= NLMSG_SPACE(0)) {	/*presume there is 5byte payload at leaset */
+ 		MSG("length is enough\n");
+ 		nlh = nlmsg_hdr(skb);	/* point to data which include in skb */
+-		memcpy(str, NLMSG_DATA(nlh), sizeof(str));
++		memcpy(str, NLMSG_DATA(nlh), 3);
+ 		for (i = 0; i < 3; i++)
+ 			MSG("str[%d = %c]", i, str[i]);
+ 		MSG("str[0] = %d, str[1] = %d, str[2] = %d\n", str[0], str[1], str[2]);
