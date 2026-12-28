@@ -7,6 +7,16 @@ second release of December 2026. Each version's section names the TECHO5 version
 
 This version is based on TECHO5 Dot v1.0.117 and the changes made there since. Compared with 2026.12.2:
 
+### Added
+
+- Hang watch: when the daemon stops answering for about 90 seconds, it is started again; if that does not help, the
+  Echo restarts, a limited number of times.
+- Sensors for dropped Wi-Fi connections, audio dropouts and wake words that were turned down.
+- With Home Assistant gone for two minutes, the Echo says so after the wake word (English and German; a tone in other
+  languages). It can be turned off on the setup page.
+- Optional: alarms and timers, and system entities, under two devices of their own in Home Assistant. Off by default;
+  turn it off again before you go back to an older version.
+
 ### Changed
 
 - Security and stability updates. Add-ons are kept further apart from the Echo's own services on Linux 6.18.
@@ -17,6 +27,9 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
 - [Rescue Mode](docs/rescue.md) is now part of every install and of the change to Linux 6.18. `update-boot.py` sets it
   up or brings it up to date first, tests it on the Echo, and writes Linux 6.18 only after the test has passed. If the
   new kernel does not start healthily, Rescue Mode puts the last good one back. The installer's `--no-rescue` is gone.
+- Letting a browser into the setup page shows the same four-digit code there and on the Echo's side to compare, and a
+  first Home Assistant can add an Echo without a key only for 30 minutes after a start, or when you open it.
+- The light comes on as soon as the wake word is heard; the tone still waits for Home Assistant's check.
 - New installs start on Linux 6.1; move them to 6.18 with `update-boot.py` afterwards.
 
 ### Known limits of Linux 6.18
