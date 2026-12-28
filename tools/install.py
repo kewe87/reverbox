@@ -27,14 +27,16 @@ built from it and the unit's own recovery backup. What it does, stopping at the 
   7. arms the Linux boot, reboots, and looks for the unit on the network (the Linux 6.1 kernel has no USB
      console; with a kernel of your own that has one, it waits there for a healthy boot)
 
-On a unit in TWRP it also sets up Rescue Mode (docs/rescue.md), without asking: a second small system in
-boot_b that repairs a unit whose first one does not start, built here for this unit and written after step 6. The unit
-tests it by itself after its first good start and counts on it only when that passed. Where it cannot be set up, the rest
-is installed all the same, and the end says why and how to do it later. --no-rescue leaves it out. Fire OS no longer
-starts while it is there.
+Rescue Mode (docs/rescue.md) is part of every install, set up without asking: a second small system in boot_b that
+repairs a unit whose first one does not start, built here for this unit and written after step 6. The unit tests it
+by itself after its first good start and counts on it only when that passed. Where it cannot be set up, the installer
+says why and stops before anything is written; where it fails after that, the install is finished and reported as
+incomplete, with the command that finishes it. Fire OS no longer starts while it is there.
 
-Prerequisites on the unit: unlocked (amonet), Fire OS 6 in its system slots, and either in TWRP or in Fire OS
-with adb as root. Step by step from a stock Echo:
+This installs Linux 6.1. tools/update-boot.py then moves a unit to the release's Linux 6.18.
+
+Prerequisites on the unit: unlocked (amonet), Fire OS 6 in its system slots, and in TWRP (from Fire OS with adb
+as root: adb reboot recovery). Step by step from a stock Echo:
 https://github.com/kewe87/reverbox/blob/main/docs/install.md
 """
 import argparse
@@ -58,8 +60,8 @@ from reverboxlib import (CONSOLE_DOT, Adb, Console, Fail, ask, ask_name, ask_wif
                          check_serial_access, console_hint, default_dir, download_checked, fail, hash_file,
                          head_is_android, interactive, md5, need, new_api_key, note, pick_unit, repo_root, run_main, step,
                          tar_read, valid_api_key, write_private)
-from image import (BOARD_TYPE_IDS, PARTS, ReverboxRelease, board_from_product, build_boot_image,  # noqa: E402
-                   is_linux_image, kernel_board, kernel_is_61)
+from image import (BOARD_TYPE_IDS, KERNEL_618_ASSETS, PARTS, ReverboxRelease, board_from_product,  # noqa: E402
+                   build_boot_image, is_linux_image, kernel_board, kernel_is_61, kernel_is_618)
 
 _spec = importlib.util.spec_from_file_location('install_rescue',
                                                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'install-rescue.py'))
@@ -339,18 +341,6 @@ exit 1
 STEP_APPLETS = ('cat', 'chmod', 'cut', 'dd', 'head', 'mkdir', 'mv', 'rm', 'sha256sum', 'sync', 'tr')
 
 
-def yes(question, default=True):
-    """A yes or no question; default is what anything that begins with neither y nor n means."""
-    answer = input('   %s [%s]: ' % (question, 'Y/n' if default else 'y/N')).strip().lower()
-    return not answer.startswith('n') if default else answer.startswith('y')
-
-
-def rescue_missed(present, why, advice=None):
-    """A Rescue Mode that is not set up, kept for the last screen. present: the Echo has an earlier one. advice: what to
-    do about it, or None for try_again()."""
-    return {'state': 'missed', 'present': present, 'why': why, 'advice': advice}
-
-
 def rescue_obstacle(adb, bn, type_id, twrp, slot):
     """Why this run cannot write boot_b, or None. The checks of install-rescue.py probe, as far as TWRP has them."""
     if not twrp:
@@ -368,20 +358,13 @@ def rescue_obstacle(adb, bn, type_id, twrp, slot):
 
 
 def rescue_offer(a, adb, bn, type_id, twrp, slot):
-    """Step 1 on a radar: None to leave the rescue system alone (--no-rescue), rescue_missed() where it cannot be set
-    up, else whether one is in boot_b already. Nothing is asked: Rescue Mode is part of the install."""
+    """Step 1 on a radar: stops where the rescue system cannot be set up, else says whether one is in boot_b
+    already. Nothing is asked: Rescue Mode is part of the install."""
     present = adb.sh(P11_MARK).replace('\0', '') == RESCUE_MARK
-    left = 'left as it is' if present else 'not set up'
-    if a.rescue is False:
-        note('Rescue Mode: %s (--no-rescue)' % left)
-        return None
     why = rescue_obstacle(adb, bn, type_id, twrp, slot)
     if why:
-        note('Rescue Mode: %s, because %s. The firmware install goes on.' % (left, why))
-        if twrp and slot != '_b' and BOARD_TYPE_IDS.get(type_id) == RESCUE_BOARD:
-            return rescue_missed(present, why, 'There is nothing you need to do. While that is so, running the '
-                                 'installer again does not change it.')
-        return rescue_missed(present, why)
+        fail('Rescue Mode is part of every install, and it cannot be set up here, because %s. Nothing was written '
+             'to the Echo.' % why)
     note('Rescue Mode: already on this Echo' if present else
          'Rescue Mode: will be set up too. Fire OS then no longer starts until it is removed (docs/rescue.md)')
     return {'present': present}
@@ -428,7 +411,7 @@ class TwrpPartition:
 
 def rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store):
     """Step 3: the rescue image for this unit, built and compared with the one it has. Reads the unit, writes nothing to
-    it but files in TWRP's RAM. Returns what rescue_install is to do, or None for nothing."""
+    it but files in TWRP's RAM. Returns what rescue_install is to do."""
     note('Rescue Mode: building its image for this Echo (about half a minute)')
     probe = tar_read(rootfs, 'etc/techo5/boot.sh')
     if probe is None or b'rescue-probe' not in probe:
@@ -460,7 +443,7 @@ def rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store):
             if adb.exec_out_to_file('cat ' + P11, copy) != 0 or hash_file(copy) != was:
                 fail(unreadable)
             try:
-                old_kernel, old_files = build_rescue.read_image(copy)
+                old_files = build_rescue.read_image(copy)[1]
                 with open(copy, 'rb') as f:
                     old = f.read()
             except Fail as e:
@@ -473,6 +456,8 @@ def rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store):
         build_rescue.build_unit_image(header, kernel, program, firmware, rel, out, password, None, name)
         with open(out, 'rb') as f:
             data = f.read()
+    # Saved now, so that a copy that cannot be taken stops the run before anything is written.
+    install_rescue.save_p11(TwrpPartition(adb), unit, was, False)
     armed = adb.sh('test -e %s/rescue-fixed && echo y' % store) == 'y'
     plan = {'data': data, 'was': was, 'password': password, 'name': name, 'armed': False, 'action': 'write'}
     if old:
@@ -487,18 +472,19 @@ def rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store):
         if not armed:
             note('Rescue Mode: the one on this Echo has not passed its test; it is written again')
             return plan
-        # One that has passed its test is not given up for one that has not, unless the owner says so. One on the
-        # older Linux 3.18 is the exception: replacing it is the answer unless the owner says no.
-        if build_rescue.KERNEL_LINE in build_rescue.unpacked_kernel(old_kernel):
-            renew = not interactive() or yes('The Rescue Mode on this Echo runs on the older Linux 3.18 kernel. Replace '
-                                             'it? The new one is tested only once it has replaced it.')
-        else:
-            renew = interactive() and yes('A newer Rescue Mode is available. The one on this Echo has passed its test; '
-                                          'the newer one is tested only once it has replaced it. Renew it?', default=False)
-        if not renew:
-            note('Rescue Mode: the one on this Echo is left as it is')
-            plan.update(data=old, action='keep', pending=False)
+        note('Rescue Mode: the one on this Echo is older than the release\'s; it is written again and tested')
     return plan
+
+
+def room_for_rescue(adb, stage, store, image, recovery):
+    """Stops when the store would not have the 40 MB rescue_install needs once the boot image and the TWRP copy are in
+    it; what an earlier install left there is written over, so it counts as free."""
+    free = adb.sh('df -k %s | %s/busybox awk \'END { print $(NF-2) }\'' % (os.path.dirname(store), stage))
+    old = adb.sh('cd %s 2>/dev/null && %s/busybox du -k linux.img twrp.img 2>/dev/null | %s/busybox awk '
+                 '\'{ s += $1 } END { print s + 0 }\'' % (store, stage, stage))
+    need = 40 * 1024 + (os.path.getsize(image) + os.path.getsize(recovery)) // 1024
+    if not free.isdigit() or int(free) + (int(old) if old.isdigit() else 0) < need:
+        fail('the Echo has %s KB free, and this needs %d KB' % (free or 'an unknown number of', need))
 
 
 def rescue_steps(size, want, was, image_id, misc=P_MISC, p11=P11, store=STORE):
@@ -554,7 +540,6 @@ def rescue_install(a, adb, plan, unit, stage, store):
     with tempfile.TemporaryDirectory(dir=a.work) as work:
         try:
             if plan['action'] == 'write':
-                install_rescue.save_p11(TwrpPartition(adb), unit, plan['was'], False)
                 data = install_rescue.tagged(plan['data'])
                 plan['id'] = data[install_rescue.ID].hex()
                 free = adb.sh('df -k %s | %s/busybox awk \'END { print $(NF-2) }\'' % (store, stage))
@@ -719,25 +704,34 @@ def try_again(a):
             % tool_command(a, 'install.py', args))
 
 
+def update_command(a, address):
+    return tool_command(a, 'update-boot.py', ['--serial', a.serial, '--address', address or '<address>'])
+
+
+def incomplete(rescue, seen):
+    """Whether the install ends without the rescue system it is to have: it was not written, or its test did not pass."""
+    return bool(rescue) and (rescue['state'] == 'failed' or seen in ('failed', 'gone', 'stuck'))
+
+
+def how_to_finish(a, address):
+    return ('To finish it, run the installer again from TWRP:\n    %s\nor, with the Echo running and its SSH switch on:\n'
+            '    %s\n(the second sets Rescue Mode up, tests it, and then moves the Echo to Linux 6.18).'
+            % (tool_command(a, 'install.py', ['--serial', a.serial] + (
+                ['--release', typed(a.release)] if a.release != 'latest' else []) + (
+                ['--for-someone-else'] if a.for_someone_else else [])), update_command(a, address)))
+
+
 def rescue_report(a, rescue, unit, address, seen=None, host=''):
-    """What the end of the install says about the rescue system: not set up, ready, test not passed, or not to be told
-    from here. seen: watch_test's verdict. host: the Echo's name on the network, for when no address is known."""
+    """What the end of the install says about the rescue system: incomplete, ready, or not to be told from here. seen:
+    watch_test's verdict. host: the Echo's name on the network, for when no address is known."""
     if not rescue:
         return
     print()
-    if rescue['state'] == 'missed':
-        if rescue['present']:
-            print('Rescue Mode was NOT set up by this run, because %s.' % rescue['why'])
-            print('Reverbox is installed and runs normally. The Rescue Mode the Echo had is left as it was.')
-        else:
-            print('Rescue Mode is NOT set up, because %s.' % rescue['why'])
-            print('Reverbox is installed and runs normally without it.')
-        print(rescue['advice'] or try_again(a))
-        return
+    address = address or (host + '.local' if host else '')
     replaced = 'The Rescue Mode this Echo had before was replaced and is gone. Fire OS still does not start on it.'
     if rescue['state'] == 'failed':
-        print('Rescue Mode is not set up: %s.' % rescue['why'])
-        print('Reverbox is installed and runs as it does without it. %s' % try_again(a))
+        print('INCOMPLETE: Rescue Mode is part of the install and is not set up: %s.' % rescue['why'])
+        print('Reverbox is installed and runs on Linux 6.1. %s' % how_to_finish(a, address))
         if rescue.get('replaced'):
             print(replaced)
         return
@@ -754,13 +748,13 @@ def rescue_report(a, rescue, unit, address, seen=None, host=''):
         print('Rescue Mode: ready. Its test passed.')
     elif seen in ('failed', 'gone', 'stuck'):
         if seen == 'failed':
-            print('Rescue Mode: the test did not pass, and the Echo runs on as normal, without Rescue Mode.')
-            print('To try again, run the installer again from TWRP.')
+            print('INCOMPLETE: the test of Rescue Mode did not pass, and the Echo runs on as normal, without Rescue Mode.')
         else:
-            print('Rescue Mode: the test did not pass (%s).' % (
+            print('INCOMPLETE: the test of Rescue Mode did not pass (%s).' % (
                 'the Echo did not come back from it' if seen == 'gone' else 'the Echo stayed in the rescue system'))
             print('Pull the power plug, hold Volume+ and plug it in again. The Echo then runs as normal, without Rescue '
                   'Mode.')
+        print(how_to_finish(a, address))
         if rescue.get('replaced'):
             print(replaced)
         return
@@ -837,8 +831,8 @@ def finish_without_console(a, ip, shown, key_file, rescue=None, unit=None):
     host = node_slug(shown[0]) if shown else ''
     if seen in ('gone', 'stuck'):
         print('Installed. Then came the test of Rescue Mode.')
-        rescue_report(a, rescue, unit, address, seen)
-        return
+        rescue_report(a, rescue, unit, address, seen, host)
+        return seen
     if address:
         print("Installed, and %s:6053 (Home Assistant's API port) answers. %s" % (
             address, 'The Echo started well.' if seen == 'ready' else 'Whether the start counts as healthy was not checked.'))
@@ -849,11 +843,12 @@ def finish_without_console(a, ip, shown, key_file, rescue=None, unit=None):
               'That alone is not a failure: give it a few more minutes.')
     if a.for_someone_else:
         rescue_report(a, rescue, unit, address)
-        return
+        return seen
     print('To see that it runs: in Home Assistant, Settings, Devices & services, it shows up (or comes back online);')
     print('then say the wake word. With its SSH switch on, "ssh root@<address> slotctl status" shows what it started.')
     print('If it never shows up, docs/details.md says how to get back to TWRP.')
     rescue_report(a, rescue, unit, address, seen, host)
+    return seen
 
 
 def system_lookup(name):
@@ -988,12 +983,9 @@ def main():
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
     ap.add_argument('--for-someone-else', action='store_true',
                     help='a gift install: no Wi-Fi, name or key is asked for or written; the Echo starts its own setup when next powered on')
-    rescue_line = ap.add_mutually_exclusive_group()
-    rescue_line.add_argument('--rescue', dest='rescue', action='store_const', const=True, help='kept for '
-                             'older command lines; Rescue Mode is set up without it')
-    rescue_line.add_argument('--no-rescue', dest='rescue', action='store_const', const=False,
-                             help='for experts: do not set up Rescue Mode, and leave boot_b as it is '
-                             '(docs/rescue.md)')
+    ap.add_argument('--rescue', action='store_true', help='kept for older command lines; Rescue Mode is part of '
+                    'every install')
+    ap.add_argument('--no-rescue', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--rescue-kernel', help="a Linux 6.1 kernel you built (build-kernel-61.sh) for Rescue Mode, "
                     "instead of the release's")
     ap.add_argument('--rescue-program', help="a rescue program you built (echod/cmd/techo5-rescue) instead of the release's")
@@ -1005,6 +997,9 @@ def main():
     if sys.version_info < (3, 8):
         fail('this needs Python 3.8 or newer, and this is %d.%d: install a newer one from python.org and run it again; '
              'nothing was touched' % sys.version_info[:2])
+    if a.no_rescue:
+        fail('--no-rescue is gone: Rescue Mode is part of every install (docs/rescue.md). Run again without it; '
+             'nothing was touched')
     check_gift(a, **{'--name': a.name, '--wifi': a.wifi_ssid, '--wifi-passphrase-file': a.wifi_passphrase_file,
                      '--key-file': a.key_file, '--ssh-key': a.ssh_key})
     need(a.adb, 'install the Android platform tools (adb)')
@@ -1197,25 +1192,25 @@ def main():
     for f in (rootfs, kernel):
         if f and not os.path.exists(f):
             fail('no file at %s' % f)
+    if kernel and kernel_is_618(kernel, board):
+        fail('this installs Linux 6.1; Linux 6.18 goes on afterwards with tools/update-boot.py, once the Echo counts '
+             'on its Rescue Mode. Nothing was written')
     # The release's 6.1 kernel or one of one's own: it decides how the first start is looked at (step 7).
     on_61 = bool(kernel) and kernel_is_61(kernel, board)
     note('kernel: %s' % ('%s (%s)' % (os.path.basename(kernel), 'Linux 6.1' if on_61 else 'not 6.1')
                          if kernel else "the unit's own (no Bluetooth)"))
     image = os.path.join(unit, 'reverbox-linux.img')
-    build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel)
+    build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel,
+                     wpa_supplicant=rel.wpa_supplicant)
     note('boot image %d bytes, root filesystem %d bytes' % (os.path.getsize(image), os.path.getsize(rootfs)))
-    rescue = None
-    if offer and offer.get('state') == 'missed':
-        rescue = offer
-    elif offer:
-        # Whatever goes wrong here, the firmware install goes on.
-        try:
-            rescue = rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store)
-        except Exception as e:
-            why = str(e).rstrip('.')
-            note('Rescue Mode: %s: %s. Nothing was written for it; the firmware install goes on.'
-                 % ('left as it is' if offer['present'] else 'not set up', why))
-            rescue = rescue_missed(offer['present'], why)
+    # Everything Rescue Mode needs is made and checked here, before the first write: without it nothing is installed.
+    try:
+        rescue = rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store)
+        if rescue['action'] == 'write':
+            room_for_rescue(adb, stage, store, image, recovery)
+    except (Fail, OSError) as e:
+        fail('Rescue Mode is part of every install, and it cannot be set up: %s. Nothing was written to the Echo.'
+             % str(e).rstrip('.'))
 
     # ---------------------------------------------------------------------------------------- 4
     step('Home Assistant identity')
@@ -1294,9 +1289,7 @@ def main():
 
     if a.dry_run:
         print('\nDry run: checks, backups and builds done; nothing written to %s.\n  boot image:      %s\n  root filesystem: %s' % (a.serial, image, rootfs))
-        if rescue:
-            print('  Rescue Mode:     %s' % ({'write': 'would be written to boot_b', 'keep': 'would be kept'}.get(
-                rescue.get('action')) or 'would not be set up: ' + rescue['why']))
+        print('  Rescue Mode:     %s' % {'write': 'would be written to boot_b', 'keep': 'would be kept'}[rescue['action']])
         return
     if not on_61:
         check_serial_access(must=False)
@@ -1391,9 +1384,8 @@ def main():
         adb.sh('chmod 644 /data/misc/echolocal/models/*')
     os.rmdir(tmp)
 
-    if rescue and rescue.get('state') != 'missed':
-        step('Rescue Mode')
-        rescue = rescue_install(a, adb, rescue, unit, stage, store)
+    step('Rescue Mode')
+    rescue = rescue_install(a, adb, rescue, unit, stage, store)
 
     # ---------------------------------------------------------------------------------------- 7
     step('arming the Linux boot and rebooting')
@@ -1428,8 +1420,15 @@ def main():
         fail('adb reboot recovery failed (%s). The install is done; reboot the unit by hand (unplug the power and '
              'plug it back in), or run the installer again.' % (r.stderr or b'').decode('utf-8', 'replace').strip())
 
+    # Linux 6.18 is offered once, after everything else; not for a gift, whose owner has nothing set up yet.
+    later = not a.for_someone_else and bool(rel.rel.signed(KERNEL_618_ASSETS[board]))
+
     if on_61:
-        finish_without_console(a, ip, shown, key_file, rescue, unit)
+        seen_test = finish_without_console(a, ip, shown, key_file, rescue, unit)
+        if incomplete(rescue, seen_test):
+            sys.exit(1)
+        if later:
+            print_later(a, ip, shown)
         return
 
     # The unit is found on its USB serial console by its own serial number and asked how the boot went:
@@ -1542,6 +1541,17 @@ def main():
         rescue_report(a, rescue, unit, ip, seen_test)
         sys.exit(1)
     rescue_report(a, rescue, unit, ip, seen_test, node_slug(shown[0]) if shown else '')
+    if incomplete(rescue, seen_test):
+        sys.exit(1)
+    if later:
+        print_later(a, ip, shown)
+
+
+def print_later(a, ip, shown):
+    """How a unit just installed gets the release's Linux 6.18 kernel."""
+    host = node_slug(shown[0]) if shown else ''
+    print('\nThe Echo runs Linux 6.1 now. For Linux 6.18, once Rescue Mode is ready and with the SSH switch on:\n    %s'
+          % update_command(a, ip or (host + '.local' if host else '')))
 
 
 if __name__ == '__main__':

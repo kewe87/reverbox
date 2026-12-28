@@ -88,6 +88,8 @@ class Image(unittest.TestCase):
         self.program = self.put('techo5-rescue', program(b'the rescue program'))
         self.put('busybox.static', b'static busybox')
         self.put('wmtup', b'wmtup')
+        self.wpa = b'our wpa_supplicant: ' + br.wpa_fixed.__globals__['WPA_FIXED_MARK']
+        self.put('wpa_supplicant', self.wpa)
         self.fw = self.path('fw')
         os.makedirs(self.fw)
         for name in ('WIFI_RAM_CODE_8163', 'WMT_SOC.cfg', 'ROMv2_lm_patch_1_0_hdr.bin'):
@@ -119,7 +121,7 @@ class Image(unittest.TestCase):
     def run_tool(self, *extra, firmware=True):
         """build-rescue.py as from the command line, with the release's files stood in for."""
         rel = mock.Mock(version='v0', alpine=self.path('alpine.tar.gz'), busybox=self.path('busybox.static'),
-                        wmtup=self.path('wmtup'), apks=self.path('apks'), rootfs=self.path('rootfs.tar.gz'))
+                        wmtup=self.path('wmtup'), apks=self.path('apks'), rootfs=self.path('rootfs.tar.gz'), wpa_supplicant=self.path('wpa_supplicant'))
         argv = ['build-rescue.py', '--serial', SERIAL, '--backups', self.path('backups'), '--rescue', self.program,
                 '--kernel', self.kernel, '--work', self.path('work'), '-o', self.out]
         argv += ['--firmware', self.fw] if firmware else []
@@ -144,7 +146,7 @@ class Image(unittest.TestCase):
         boot = b'rescue_probe() { [ -e $S/rescue-probe ]; }\n'
         tar(self.path('slot.tar.gz'), {'./etc/techo5/boot.sh': boot})
         rel = mock.Mock(version='v0', alpine=self.path('alpine.tar.gz'), busybox=self.path('busybox.static'),
-                        wmtup=self.path('wmtup'), apks=self.path('apks'), rootfs=self.path('rootfs.tar.gz'))
+                        wmtup=self.path('wmtup'), apks=self.path('apks'), rootfs=self.path('rootfs.tar.gz'), wpa_supplicant=self.path('wpa_supplicant'))
         rel.rescue_files.return_value = self.kernel, self.program
         os.makedirs(self.path('work'), exist_ok=True)
         a = argparse.Namespace(rescue=None, rescue_kernel=None, rescue_program=None, work=self.path('work'))
@@ -253,6 +255,15 @@ class Image(unittest.TestCase):
             self.run_tool('--password-file', os.path.join(HERE, 'elsewhere.txt'))
         self.assertFalse(os.path.exists(self.out))
         self.assertFalse(os.path.exists(os.path.join(HERE, 'elsewhere.txt')))
+
+    def test_its_wpa_supplicant_is_ours_never_alpines(self):
+        tar(self.path('apks', 'wpa_supplicant-2.apk'), {'.PKGINFO': b'x', 'sbin/wpa_supplicant': b"Alpine's"})
+        self.run_tool()
+        self.assertEqual(br.read_image(self.out)[1]['sbin/wpa_supplicant'], (0o100755, self.wpa))
+        os.remove(self.out)
+        os.remove(self.words)
+        self.put('wpa_supplicant', b"Alpine's")
+        self.refused('security fixes')
 
     def test_the_file_system_check(self):
         self.run_tool()

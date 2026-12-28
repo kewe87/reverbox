@@ -7,9 +7,13 @@ running Reverbox, over SSH.
 
 Home Assistant updates carry the root filesystem only; the boot image is built per unit from its own
 recovery backup (kept by the installer) and is never published. This is how a new kernel or rescue
-environment reaches a unit without going back through Fire OS or TWRP. By default the kernel (Linux 6.1,
-tools/linux/build-kernel-61.sh) and the rescue packages come from the signed release, whichever kernel the
-unit runs now.
+environment reaches a unit without going back through Fire OS or TWRP. By default the kernel (Linux 6.18,
+tools/linux/build-kernel-61.sh --linux-618) and the rescue packages come from the signed release, whichever
+kernel the unit runs now; --linux-61 is the way back to Linux 6.1.
+
+Linux 6.18 goes onto a unit only when it counts on the release's rescue system (docs/rescue.md), which stays on
+Linux 6.1. A missing or older one is written and tested on the unit in the same run, and only after that test
+has passed is Linux 6.18 written. The way back to 6.1 asks for nothing of the kind.
 
 The previous image stays in the store as linux-prev.img, and linux.img (what back-to-linux.sh and to-twrp
 use) is only replaced once the new image has booted healthy. Needs SSH to the unit: turn on its SSH switch
@@ -33,6 +37,7 @@ puts 6.1 back when a later start fails twice.
 """
 import argparse
 import hashlib
+import importlib.util
 import os
 import re
 import subprocess
@@ -40,9 +45,14 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from reverboxlib import default_dir, fail, head_is_android, md5, need, note, run_main, step  # noqa: E402
+from reverboxlib import Fail, default_dir, fail, head_is_android, md5, need, note, run_main, step  # noqa: E402
 from image import (BOARD_TYPE_IDS, KERNEL_61_VERSIONS, ReverboxRelease, build_boot_image,  # noqa: E402
-                   is_linux_image, kernel_board, kernel_is_61, kernel_is_probe)
+                   is_linux_image, kernel_board, kernel_is_61, kernel_is_618, kernel_is_probe)
+
+_spec = importlib.util.spec_from_file_location('install_rescue', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                             'install-rescue.py'))
+install_rescue = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(install_rescue)
 
 
 # What writes the image on the unit. With the rescue system in boot_b (docs/rescue.md; the rule is
@@ -142,8 +152,7 @@ def main():
     ap.add_argument('--address', required=True, help="the unit's address on your network")
     ap.add_argument('--kernel', help="a kernel you built (tools/linux/build-kernel-61.sh) instead of the release's")
     ap.add_argument('--no-bluetooth-kernel', action='store_true', help="keep the kernel from the unit's recovery backup")
-    ap.add_argument('--linux-61', action='store_true', help="the release's Linux 6.1 kernel, which every unit "
-                    "gets anyway")
+    ap.add_argument('--linux-61', action='store_true', help="the release's Linux 6.1 kernel: the way back from 6.18")
     ap.add_argument('--probe-618', action='store_true', help="try the Linux 6.18 probe kernel given with --kernel; "
                     "linux.img stays the 6.1 image, and the image stays on trial")
     ap.add_argument('--release', default='latest', help="a release tag (vX.Y.Z), or latest")
@@ -183,7 +192,8 @@ def main():
     r = re.search(r'^release=(\S*)$', out, re.M)
     # uname -r: 6.1.178-techo5-radar, with a + after it when built from a tree without a release tag. 6.18 has the
     # same local version (6.18.71-techo5-radar, the probe's -techo5-radar-probe).
-    on61 = bool(r and r.group(1).startswith('6.1.') and KERNEL_61_VERSIONS[board] in r.group(1))
+    ours = bool(r and KERNEL_61_VERSIONS[board] in r.group(1))  # one of the release's kernels, 6.1 or 6.18
+    on61 = ours and r.group(1).startswith('6.1.')
     if a.probe_618:
         if not a.kernel or a.no_bluetooth_kernel:
             fail('--probe-618 takes the probe kernel with --kernel')
@@ -193,9 +203,9 @@ def main():
         if 'probe-ready' not in out:
             fail('%s has no rescue system that would put 6.1 back by itself (docs/rescue.md), or no linux.img; '
                  'nothing was flashed' % a.address)
-    # Every unit gets the release's 6.1 kernel. --no-bluetooth-kernel keeps the recovery backup's kernel, but
-    # never takes a unit off 6.1 that way.
-    linux61 = on61 or not a.no_bluetooth_kernel
+    # Every unit gets one of the release's kernels. --no-bluetooth-kernel keeps the recovery backup's kernel, but
+    # never takes a unit off those that way.
+    released = ours or not a.no_bluetooth_kernel
     # recovery is the unit's TWRP backup, the image the new one is built on (installer, step 2).
     recovery = os.path.join(unit, 'recovery.img')
     if not os.path.exists(recovery):
@@ -208,8 +218,16 @@ def main():
     step('boot image')
     rel = ReverboxRelease(a.work, a.release, board)
     note('Reverbox %s: kernel and rescue packages checked' % rel.version)
-    kernel = None if a.no_bluetooth_kernel else (os.path.abspath(a.kernel) if a.kernel else rel.kernel_for(board))
-    if kernel is None and linux61 and not a.kernel:
+    if a.no_bluetooth_kernel:
+        kernel = None
+    elif a.kernel:
+        kernel = os.path.abspath(a.kernel)
+    elif a.linux_61:
+        kernel = rel.kernel_for(board)
+    else:
+        # A release from before Linux 6.18 has 6.1 alone.
+        kernel = rel.kernel_618_for(board) or rel.kernel_for(board)
+    if kernel is None and released and not a.kernel:
         # Never another kernel in its place.
         fail('release %s has no Linux 6.1 kernel for %s; nothing was flashed' % (rel.version, board))
     if kernel:
@@ -227,11 +245,22 @@ def main():
         fail('%s is a probe kernel, which only starts with --probe-618; nothing was flashed' % kernel
              if not a.probe_618 else '%s is not the probe kernel (build-kernel-61.sh --linux-618 --probe); '
              'nothing was flashed' % kernel)
-    note('kernel: %s' % ('%s (%s)' % (os.path.basename(kernel), 'Linux 6.1' if kernel_is_61(kernel, board) else 'not 6.1')
+    on_618 = bool(kernel) and not a.probe_618 and kernel_is_618(kernel, board)
+    series = 'Linux 6.18' if on_618 else 'Linux 6.1' if kernel and kernel_is_61(kernel, board) else 'another Linux'
+    note('kernel: %s' % ('%s (%s)' % (os.path.basename(kernel), series)
                          if kernel else 'from the recovery backup (no Bluetooth)'))
-    build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel, probe=a.probe_618)
+    build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel, probe=a.probe_618,
+                     wpa_supplicant=rel.wpa_supplicant)
     want = md5(image)
     size = os.path.getsize(image)
+
+    if on_618:
+        # Before anything of 6.18 is written: the way back the unit takes by itself. It may restart the unit.
+        step('Rescue Mode')
+        try:
+            install_rescue.ensure(install_rescue.Unit(a.ssh, a.address), a.serial, unit, rel, a.work)
+        except Fail as e:
+            fail('%s.\n   Linux 6.18 was not written, and the unit keeps the kernel it had.' % str(e).rstrip('.'))
 
     # A boot is told apart from the one before it by the kernel's boot id, so the healthy mark the old boot
     # left in MISC is never mistaken for the new one's. Read before anything is written: an empty id would
@@ -301,6 +330,8 @@ def main():
     _, out = remote('mv -f /store/techo5/linux-next.img /store/techo5/linux.img; sync; uname -r')
     note('kernel %s' % out)
     print("Done: %s booted the new image healthy; it is now the unit's linux.img." % a.serial)
+    if on_618:
+        print('Back to Linux 6.1 at any time: the same command with --linux-61.')
 
 
 if __name__ == '__main__':

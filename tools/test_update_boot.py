@@ -101,21 +101,24 @@ class AfterTheRestart(unittest.TestCase):
 
 
 class WhichKernel(unittest.TestCase):
-    """Which kernel an Echo 2nd gen (radar) is given: the release's Linux 6.1 one."""
+    """Which kernel an Echo 2nd gen (radar) is given: the release's Linux 6.18 one, or with --linux-61 its 6.1."""
 
     class Asked(Exception):
         pass
 
     def asked(self, running, *flags):
-        """The board main() asks the release's kernel_for for, for a unit running that kernel."""
+        """Which of the release's kernels main() asks for, and for which board, for a unit running that kernel."""
         unit = Unit(False, True)
         answer = unit.answer
         unit.answer = lambda c: answer(c).replace('release=3.18.19-bt', 'release=' + running) if 'echo type=' in c else answer(c)
 
-        def stop(board):
-            raise self.Asked(board)
+        def stop(name):
+            def asked(board):
+                raise self.Asked(name, board)
+            return asked
         release = mock.MagicMock()
-        release.return_value.kernel_for.side_effect = stop
+        release.return_value.kernel_for.side_effect = stop('6.1')
+        release.return_value.kernel_618_for.side_effect = stop('6.18')
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, 'backups', 'SERIAL'))
             with open(os.path.join(d, 'backups', 'SERIAL', 'recovery.img'), 'wb') as f:
@@ -127,15 +130,15 @@ class WhichKernel(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(self.Asked) as e:
                     update_boot.main()
-        return e.exception.args[0]
+        return e.exception.args
 
-    def test_linux_61_by_default(self):
-        for running in ('3.18.19-bt', '6.1.196-techo5-radar'):
-            self.assertEqual(self.asked(running), 'radar', running)
+    def test_linux_618_by_default(self):
+        for running in ('3.18.19-bt', '6.1.196-techo5-radar', '6.18.71-techo5-radar'):
+            self.assertEqual(self.asked(running), ('6.18', 'radar'), running)
 
-    def test_the_switches(self):
-        for running in ('3.18.19-bt', '6.1.196-techo5-radar'):
-            self.assertEqual(self.asked(running, '--linux-61'), 'radar', running)
+    def test_the_way_back(self):
+        for running in ('3.18.19-bt', '6.1.196-techo5-radar', '6.18.71-techo5-radar'):
+            self.assertEqual(self.asked(running, '--linux-61'), ('6.1', 'radar'), running)
 
     def test_the_other_kernel_cannot_be_asked_for(self):
         said = io.StringIO()
@@ -146,12 +149,13 @@ class WhichKernel(unittest.TestCase):
 
 
 class ARelease(unittest.TestCase):
-    """update-boot.py on a release as Reverbox publishes it, with the Linux 6.1 kernel as the Echo 2nd gen's only one.
-    The release's files and their signature are stood in for."""
+    """update-boot.py on a release as Reverbox publishes it. The release's files and their signature are stood in
+    for, and so is the check of the rescue system (install-rescue.py's ensure, tested in test_install_rescue.py)."""
 
     KERNEL = imagelib.KERNEL_61_ASSETS['radar']
+    NEWER = imagelib.KERNEL_618_ASSETS['radar']
 
-    def update(self, *assets):
+    def update(self, *assets, flags=(), rescue=None):
         """An Echo still on Linux 3.18, updated from a release that names assets: (why it stopped or None, what was
         downloaded, the kernel the boot image was built with, the commands the Echo was given)."""
         unit = Unit(False, True)
@@ -180,14 +184,21 @@ class ARelease(unittest.TestCase):
             with open(os.path.join(d, 'backups', 'SERIAL', 'recovery.img'), 'wb') as f:
                 f.write(b'ANDROID!' + bytes(1000))
             argv = ['update-boot.py', '--serial', 'SERIAL', '--address', '192.0.2.7', '--ssh', sys.executable,
-                    '--backups', os.path.join(d, 'backups'), '--work', os.path.join(d, 'work')]
+                    '--backups', os.path.join(d, 'backups'), '--work', os.path.join(d, 'work')] + list(flags)
+
+            def ensure(*_):
+                unit.asked.append('the rescue system is made sure of')
+                if rescue:
+                    raise reverboxlib.Fail(rescue)
             with mock.patch.object(sys, 'argv', argv), mock.patch.object(imagelib,'Release', Signed), \
+                    mock.patch.object(update_boot.install_rescue, 'ensure', ensure), \
+                    mock.patch.object(update_boot, 'kernel_is_618', lambda path, board: path.endswith(self.NEWER)), \
                     mock.patch.object(reverboxlib, 'download_checked', download), \
                     mock.patch.object(imagelib,'tar_extract_all'), \
                     mock.patch.object(imagelib,'tar_read', return_value=b'x'), mock.patch.object(imagelib,'alpine'), \
                     mock.patch.object(update_boot, 'build_boot_image', build), \
                     mock.patch.object(update_boot, 'kernel_board', return_value='radar'), \
-                    mock.patch.object(update_boot, 'kernel_is_61', return_value=True), \
+                    mock.patch.object(update_boot, 'kernel_is_61', lambda path, board: path.endswith(self.KERNEL)), \
                     mock.patch.object(update_boot, 'subprocess', types.SimpleNamespace(run=unit.run, PIPE=-1, STDOUT=-2, DEVNULL=-3)), \
                     mock.patch.object(update_boot, 'time', types.SimpleNamespace(sleep=lambda _: None, time=lambda: next(clock))), \
                     contextlib.redirect_stdout(io.StringIO()):
@@ -211,6 +222,31 @@ class ARelease(unittest.TestCase):
         self.assertIn('nothing was flashed', why)
         self.assertEqual(built, [])
         self.assertEqual([c.split()[0] for c in asked], ['echo'])  # the board was read, and nothing else done
+
+    def writes(self, asked):
+        return [c for c in asked if c.startswith(('set -e', 'cat > /store/techo5/linux-next.img'))]
+
+    def test_linux_618_only_after_the_rescue_system_was_made_sure_of(self):
+        why, _, built, asked = self.update(self.KERNEL, self.NEWER)
+        self.assertIsNone(why)
+        self.assertEqual(built, [self.NEWER])
+        sure = asked.index('the rescue system is made sure of')
+        self.assertTrue(self.writes(asked))
+        self.assertEqual(self.writes(asked[:sure]), [])
+
+    def test_without_the_rescue_system_linux_618_is_not_written(self):
+        why, _, _, asked = self.update(self.KERNEL, self.NEWER, rescue='the rescue system did not pass its test')
+        self.assertIn('did not pass its test', why or '')
+        self.assertIn('Linux 6.18 was not written', why)
+        self.assertEqual(self.writes(asked), [])
+        self.assertFalse(any(c.startswith('mv -f /store/techo5/linux-next.img') for c in asked))
+
+    def test_the_way_back_asks_nothing_of_the_rescue_system(self):
+        why, _, built, asked = self.update(self.KERNEL, self.NEWER, flags=('--linux-61',), rescue='there is none')
+        self.assertIsNone(why)
+        self.assertEqual(built, [self.KERNEL])
+        self.assertNotIn('the rescue system is made sure of', asked)
+        self.assertTrue(any(c.startswith('mv -f /store/techo5/linux-next.img') for c in asked))
 
 
 if __name__ == '__main__':

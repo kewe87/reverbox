@@ -39,7 +39,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from image import (BOARD_NAMES, ReverboxRelease, config_in, config_is_61, is_linux_image,  # noqa: E402
+from image import (BOARD_NAMES, ReverboxRelease, config_in, config_is_61, is_linux_image, wpa_fixed,  # noqa: E402
                    kernel_board)
 from reverboxlib import default_dir, fail, note, repo_root, run_main, step, write_private  # noqa: E402
 
@@ -220,8 +220,13 @@ def new_password():
     return ''.join(secrets.choice(PASSWORD_LETTERS) for _ in range(PASSWORD_LENGTH))
 
 
-def initramfs(alpine, busybox, wmtup, apks, program, firmware, password, name=None, fsck=None):
-    """The rescue system's files as a cpio archive, in an order and with times that depend on nothing else."""
+def initramfs(alpine, busybox, wmtup, apks, program, firmware, password, name=None, fsck=None, wpa_supplicant=None):
+    """The rescue system's files as a cpio archive, in an order and with times that depend on nothing else.
+    wpa_supplicant: the program in place of the Alpine package's (ReverboxRelease.wpa_supplicant)."""
+    if wpa_supplicant and not wpa_fixed(wpa_supplicant):
+        fail("%s is not a wpa_supplicant with upstream's security fixes" % wpa_supplicant)
+    if not wpa_supplicant:
+        note("no wpa_supplicant with upstream's security fixes at hand: the rescue system keeps Alpine's")
     linux = os.path.join(HERE, 'linux')
     c = mkimage.Cpio()
 
@@ -243,7 +248,10 @@ def initramfs(alpine, busybox, wmtup, apks, program, firmware, password, name=No
     text(os.path.join(linux, 'rootfs', 'etc', 'mdev.conf'), 'etc/mdev.conf', 0o644)
     for script in SCRIPTS:
         text(os.path.join(linux, 'rootfs', 'usr', 'local', 'sbin', script), 'usr/local/sbin/' + script, 0o755)
-    for src, dest in ((busybox, 'bin/busybox.static'), (wmtup, 'usr/local/bin/wmtup')):
+    for src, dest in ((busybox, 'bin/busybox.static'), (wmtup, 'usr/local/bin/wmtup'),
+                      (wpa_supplicant, 'sbin/wpa_supplicant')):
+        if not src:
+            continue
         with open(src, 'rb') as f:
             data = f.read()
         c.add_parents(dest)
@@ -317,11 +325,20 @@ def read_image(path):
     return kernel, files
 
 
+def same_system(image, other):
+    """Whether two rescue images hold the same: the same header hash, or, for two builds that were compressed
+    differently, the same kernel and files."""
+    with open(image, 'rb') as f, open(other, 'rb') as g:
+        if f.read(596)[576:] == g.read(596)[576:]:
+            return True
+    return read_image(image) == read_image(other)
+
+
 def build(header_image, kernel, program, firmware, alpine, busybox, wmtup, apks, password, out, name=None, fsck=None,
-          password_file=None):
+          password_file=None, wpa_supplicant=None):
     """Writes the image to out, whole or not at all, and reads it back; and its password to password_file, readable for
     its owner alone. Returns the image's size. header_image gives the header: the unit's recovery image."""
-    raw = initramfs(alpine, busybox, wmtup, apks, program, firmware, password, name, fsck)
+    raw = initramfs(alpine, busybox, wmtup, apks, program, firmware, password, name, fsck, wpa_supplicant)
     ramdisk = compress(raw)
     hdr, _, _, page = mkimage.read_bootimg(header_image)
     hdr[NAME_AT:NAME_AT + NAME_LEN] = MARK.ljust(NAME_LEN, b'\0')
@@ -353,7 +370,7 @@ def build_unit_image(header_image, kernel, program, firmware, rel, out, password
     """build() with what comes from a release (image.ReverboxRelease): the rescue packages, Wi-Fi bring-up and file
     system check. For this tool and tools/install.py, so both make the same image."""
     return build(header_image, kernel, program, firmware, rel.alpine, rel.busybox, rel.wmtup, rel.apks, password, out, name,
-                 fsck_files(rel.rootfs), password_file)
+                 fsck_files(rel.rootfs), password_file, rel.wpa_supplicant)
 
 
 def main():

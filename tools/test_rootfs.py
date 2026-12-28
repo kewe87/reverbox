@@ -1,10 +1,13 @@
 """Tests for the root filesystem's build (linux/mkrootfs.py, linux/build-rootfs.py), what goes in it
 and the release script, with no inputs fetched. Run: python3 -m unittest tools/test_rootfs.py"""
+import gzip
 import importlib.util
+import io
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -157,7 +160,8 @@ class Image(unittest.TestCase):
             with open(log) as f:
                 rules = f.read()
             self.assertIn('--dport 5000', rules)
-            self.assertEqual('--dport 4070' in rules, there, rules)
+            # The inbound rule: the add-ons' fence names the port either way.
+            self.assertEqual('-A INPUT -i wlan0 -p tcp --dport 4070' in rules, there, rules)
             self.assertEqual('4070' in r.stderr, there, r.stderr)
 
     def test_mdev_conf_keeps_shared_devices_usable(self):
@@ -367,6 +371,10 @@ class Image(unittest.TestCase):
                     self.assertTrue([n for n in members if n.startswith('usr/share/licenses/%s/' % lic)], lic)
                 with open(ADOPT, 'rb') as f:
                     self.assertEqual(tf.extractfile(members['usr/local/sbin/techo5-vendor-wake-adopt']).read(), f.read())
+                # Ours, not the package's.
+                self.assertIn(build.wpa_fixed.__globals__['WPA_FIXED_MARK'],
+                              tf.extractfile(members['sbin/wpa_supplicant']).read())
+                self.assertEqual(members['sbin/wpa_supplicant'].mode, 0o755)
                 release = tf.extractfile(members['etc/techo5-release']).read().decode('utf-8')
                 self.assertTrue(release.startswith('reverbox v0.0.0-test ('), release)
                 # The boot images of installed units look for the old name; a person types the new one.
@@ -374,6 +382,30 @@ class Image(unittest.TestCase):
                 link = members['usr/local/sbin/reverbox-rescue-now']
                 self.assertTrue(link.issym())
                 self.assertEqual(link.linkname, 'techo5-rescue-now')
+
+    def test_no_image_without_our_wpa_supplicant(self):
+        for name, data, why in (('missing', None, 'missing '), ('unfixed', b"Alpine's", 'lacks upstream')):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                argv = dot_argv(d)
+                path = argv[argv.index('--wpa-supplicant') + 1]
+                os.remove(path)
+                if data is not None:
+                    with open(path, 'wb') as f:
+                        f.write(data)
+                out = os.path.join(d, 'rootfs.tar.gz')
+                with self.assertRaises(SystemExit) as e:
+                    build.main(argv + ['--release', 'v0.0.0-test', '--out', out])
+                self.assertIn(why, str(e.exception.code))
+                self.assertFalse(os.path.exists(out))
+
+    def test_userdata_is_mounted_without_set_uid_or_devices(self):
+        mounts = re.findall(r'\$BB mount [^|\n]*?-o ([^ ]+)[^|\n]* /data\b', read(BOOT_SH))
+        self.assertEqual(len(mounts), 6, mounts)  # the mount, the one after a forced check, the remount
+        for options in mounts:
+            opts = options.split(',')
+            self.assertIn('nosuid', opts)
+            self.assertIn('nodev', opts)
+            self.assertNotIn('noexec', opts)  # the add-ons are programs on it
 
     def test_boot_hardens_the_kernel(self):
         boot = read(BOOT_SH)
@@ -454,6 +486,7 @@ class Release(unittest.TestCase):
         names = names[:names.index('\nif ($ThirdPartySources) {')]
         self.assertEqual(re.findall(r"""['"]([^'"]+)['"]""", names), [
             'reverbox-echod-arm', 'reverbox-rootfs-$Version.tar.gz', 'manifest.json', 'manifest.json.sig',
+            'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
             'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz',
             'reverbox-rescue-apks.tar', 'reverbox-rescue-arm'])
 
@@ -474,14 +507,14 @@ class Release(unittest.TestCase):
         self.assertIn("& $Go build -trimpath -ldflags '-s -w' @execFlags -o $execBuilt ./cmd/vendorwake-exec", self.src)
 
     def test_its_daemon_is_told_which_techo5_it_is_made_from(self):
-        self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.116'])
+        self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.117'])
         flags = self.src[self.src.index('$ldflags = '):self.src.index('Write-Host "== building reverbox-echod-arm')]
         self.assertIn("$ldflags += \" -X '$pkg.TECHO5Base=$Techo5Base' $product\"", flags)
         # What a person reads names the product: the daemon and the rescue program are both told it.
         self.assertIn("$product = \"-X '$pkg.Product=Reverbox'\"", flags)
         self.assertIn("foreach ($name in 'TECHO5Base', 'Product')", flags)
         changes = read(REPO, 'CHANGELOG.md')
-        self.assertIn('TECHO5 Dot v1.0.116', changes)
+        self.assertIn('TECHO5 Dot v1.0.117', changes)
         # The newest version is a Reverbox one: year, month, count within the month.
         self.assertRegex(re.search(r'^## (.*)$', changes, re.M).group(1),
                          r'^20\d\d\.([1-9]|1[0-2])\.[1-9]\d*( \(Beta\))?$')
@@ -574,7 +607,8 @@ class Release(unittest.TestCase):
         manifest = self.src[self.src.index('& $Go run ./cmd/mkmanifest'):self.src.index('mkmanifest failed')]
         self.assertEqual(re.findall(r'(?<= )-(?:rootfs-)?arm[\w-]*', manifest), ['-arm-dot', '-rootfs-arm-dot'])
         self.assertEqual(re.findall(r"-asset \(Join-Path \$out '([^']+)'\)", manifest), [
-            'reverbox-kernel-61.zImage-dtb', 'reverbox-rescue-apks.tar', 'reverbox-rescue-arm'])
+            'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb', 'reverbox-rescue-apks.tar',
+            'reverbox-rescue-arm'])
         self.assertIn('-expires $ManifestExpires', manifest)
         self.assertIn('-sign-key $SignKey', manifest)
 
@@ -588,9 +622,12 @@ class Release(unittest.TestCase):
         self.assertIn('$daemon.Contains("https://github.com/$repo/releases")', self.src)
 
     def test_the_6_1_kernels_source_is_the_one_that_is_built(self):
-        commit = re.search(r'^COMMIT=([0-9a-f]{40})', read(HERE, 'linux', 'build-kernel-61.sh'), re.M).group(1)
-        self.assertEqual(re.findall(r'LibreEcho-Linux at commit ([0-9a-f]{40})', read(REPO, 'NOTICE')), [commit])
+        build_sh = read(HERE, 'linux', 'build-kernel-61.sh')
+        commit = re.search(r'^COMMIT=([0-9a-f]{40})', build_sh, re.M).group(1)
+        newer = re.search(r'^\tCOMMIT=([0-9a-f]{40})', build_sh, re.M).group(1)  # --linux-618's
+        self.assertEqual(re.findall(r'LibreEcho-Linux at commit ([0-9a-f]{40})', read(REPO, 'NOTICE')), [commit, newer])
         self.assertEqual(re.findall(r'LibreEcho-Linux, commit ([0-9a-f]+)', self.src), [commit])
+        self.assertEqual(re.findall(r'its commit ([0-9a-f]+)', self.src), [newer])
 
 
 def dot_argv(d):
@@ -609,6 +646,8 @@ def dot_argv(d):
             if apk.startswith('avahi-0.'):
                 extra = (('etc/avahi/services/ssh.service', b'<service-group/>'),
                          ('etc/avahi/services/sftp-ssh.service', b'<service-group/>'))
+            elif apk.startswith('wpa_supplicant-'):
+                extra = (('sbin/wpa_supplicant', b"Alpine's"),)
             make_targz(os.path.join(apkdir, apk), extra)
     with open(os.path.join(inputs, 'busybox.static'), 'wb') as f:
         f.write(b'busybox')
@@ -618,7 +657,11 @@ def dot_argv(d):
         files[name] = os.path.join(d, name)
         with open(files[name], 'wb') as f:
             f.write(b'echod/cmd/internal/btbridge legacy-advertising' if name == 'echod' else name.encode())
-    return ['--daemon', files['echod'], '--inputs', inputs, '--wmtup', files['wmtup'], '--bluealsa',
+    files['wpa_supplicant'] = os.path.join(d, 'wpa_supplicant')
+    with open(files['wpa_supplicant'], 'wb') as f:
+        f.write(b'our wpa_supplicant: ' + build.wpa_fixed.__globals__['WPA_FIXED_MARK'])
+    return ['--daemon', files['echod'], '--inputs', inputs, '--wmtup', files['wmtup'], '--wpa-supplicant',
+            files['wpa_supplicant'], '--bluealsa',
             files['bluealsa'], '--pryon-stream', files['pryon_stream'], '--vendorwake-exec', files['vendorwake-exec'],
             '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp']]
 
@@ -656,6 +699,67 @@ def tiny_elf(needed=(), soname=None, interp=None):
     head = b'\x7fELF' + bytes([1, 1, 1]) + bytes(9)
     head += struct.pack('<HHIIIIIHHHHHH', 3 if soname else 2, 40, 1, 0, 52, 0, 0, 52, 32, nph, 40, 0, 0)
     return head + ph + strtab + dyn_bytes
+
+
+class Kernel618Release(unittest.TestCase):
+    """The Linux 6.18 kernel goes out only with the configuration it was built with and its own source."""
+
+    CONFIG = b'# Linux/arm 6.18.71 Kernel Configuration\nCONFIG_LOCALVERSION="-techo5-radar"\n'
+    STAMP = b'Mon Dec 28 10:00:00 UTC 2026'
+
+    def problems(self, config=None, stamp=None, change=None, extra=None, drop=None):
+        image = load('image', os.path.join(HERE, 'image.py'))
+        with tempfile.TemporaryDirectory() as d:
+            linux = os.path.join(HERE, 'linux')
+            members = {}
+            for name in ['build-kernel-61.sh', 'kernel-61-radar.fragment', 'kernel-618-radar.fragment',
+                         'kernel-618-probe.fragment', 'kernel-618-stable/merge.sh'] + [
+                             'kernel-618-patches/' + n for n in os.listdir(os.path.join(linux, 'kernel-618-patches'))]:
+                with open(os.path.join(linux, *name.split('/')), 'rb') as f:
+                    members['merge.sh' if name.endswith('stable/merge.sh') else name] = f.read()
+            members['README'] = b'how to build it'
+            members['KBUILD_BUILD_TIMESTAMP'] = self.STAMP + b'\n'
+            if change:
+                members[change] += b'another line\n'
+            if extra:
+                members[extra] = b'x'
+            if drop:
+                del members[drop]
+            source = os.path.join(d, 'source.tar.xz')
+            with tarfile.open(source, 'w:xz', preset=0) as t:
+                for name, data in members.items():
+                    info = tarfile.TarInfo('reverbox-kernel-618-source/reverbox/' + name)
+                    info.size = len(data)
+                    t.addfile(info, io.BytesIO(data))
+            unpacked = b'Linux version 6.18.71 #1 SMP ' + (stamp or self.STAMP) + b' IKCFG_ST' + gzip.compress(self.CONFIG)
+            kernel = os.path.join(d, 'kernel')
+            with open(kernel, 'wb') as f:
+                f.write(b'start' + gzip.compress(unpacked) + b'device tree')
+            beside = os.path.join(d, 'config')
+            with open(beside, 'wb') as f:
+                f.write(config or self.CONFIG)
+            return image.release_618_problems(kernel, beside, source, os.path.dirname(HERE))
+
+    def test_the_three_of_one_build(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_what_does_not_belong_together(self):
+        for why, kw in (('is not the configuration', {'config': self.CONFIG + b'CONFIG_X=y\n'}),
+                        ('build time differs', {'stamp': b'Sun Dec 27 10:00:00 UTC 2026'}),
+                        ('reverbox/merge.sh is not', {'change': 'merge.sh'}),
+                        ('reverbox/kernel-618-patches/apply.sh is not', {'drop': 'kernel-618-patches/apply.sh'}),
+                        ('has reverbox/kernel-618-patches/0099-more.patch', {'extra': 'kernel-618-patches/0099-more.patch'})):
+            with self.subTest(why):
+                found = self.problems(**kw)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(why, found[0])
+
+    def test_the_release_script_asks_for_it(self):
+        script = read(os.path.join(HERE, 'release.ps1'))
+        for words in ("release-618 $KernelRadar618 $KernelRadar618Config $KernelRadar618Source",
+                      "-asset (Join-Path $out 'reverbox-kernel-618.zImage-dtb')", "'reverbox-kernel-618-source.tar.xz'",
+                      "-ne 'radar 6.18'", "'CONFIG_NETFILTER_XT_MATCH_OWNER'", '--wpa-supplicant $WpaSupplicant'):
+            self.assertIn(words, script)
 
 
 class SmallerImage(unittest.TestCase):

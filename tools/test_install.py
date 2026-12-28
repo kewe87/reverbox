@@ -240,6 +240,7 @@ class FirstStart(unittest.TestCase):
                               ('echolocal/name', 'Kitchen'), ('test -s /data/misc/echolocal/psk', 'yes'),
                               ('cat /data/misc/echolocal/psk', 'A' * 43 + '='), ('wifi.conf &&', 'yes'),
                               ('ls /data/misc/echolocal/models', '4'), ('TECHO5-TRIES', 'TECHO5-TRIES 0 installed'),
+                              ("grep -q ' /data '", 'data\ncache'),
                               ('slot.sh', 'slot a: x'), ('md5sum', 'abc  x')):
                 if part in command:
                     return out
@@ -248,7 +249,7 @@ class FirstStart(unittest.TestCase):
             return '/dev/x' if command.startswith('s=') else ''
 
         adb = mock.MagicMock()
-        adb.return_value.state.return_value = 'device'
+        adb.return_value.state.return_value = 'recovery'
         adb.return_value.sh.side_effect = sh
         adb.return_value.reboot.return_value = None
         with tempfile.TemporaryDirectory() as d:
@@ -273,8 +274,11 @@ class FirstStart(unittest.TestCase):
                        'pick_unit': mock.Mock(return_value='SERIAL'), 'is_linux_image': mock.Mock(return_value=False),
                        'kernel_board': mock.Mock(return_value='radar'), 'check_serial_access': mock.DEFAULT,
                        'kernel_is_61': lambda kernel, board: kernel.endswith('-61'),
-                       'build_boot_image': lambda donor, image, *_: made(image),
-                       'finish_without_console': over_network, 'Console': mock.Mock(side_effect=self.Console)}
+                       'build_boot_image': lambda donor, image, *_, **kw: made(image),
+                       'finish_without_console': over_network, 'Console': mock.Mock(side_effect=self.Console),
+                       'rescue_offer': mock.Mock(return_value={'present': False}),
+                       'rescue_prepare': mock.Mock(return_value={'action': 'keep', 'state': 'armed'}),
+                       'rescue_install': mock.Mock(return_value={'state': 'armed', 'name': None, 'password': 'x'})}
             with mock.patch.object(sys, 'argv', argv + flags), \
                     contextlib.redirect_stdout(io.StringIO()):
                 patchers = [mock.patch.object(install, n, mock.Mock() if v is mock.DEFAULT else v)
@@ -306,14 +310,16 @@ class WhichKernel(unittest.TestCase):
     def asked(self, product, type_id, *flags):
         """The board main() asks the release's kernel_for for, or why main() stopped before that."""
         answers = [('getprop ro.product.device', product), ('device_type_id', type_id), ('test -e', 'yes'),
-                   ('ro.build.version.name', 'Fire OS 6.5'), ('s=', '/dev/x'), ('md5sum', 'abc  x')]
+                   ('ro.build.version.name', 'Fire OS 6.5'), ('s=', '/dev/x'), ('md5sum', 'abc  x'),
+                   ("grep -q ' /data '", 'data\ncache'), ('ro.boot.slot_suffix', '_b'),
+                   ('PARTNAME', 'misc\nboot_b\nrecovery\n32768\n/dev/block/mmcblk0p11')]
 
         class Adb:
             def __init__(self, *_):
                 pass
 
             def state(self):
-                return 'device'
+                return 'recovery'
 
             def sh(self, command):
                 if command == 'id':
@@ -389,16 +395,18 @@ class Radar:
     """An Echo 2nd gen in TWRP as far as install.py asks it over adb. It answers by what a command says and keeps
     what the installer looks at again; what the commands do on a unit is tried in test_rescue_writers.py."""
 
-    def __init__(self, p11=FIREOS_P11, armed=False, probe='', slot='_b', broken=None, firmware=True):
+    def __init__(self, p11=FIREOS_P11, armed=False, probe='', slot='_b', broken=None, firmware=True, mode='recovery',
+                 free='900000'):
         self.parts = {p: b'ANDROID!' + p.encode() + bytes(1000) for p in install.PARTS}
         self.p11, self.armed, self.probe, self.slot = p11, armed, probe, slot
         self.broken = broken  # a word of the step that fails on this unit
         self.firmware = firmware  # False: none of its own Wi-Fi firmware is found
         self.pushed, self.steps, self.commands, self.rebooted = {}, [], [], False
         self.staged = b''  # the image on its way into boot_b
+        self.mode, self.free = mode, free
 
     def state(self):
-        return 'recovery'
+        return self.mode
 
     def reboot(self, where):
         self.rebooted = True
@@ -473,7 +481,7 @@ class Radar:
         if command.startswith('md5sum') and 'twrp.img' in command:
             return md5_of(self.pushed['/cache/techo5/twrp.img']) + '  x'
         if command.startswith('df '):
-            return '900000'
+            return self.free
         if command.endswith('echo "rc=$?"') and 'step.sh' in command:
             step = self.pushed['/tmp/techo5/step.sh'].decode().split('"$@"; }\n')[-1]
             self.steps.append(step)
@@ -567,7 +575,7 @@ class Flow(unittest.TestCase):
             t.addfile(info, io.BytesIO(boot))
         rel = mock.MagicMock()
         r = rel.return_value
-        r.version, r.rootfs = 'v0.1.0', rootfs
+        r.version, r.rootfs, r.wpa_supplicant = 'v0.1.0', rootfs, None
         r.busybox = self.made('busybox.static', b'busybox')
         r.kernel_for.side_effect = lambda board: self.made('kernel-61', b'k')
         r.rescue_files.return_value = (self.made('rescue-kernel', b'k'), self.made('rescue-program', b'p')) \
@@ -641,7 +649,7 @@ class Flow(unittest.TestCase):
             mock.patch.object(install, 'kernel_is_61',
                               lambda kernel, board: '-61' in os.path.basename(kernel)),
             mock.patch.object(install, 'build_boot_image',
-                              lambda donor, image, *_: self.made(image, b'ANDROID!linux')),
+                              lambda donor, image, *_, **kw: self.made(image, b'ANDROID!linux')),
             mock.patch.object(install, 'check_serial_access'),
             mock.patch.object(install, 'Console', self.console(story)),
             mock.patch.object(install, 'api_port_open', story.port),
@@ -660,6 +668,8 @@ class Flow(unittest.TestCase):
                     install.main()
                 except SystemExit as e:
                     print('exit %s' % e.code)
+                except reverboxlib.Fail as e:  # what run_main prints before it ends the run
+                    print('exit %s' % e)
         finally:
             for p in reversed(patches):
                 p.stop()
@@ -721,12 +731,14 @@ class Flow(unittest.TestCase):
         return said
 
     def test_an_echo_that_does_not_come_back_from_the_test(self):
-        self.assert_verdict((BOOT, UP, DARK), 'the test did not pass (the Echo did not come back from it)',
+        self.assert_verdict((BOOT, UP, DARK), 'INCOMPLETE: the test of Rescue Mode did not pass (the Echo did not come '
+                            'back from it)', 'exit 1',
                             'hold Volume+ and plug it in again. The Echo then runs as normal',
                             not_words=('Rescue Mode: ready', 'for later', 'Installed, and', 'That alone is not a failure'))
 
     def test_an_echo_that_stays_in_the_rescue_system(self):
-        self.assert_verdict((BOOT, UP, (10 ** 9, False, 'stuck')), 'the test did not pass (the Echo stayed in the rescue system)')
+        self.assert_verdict((BOOT, UP, (10 ** 9, False, 'stuck')), 'the test of Rescue Mode did not pass (the Echo stayed in the '
+                            'rescue system)', 'exit 1')
 
     def test_a_console_never_seen_leaves_it_open(self):
         # With the command as this run would have to be typed: this Python, the backups folder that is not the usual one.
@@ -775,22 +787,25 @@ class Flow(unittest.TestCase):
         self.assertIn(self.saved_password(), said)
         self.assertIn('Leave the USB cable connected', said)
         self.assert_verdict((BOOT, linux, RESCUE, BOOT, (10 ** 9, True, 'failed')),
-                            'the test did not pass, and the Echo runs on as normal', flags=flags)
+                            'the test of Rescue Mode did not pass, and the Echo runs on as normal', 'exit 1', flags=flags)
         self.assert_verdict((BOOT, linux, DARK), 'the Echo did not come back', flags=flags)
 
-    def assert_left_alone(self, unit, said):
-        self.assertTrue(unit.rebooted)
-        self.assertEqual(self.writes_to_boot_b(unit), [])
+    def assert_nothing_written(self, unit, said):
+        """Stopped before the first write: no image in the store, no step on the unit, no restart."""
+        self.assertIn('Nothing was written to the Echo', said)
+        self.assertIn('exit ', said)
+        self.assertNotIn('/cache/techo5/linux.img', unit.pushed)
+        self.assertEqual((unit.steps, unit.rebooted), ([], False))
+        self.assertFalse([c for c in unit.commands if 'dd if=' in c and ' of=' in c])
         self.assertIsNone(self.kept('rescue-password.txt'))
-        self.assertNotIn('for later', said)
 
-    def test_no_rescue_leaves_it_out(self):
+    def test_no_rescue_is_refused_before_anything_is_touched(self):
         for person in (True, False):
             with self.subTest(person=person):
                 unit = Radar()
                 said = self.run_install(unit, '--name', 'Living Room', '--no-rescue', person=person)
-                self.assertIn('(--no-rescue)', said)
-                self.assert_left_alone(unit, said)
+                self.assertIn('--no-rescue is gone', said)
+                self.assertEqual((unit.commands, unit.pushed, unit.rebooted), ([], {}, False))
 
     def test_a_script_gets_it_with_and_without_the_older_switch(self):
         for flags in ((), ('--rescue',)):
@@ -814,7 +829,7 @@ class Flow(unittest.TestCase):
                     self.assertIn(words, said)
                 # Nothing is watched, and nothing is asked of an owner that needs the Echo on a network first.
                 for words in ('computer watches the test', 'looks for it on the network', 'install-rescue.py',
-                              'waiting for the Echo to start and to test'):
+                              'waiting for the Echo to start and to test', 'update-boot.py'):
                     self.assertNotIn(words, said)
 
     def assert_said_at_the_end(self, said, *words):
@@ -824,65 +839,52 @@ class Flow(unittest.TestCase):
         for w in words:
             self.assertIn(w, end)
 
-    def test_slot_a_is_not_touched_and_the_install_goes_on(self):
-        unit = Radar(slot='_a')
-        said = self.run_install(unit)
-        self.assertIn('only works with slot _b', said)
-        self.assertNotIn('set up Rescue Mode', said)
-        self.assert_left_alone(unit, said)
-        self.assert_said_at_the_end(said, 'Rescue Mode is NOT set up, because', 'only works with slot _b',
-                                    'Reverbox is installed and runs normally without it.',
-                                    'There is nothing you need to do.')
-
-    def test_a_release_without_it_and_the_install_goes_on(self):
-        unit = Radar()
-        said = self.run_install(unit, rel=self.release(rescue_files=False))
-        self.assertIn('Nothing was written for it; the firmware install goes on.', said)
-        self.assert_left_alone(unit, said)
-        self.assert_said_at_the_end(said, 'Rescue Mode is NOT set up, because release v0.1.0 has no Rescue Mode files.',
-                                    'Reverbox is installed and runs normally without it.', 'run the installer again',
-                                    'install.py', '--serial %s' % SERIAL, '--backups ')
-
-    def test_a_part_of_it_that_fails_and_the_install_goes_on(self):
-        # Without a terminal too, where it used to be left out altogether.
-        for why, unit, kernel_check in (
-                ("the Echo's Wi-Fi firmware could not be read", Radar(firmware=False), None),
-                ('is not the kernel', Radar(), mock.Mock(side_effect=reverboxlib.Fail('it is not the kernel')))):
+    def test_where_it_cannot_be_set_up_nothing_is_written(self):
+        for why, unit, kwargs in (
+                ('only works with slot _b', Radar(slot='_a'), {}),
+                ('the Echo is in Fire OS', Radar(mode='device'), {}),
+                ('has no Rescue Mode files', Radar(), {'rel': self.release(rescue_files=False)}),
+                ("the Echo's Wi-Fi firmware could not be read", Radar(firmware=False), {}),
+                ('it is not the kernel', Radar(),
+                 {'kernel_check': mock.Mock(side_effect=reverboxlib.Fail('it is not the kernel'))}),
+                ('KB free, and this needs', Radar(free='30000'), {})):
             with self.subTest(why):
-                said = self.run_install(unit, '--name', 'Living Room', person=False, kernel_check=kernel_check)
-                self.assertTrue(unit.rebooted)
-                self.assertEqual(self.writes_to_boot_b(unit), [])
-                self.assert_said_at_the_end(said, 'Rescue Mode is NOT set up, because', why,
-                                            'Reverbox is installed and runs normally without it.', 'install.py')
-                self.assertNotIn('for later', said)
-                self.assertNotIn('exit ', said)
+                said = self.run_install(unit, '--name', 'Living Room', person=False, **kwargs)
+                self.assertIn(why, said)
+                self.assert_nothing_written(unit, said)
 
-    def test_the_command_to_try_again_is_this_runs(self):
-        said = self.run_install(Radar(firmware=False), '--for-someone-else', '--release', 'v0.1.0')
+    def test_linux_6_18_is_not_installed_here(self):
+        unit = Radar()
+        with mock.patch.object(install, 'kernel_is_618', return_value=True):
+            said = self.run_install(unit, *self.own_kernel())
+        self.assertIn('tools/update-boot.py', said)
+        self.assertIn('exit ', said)
+        self.assertEqual((unit.steps, unit.rebooted), ([], False))
+        self.assertNotIn('/cache/techo5/linux.img', unit.pushed)
+
+    def test_the_command_that_finishes_it_is_this_runs(self):
+        said = self.run_install(Radar(broken='of=/dev/block/mmcblk0p11'), '--for-someone-else', '--release', 'v0.1.0')
         self.assertIn('--serial %s --release v0.1.0 --for-someone-else --backups ' % SERIAL, said)
+
+    def test_the_end_says_how_to_get_linux_6_18(self):
+        said = self.run_install(Radar())
+        self.assertIn('The Echo runs Linux 6.1 now. For Linux 6.18', said)
+        self.assertRegex(said, r'update-boot\.py"? --serial %s --address 10\.0\.0\.7|update-boot\.py"? --serial %s --address'
+                         % (SERIAL, SERIAL))
+        self.assertNotIn('exit ', said)
 
     def probe_flag_removed(self, unit):
         return [c for c in unit.commands if c.startswith('rm -f ') and 'rescue-probe' in c]
 
     def test_a_test_asked_for_earlier_is_not_left_behind(self):
-        # A run that does not write boot_b takes the flag away: the Echo would restart into it unannounced. What a
-        # unit counts on stays.
-        for why, unit, flags in (('--no-rescue', Radar(p11=rescue_image(b'x'), probe='pending ab'), ('--no-rescue',)),
-                                 ('slot _a', Radar(slot='_a', probe='pending ab'), ()),
-                                 ('armed', Radar(p11=rescue_image(b'x'), armed=True, probe='pending ab'),
-                                  ('--no-rescue',))):
-            with self.subTest(why):
-                self.run_install(unit, '--name', 'Living Room', *flags)
-                self.assertTrue(self.probe_flag_removed(unit), why)
-                self.assertFalse([c for c in unit.commands if c.startswith('rm -f ') and 'rescue-fixed' in c], why)
-        # One that is kept and still to be tested keeps it, and the run says that the test comes.
+        # One that is kept and still to be tested keeps the flag, and the run says that the test comes.
         image = rescue_image(b'an image')
         unit, said = self.keeping(b'1' * 20, (('Join it?', ''), ('', 'Living Room')), armed=False,
                                   probe='pending %s' % image[576:608].hex(), story=(BOOT, BACK))
         self.assertEqual(self.probe_flag_removed(unit), [])
         self.assertIn('once more by itself to test Rescue Mode', said)
 
-    def test_a_write_that_fails_leaves_the_firmware_installed(self):
+    def test_a_write_that_fails_leaves_reverbox_installed_and_says_it_is_incomplete(self):
         unit = Radar(broken='of=/dev/block/mmcblk0p11')
         said = self.run_install(unit)
         self.assertTrue(unit.rebooted)
@@ -890,9 +892,13 @@ class Flow(unittest.TestCase):
         self.assertIn('Rescue Mode: not set up, writing it to the Echo did not work (step: ', said)
         self.assertIn('p11 read back wrong; what was there before is back', said)
         self.assertIn('what the Echo had there before is unchanged (boot_b)', said)
-        self.assertIn('Rescue Mode is not set up: writing it to the Echo did not work.', said)
-        self.assertIn('is installed and runs as it does without it', said)
+        self.assertIn('INCOMPLETE: Rescue Mode is part of the install and is not set up: writing it to the Echo did not '
+                      'work.', said)
+        self.assertIn('is installed and runs on Linux 6.1', said)
         self.assertRegex(said, r'install\.py"? --serial %s' % SERIAL)
+        self.assertRegex(said, r'update-boot\.py"? --serial %s --address' % SERIAL)
+        self.assertNotIn('The Echo runs Linux 6.1 now. For Linux 6.18', said)
+        self.assertIn('exit 1', said)
         self.assertIsNone(self.kept('reverbox-rescue.img'))
         self.assertNotIn('for later', said)
         self.assertFalse([s for s in unit.steps if 'rescue-probe' in s and 'cat > $f.new' in s])
@@ -961,22 +967,20 @@ class Flow(unittest.TestCase):
 
     def test_a_release_without_the_6_1_kernel_stops_before_anything_is_written(self):
         unit = Radar()
-        with self.assertRaisesRegex(reverboxlib.Fail, 'has no Linux 6.1 kernel for radar; nothing was written'):
-            self.install_from(unit, (imagelib.APKS_ASSET, 'another-kernel-radar.zImage-dtb',
-                                     imagelib.RESCUE_PROGRAM_ASSET))
+        said = self.install_from(unit, (imagelib.APKS_ASSET, 'another-kernel-radar.zImage-dtb',
+                                        imagelib.RESCUE_PROGRAM_ASSET))[0]
+        self.assertIn('has no Linux 6.1 kernel for radar; nothing was written', said)
         self.assertEqual((unit.pushed, unit.steps, unit.rebooted), ({}, [], False))
         self.assertFalse([c for c in unit.commands if 'dd if=' in c and ' of=' in c])
 
-    def keeping(self, sha, answers, armed=True, probe='', story=PASSES, older=False, flags=(), person=True):
-        """A unit that has Rescue Mode already, its image's SHA1 field sha and the new build's b'1' * 20. older: it is
-        one of an earlier build, on Linux 3.18."""
+    def keeping(self, sha, answers, armed=True, probe='', story=PASSES, flags=(), person=True):
+        """A unit that has Rescue Mode already, its image's SHA1 field sha and the new build's b'1' * 20."""
         unit = Radar(p11=rescue_image(b'an image', sha=sha), armed=armed, probe=probe)
         os.makedirs(os.path.join(self.d, 'backups', SERIAL), exist_ok=True)
         self.made(os.path.join(self.d, 'backups', SERIAL, 'boot_b.img'), FIREOS_P11)  # from its first install
         br = install.build_rescue
         files = {br.PASSWORD_FILE: (0o100600, (self.on_unit + '\n').encode())}
-        with mock.patch.object(br, 'read_image', return_value=(b'k', files)), \
-                mock.patch.object(br, 'unpacked_kernel', return_value=br.KERNEL_LINE if older else b''):
+        with mock.patch.object(br, 'read_image', return_value=(b'k', files)):
             return unit, self.run_install(unit, *flags, answers=answers, story=story, person=person)
 
     def test_the_one_on_the_unit_is_kept_when_current(self):
@@ -986,29 +990,17 @@ class Flow(unittest.TestCase):
         self.assertIn(self.on_unit, said)
         self.assertEqual(self.writes_to_boot_b(unit), [])
 
-    def test_a_newer_one_is_offered_and_keeps_the_password(self):
-        unit, said = self.keeping(b'0' * 20, (('Join it?', ''), ('Renew it?', 'y'), ('', 'Living Room')))
-        self.assertIn('Renew it? [y/N]', said)
-        self.assertEqual(len(self.writes_to_boot_b(unit)), 1)
-        self.assertEqual(self.saved_password(), self.on_unit)
-        self.assertIn(self.on_unit, said)
-        self.assertIn('the Echo has no Rescue Mode now: the one it had before was replaced', said)
-
-    def test_one_that_passed_its_test_is_not_replaced_without_a_yes(self):
-        unit, said = self.keeping(b'0' * 20, (('Join it?', ''), ('Renew it?', ''), ('', 'Living Room')))
-        self.assertEqual(self.writes_to_boot_b(unit), [])
-        self.assertIn('left as it is', said)
-        # Without a terminal there is no yes, and the older switch is none either. Its password is still said.
-        for flags in (('--name', 'Living Room'), ('--name', 'Living Room', '--rescue')):
+    def test_an_older_one_is_renewed_without_a_question_and_keeps_the_password(self):
+        for flags, person in (((), True), (('--name', 'Living Room'), False),
+                              (('--name', 'Living Room', '--rescue'), False)):
             with self.subTest(flags):
-                unit, said = self.keeping(b'0' * 20, (), flags=flags, person=False)
-                self.assertEqual(self.writes_to_boot_b(unit), [])
-                self.assertIn('left as it is', said)
-                self.assertIn('Rescue Mode: ready (the one set up before).', said)
-                self.assertEqual((self.saved_password(), self.kept('reverbox-rescue.img')), (self.on_unit, unit.p11))
-        unit, said = self.keeping(b'0' * 20, (), flags=('--for-someone-else',), person=False)
-        self.assertNotIn(self.on_unit, said)
-        self.assertIn('Give the new owner the password in that file', said)
+                unit, said = self.keeping(b'0' * 20, (('Join it?', ''), ('', 'Living Room')), flags=flags, person=person)
+                self.assertNotIn('Renew it?', said)
+                self.assertIn('older than the release', said)
+                self.assertEqual(len(self.writes_to_boot_b(unit)), 1)
+                self.assertEqual(self.saved_password(), self.on_unit)
+                self.assertIn(self.on_unit, said)
+                self.assertIn('the Echo has no Rescue Mode now: the one it had before was replaced', said)
 
     def test_one_that_has_not_passed_its_test_is_replaced_without_a_question(self):
         unit, said = self.keeping(b'0' * 20, (('Join it?', ''), ('', 'Living Room')), armed=False)
@@ -1017,20 +1009,10 @@ class Flow(unittest.TestCase):
         self.assertNotIn('Renew it?', said)
         self.assertEqual(self.saved_password(), self.on_unit)
 
-    def test_one_on_linux_3_18_is_offered_with_yes_as_the_answer(self):
-        for answer, person, writes in (('', True, 1), ('n', True, 0), (None, False, 1)):
-            with self.subTest(answer=answer, person=person):
-                answers = (('Join it?', ''), ('Replace it?', answer or ''), ('', 'Living Room'))
-                unit, said = self.keeping(b'0' * 20, answers, older=True, person=person,
-                                          flags=() if person else ('--name', 'Living Room'))
-                self.assertEqual(len(self.writes_to_boot_b(unit)), writes, said)
-                self.assertEqual('Replace it? The new one is tested only once it has replaced it. [Y/n]' in said, person)
-                self.assertEqual(self.saved_password(), self.on_unit)
-
     def test_a_test_that_fails_after_renewing_says_that_the_old_one_is_gone(self):
-        answers = (('Join it?', ''), ('Renew it?', 'y'), ('', 'Living Room'))
+        answers = (('Join it?', ''), ('', 'Living Room'))
         _, said = self.keeping(b'0' * 20, answers, story=(BOOT, UP, DARK))
-        self.assertIn('the test did not pass', said)
+        self.assertIn('the test of Rescue Mode did not pass', said)
         self.assertIn('The Rescue Mode this Echo had before was replaced and is gone. Fire OS still does not start', said)
 
 

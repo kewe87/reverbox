@@ -26,16 +26,21 @@ Needs SSH to the unit: turn on its SSH switch in Home Assistant, with a key set.
 import argparse
 import hashlib
 import importlib.util
+import io
 import os
 import re
 import shlex
 import subprocess
 import sys
+import tarfile
+import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from image import BOARD_NAMES, BOARD_TYPE_IDS  # noqa: E402
-from reverboxlib import default_dir, fail, hash_file, kept_file, need, note, run_main, step  # noqa: E402
+from reverboxlib import (Fail, default_dir, fail, hash_file, kept_file, need, note, run_main, step,  # noqa: E402
+                         write_private)
 
 _spec = importlib.util.spec_from_file_location('build_rescue', os.path.join(HERE, 'build-rescue.py'))
 build_rescue = importlib.util.module_from_spec(_spec)
@@ -50,6 +55,9 @@ RETURN_SCRIPT = os.path.join(HERE, 'linux', 'back-to-linux.sh')
 # Where tools/install.py asks the unit to start a new image once by itself (rootfs/etc/techo5/boot.sh). It is for
 # the image that was in p11 then, so every write of p11 takes it away.
 PROBE_FLAG = 'rescue-probe'  # in the store
+# How long ensure() waits for the unit to have tested the rescue system it wrote: a restart into it, its wait there
+# and two healthy starts.
+TEST_WAIT = 12 * 60
 
 # The id field in an image's header: the SHA-1 of its contents, and 12 bytes behind it that nothing reads. write puts
 # random ones there (tagged), so that the marks of an earlier write of the same image do not count for this one. The
@@ -181,6 +189,11 @@ class Unit:
     def run(self, command, stdin=b''):
         r = subprocess.run(self.ssh + [command], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return r.returncode, r.stdout.decode('utf-8', 'replace').strip()
+
+    def read(self, command):
+        """(exit code, standard output as bytes)."""
+        r = subprocess.run(self.ssh + [command], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return r.returncode, r.stdout
 
     def save(self, path, out):
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # it may be an image with a password in it
@@ -377,6 +390,102 @@ def remove(unit, a):
         steps = steps[:1]
     if perform(unit, kv['serial'], steps + cleanup_steps(), {'image': data}, a.dry_run):
         print('Done: the rescue system is gone, and boot_b holds what it held before.')
+
+
+def read_firmware(unit, folder):
+    """The unit's own Wi-Fi firmware, from its store into folder, as {name: bytes} (build_rescue.firmware_files)."""
+    rc, data = unit.read('tar -C %s/firmware -cf - .' % S)
+    if rc != 0:
+        fail("the unit's Wi-Fi firmware could not be read from %s/firmware" % S)
+    os.makedirs(folder, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        for m in t:
+            name = os.path.basename(m.name)
+            if m.isfile() and re.match(r'^[A-Za-z0-9._-]+$', name):
+                with open(os.path.join(folder, name), 'wb') as f:
+                    f.write(t.extractfile(m).read())
+    return build_rescue.firmware_files(folder)
+
+
+def wait_for_test(unit, image_id):
+    """Restarts the unit, which tests the image in p11 after its next healthy start, and waits for its verdict."""
+    unit.run('sync; (sleep 2; reboot) >/dev/null 2>&1 &')
+    note('the unit restarts, tests the rescue system and comes back by itself: about 8 minutes. Leave it powered.')
+    deadline = time.time() + TEST_WAIT
+    while time.time() < deadline:
+        time.sleep(15)
+        rc, out = unit.run('echo fixed=$(cat %s/rescue-fixed 2>/dev/null); echo probe=$(cat %s/%s 2>/dev/null)'
+                           % (S, S, PROBE_FLAG))
+        if rc != 0:
+            continue
+        if 'fixed=' + image_id in out.split():
+            return
+        if 'probe=failed' in out:
+            fail('the rescue system did not pass its test on this unit')
+    fail('the unit did not report the test of the rescue system as passed within %d minutes' % (TEST_WAIT // 60))
+
+
+def ensure(unit, serial, folder, rel, work):
+    """Makes sure the unit counts on the release's rescue system (rel: image.ReverboxRelease) before anything is
+    written that relies on it. One that is current is left alone; a missing or older one is written, tested on the unit
+    and only then counted on. folder: the unit's backup folder. Returns whether it wrote one."""
+    kv = probe(unit, serial)
+    check_healthy(kv)
+    files = rel.rescue_files(build_rescue.BOARD)
+    if not files:
+        fail('release %s has no Rescue Mode files' % rel.version)
+    kernel = build_rescue.check_kernel(files[0])
+    program = build_rescue.check_program(files[1])
+    header = os.path.join(folder, 'recovery.img')
+    build_rescue.check_header_image(header)
+    build_rescue.check_password_file(os.path.join(folder, 'rescue-password.txt'))
+    os.makedirs(work, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:  # the images in it carry the password
+        firmware = read_firmware(unit, os.path.join(tmp, 'firmware'))
+        old, old_files = os.path.join(tmp, 'boot_b.img'), None
+        if unit.save(P11, old) != 0 or hash_file(old) != kv['now']:
+            fail("the unit's second boot image could not be read (boot_b)")
+        with open(old, 'rb') as f:
+            marked = f.read(64)[48:].rstrip(b'\0') == build_rescue.MARK
+        if marked:
+            try:
+                old_files = build_rescue.read_image(old)[1]
+            except Fail as e:
+                note('the rescue system on this unit is damaged (%s)' % e)
+        # An owner who noted the password down keeps it when the image is renewed.
+        password = (old_files[build_rescue.PASSWORD_FILE][1].decode().strip() if old_files
+                    else build_rescue.new_password())
+        name = (old_files[build_rescue.NAME_FILE][1].decode().strip()
+                if old_files and build_rescue.NAME_FILE in old_files else None)
+        new = os.path.join(tmp, 'rescue.img')
+        build_rescue.build_unit_image(header, kernel, program, firmware, rel, new, password, None, name)
+        if old_files and kv['fixed'] and build_rescue.same_system(old, new):
+            note('Rescue Mode: the one on this unit is current')
+            return False
+        note('Rescue Mode: %s; it is written and tested before anything else' % (
+            'the one on this unit is older than the release\'s' if old_files else 'not on this unit yet'))
+        rc, _ = unit.run('grep -q rescue-probe /etc/techo5/boot.sh')
+        if rc != 0:
+            fail("the unit's system is too old to test a rescue system: update it in Home Assistant first")
+        check_room(kv)
+        with open(new, 'rb') as f:
+            data = tagged(f.read())
+    save_p11(unit, folder, kv['now'], False)
+    image_id = data[ID].hex()
+    with open(RETURN_SCRIPT, 'rb') as f:
+        script = f.read().replace(b'\r\n', b'\n')
+    # Without rescue-fixed (flash_steps takes it away): the unit counts on the image only once it has passed its test.
+    test = ('ask the unit to test it at its next healthy start',
+            'f=%s/%s; cat > $f.new && mv -f $f.new $f && sync' % (S, PROBE_FLAG), 'probe')
+    steps = flash_steps(len(data), hashlib.sha256(data).hexdigest(), kv['now']) + arm_steps()[:2] + [test]
+    perform(unit, kv['serial'], steps, {'image': data, 'password': (password + '\n').encode(), 'script': script,
+                                        'probe': ('pending %s\n' % image_id).encode()}, False)
+    write_private(os.path.join(folder, 'reverbox-rescue.img'), data)
+    write_private(os.path.join(folder, 'rescue-password.txt'), (password + '\n').encode())
+    note('its password is in %s' % os.path.join(folder, 'rescue-password.txt'))
+    wait_for_test(unit, image_id)
+    note('Rescue Mode: passed its test; the unit counts on it')
+    return True
 
 
 def main():

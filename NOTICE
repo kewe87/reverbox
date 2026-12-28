@@ -71,6 +71,16 @@ Linux kernel, https://git.kernel.org (GPL-2.0)
       64 KiB slot.
     - The script that builds it is tools/linux/build-kernel-61.sh; the source archive carries it and says
       how to run it.
+  The releases also ship Reverbox's Linux 6.18 kernel for the Echo 2nd gen, reverbox-kernel-618.zImage-dtb,
+  the one a unit's own boot image can be given (tools/update-boot.py). It is GPL-2.0, and every release that
+  ships it carries its complete source beside it: reverbox-kernel-618-source.tar.xz.
+    - Base: LibreEcho-Linux at commit a326a25f916cb11d9f43236043e9da7b7fca6829 (release/0.15.0, Linux
+      6.18.65), with Linux stable 6.18.71 merged into it and Reverbox's own changes; the source archive holds
+      the whole tree, and reverbox/kernel-618-patches the changes.
+    - Configuration: the tree's mt8163_arm32_defconfig merged with kernel-61-radar.fragment and
+      kernel-618-radar.fragment; the device tree libreecho-radar-puffin.dtb is appended in a 64 KiB slot.
+    - The script that builds it is tools/linux/build-kernel-61.sh --linux-618; the source archive carries it
+      and says how to run it.
 
 Shairport Sync and nqptp
   The root filesystem carries both, built by TECHO5's tools/linux scripts for 32-bit ARM, with their
@@ -90,6 +100,41 @@ Shairport Sync and nqptp
       (adds -u <user>), which is GPL-2.0 too.
   Their source archives, with the patches, licenses and build scripts, are attached to each release
   (reverbox-third-party-sources.tar.gz), made by tools/linux/reverbox-sources.py.
+
+wpa_supplicant, https://w1.fi/wpa_supplicant/ (BSD 3-Clause)
+  The root filesystem and Rescue Mode carry wpa_supplicant 2.11, built by tools/linux/build-wpa-supplicant.sh
+  in place of Alpine's: Alpine's build files and patches, and upstream's later updates
+  (tools/linux/wpa-patches, each naming its upstream commit and author).
+
+  Copyright (c) 2002-2024, Jouni Malinen <j@w1.fi> and contributors
+  All Rights Reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+  1. Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+
+  3. Neither the name(s) of the above-listed copyright holder(s) nor the
+     names of its contributors may be used to endorse or promote products
+     derived from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The Go programming language, https://go.dev (BSD 3-Clause)
   The setup page's file reader (/usr/local/lib/techo5/vendorwake.wasm.gz, from TECHO5's
@@ -128,7 +173,7 @@ The Go programming language, https://go.dev (BSD 3-Clause)
 
 Alpine Linux, https://alpinelinux.org
   The release root filesystems are assembled from Alpine 3.24 packages (armv7), unmodified except
-  bluealsa; each package keeps its own license (several GPL, among them e2fsprogs and iptables), and
+  bluealsa and wpa_supplicant; each package keeps its own license (several GPL, among them e2fsprogs and iptables), and
   its source is published by Alpine. Reverbox's releases also carry it, in
   reverbox-third-party-sources.tar.gz, for every Alpine package under the GPL, LGPL, AGPL or MPL in the root
   filesystem and in the rescue packages: the package's build files and patches from Alpine's aports

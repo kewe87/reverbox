@@ -87,7 +87,7 @@ class Probe(unittest.TestCase):
         """Runs update-boot.py with that kernel: (why it stopped or None, the probe flag the image was built with)."""
         built = []
 
-        def build(donor, out, *args, probe=False):
+        def build(donor, out, *args, probe=False, **kw):
             built.append(probe)
             with open(out, 'wb') as f:
                 f.write(b'ANDROID!' + b'p' * 1000)

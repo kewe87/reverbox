@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -251,6 +252,113 @@ class Mounts(unittest.TestCase):
                              ('another device on /data', STORE + DATA.replace('p16', 'p14'))):
             with self.subTest(name), self.assertRaisesRegex(reverboxlib.Fail, 'not mounted'):
                 self.judge(mounts)
+
+
+class Booting(Unit):
+    """A unit as ensure() sees it: its firmware as a tar, what is asked after the restart answered from verdict."""
+
+    def __init__(self, holds=FIREOS, verdict='passes', **kv):
+        Unit.__init__(self, holds, **kv)
+        self.verdict, self.fed = verdict, {}
+
+    def read(self, command):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode='w') as t:
+            for name in ir.build_rescue.FIRMWARE + ('ROMv2_lm_patch_1_0_hdr.bin',):
+                info = tarfile.TarInfo('./' + name)
+                info.size = len(b'firmware ' + name.encode())
+                t.addfile(info, io.BytesIO(b'firmware ' + name.encode()))
+        return 0, out.getvalue()
+
+    def run(self, command, stdin=b''):
+        if command.startswith('echo fixed='):
+            if self.verdict == 'passes':
+                return 0, 'fixed=%s\nprobe=' % self.fed['probe'].split()[1].decode()
+            return 0, 'fixed=\nprobe=%s' % ('failed x' if self.verdict == 'fails' else 'running x')
+        if 'rescue-probe; cat > $f.new' in command:
+            self.fed['probe'] = stdin
+        return Unit.run(self, command, stdin)
+
+
+class Ensure(unittest.TestCase):
+    """ensure(): what update-boot.py makes sure of before it writes Linux 6.18."""
+
+    put = Install.put
+
+    def setUp(self):
+        Install.setUp(self)
+        self.put('recovery.img', b'ANDROID!' + bytes(1000))
+        self.built = IMAGE
+
+    def ensure(self, unit):
+        def build(header, kernel, program, firmware, rel, out, password, password_file, name=None):
+            self.password = password
+            with open(out, 'wb') as f:
+                f.write(self.built)
+
+        def read(path):
+            with open(path, 'rb') as f:
+                return f.read(), FILES
+        rel = mock.Mock(version='v0')
+        rel.rescue_files.return_value = ('kernel', 'program')
+        clock = [0.0]
+        stood_in = mock.Mock(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+        br = ir.build_rescue
+        said = io.StringIO()
+        with mock.patch.object(br, 'check_kernel', return_value=b'k'), mock.patch.object(br, 'check_program', return_value=b'p'), \
+                mock.patch.object(br, 'check_header_image'), mock.patch.object(br, 'check_password_file'), \
+                mock.patch.object(br, 'build_unit_image', build), mock.patch.object(br, 'read_image', read), \
+                mock.patch.object(ir.os, 'urandom', return_value=TAG), mock.patch.object(ir, 'time', stood_in), \
+                contextlib.redirect_stdout(said):
+            wrote = ir.ensure(unit, SERIAL, self.folder, rel, os.path.join(self.backups, 'work'))
+        self.assertNotIn(FILES['etc/techo5/rescue-password'][1].decode().strip(), said.getvalue())
+        return wrote
+
+    def writes(self, unit):
+        return [c for c, _ in unit.did if 'of=/dev/mmcblk0p11' in c]
+
+    def test_a_current_one_is_left_alone(self):
+        unit = Booting(IMAGE.ljust(FULL, b'\0'), fixed='y')
+        self.built = IMAGE.ljust(FULL, b'\0')
+        self.assertFalse(self.ensure(unit))
+        self.assertEqual(unit.did, [])
+
+    def test_a_missing_one_is_written_and_tested_before_it_is_counted_on(self):
+        unit = Booting()
+        self.assertTrue(self.ensure(unit))
+        self.assertEqual(len(self.writes(unit)), 1)
+        commands = [c for c, _ in unit.did]
+        # Nothing of ours makes the unit count on it: only the test does.
+        self.assertNotIn('> /store/techo5/rescue-fixed', ''.join(commands))
+        self.assertEqual(unit.fed['probe'], ('pending %s\n' % HERE_ID).encode())
+        self.assertIn('reboot', commands[-1])
+        with open(os.path.join(self.folder, 'rescue-password.txt')) as f:
+            self.assertEqual(f.read().strip(), self.password)
+
+    def test_an_older_one_is_renewed_and_keeps_the_password(self):
+        older = (IMAGE[:576] + b'\x01' * 20 + IMAGE[596:]).ljust(FULL, b'\0')
+        unit = Booting(older, fixed='y')
+        self.assertTrue(self.ensure(unit))
+        self.assertEqual(len(self.writes(unit)), 1)
+        self.assertEqual(self.password, FILES['etc/techo5/rescue-password'][1].decode().strip())
+
+    def test_one_that_never_passed_its_test_is_written_again(self):
+        unit = Booting(IMAGE.ljust(FULL, b'\0'))
+        self.built = IMAGE.ljust(FULL, b'\0')
+        self.assertTrue(self.ensure(unit))
+        self.assertEqual(len(self.writes(unit)), 1)
+
+    def test_a_test_that_does_not_pass_stops(self):
+        for verdict, why in (('fails', 'did not pass its test'), ('silent', 'as passed within')):
+            with self.subTest(verdict):
+                with self.assertRaisesRegex(reverboxlib.Fail, why):
+                    self.ensure(Booting(verdict=verdict))
+
+    def test_another_slot_writes_nothing(self):
+        unit = Booting(slot='_a')
+        with self.assertRaisesRegex(reverboxlib.Fail, 'not _b'):
+            self.ensure(unit)
+        self.assertEqual(unit.did, [])
 
 
 if __name__ == '__main__':

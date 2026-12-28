@@ -3,6 +3,31 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
+## 2026.12.3 (Beta)
+
+This version is based on TECHO5 Dot v1.0.117 and the changes made there since. Compared with 2026.12.2:
+
+### Changed
+
+- Security and stability updates. Add-ons are kept further apart from the Echo's own services on Linux 6.18.
+- Linux 6.18 for the Echo 2nd gen. It does not arrive with the update in Home Assistant: you write it once, from the
+  computer that installed the Echo, with this version's `tools/update-boot.py` and SSH switched on (see
+  [Updating the boot image](docs/details.md#updating-the-boot-image)). Linux 6.1 stays the way back:
+  `tools/update-boot.py ... --linux-61`.
+- [Rescue Mode](docs/rescue.md) is now part of every install and of the change to Linux 6.18. `update-boot.py` sets it
+  up or brings it up to date first, tests it on the Echo, and writes Linux 6.18 only after the test has passed. If the
+  new kernel does not start healthily, Rescue Mode puts the last good one back. The installer's `--no-rescue` is gone.
+- New installs start on Linux 6.1; move them to 6.18 with `update-boot.py` afterwards.
+
+### Known limits of Linux 6.18
+
+- The Echo cannot open its own setup hotspot. Go back to Linux 6.1 before you change your router or its password: one
+  that has already lost its network needs the fastboot steps under
+  [Updating the boot image](docs/details.md#updating-the-boot-image).
+- A start counts as healthy without a check of the Wi-Fi connection. After that, a later problem is not undone by
+  itself.
+- There is no USB console, as on Linux 6.1.
+
 ## 2026.12.2 (Beta)
 
 This version is based on TECHO5 Dot v1.0.116 and the changes made there since. Compared with 2026.12.1:

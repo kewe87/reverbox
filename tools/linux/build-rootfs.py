@@ -7,7 +7,8 @@ Nothing of any one unit goes in: no firmware (each unit adopts its own into the 
 no Home Assistant identity, so it can be published. The boot image is not in it: the installer builds that
 per unit. Inputs (docs/building.md): the Alpine base, busybox.static, apks-dot/, apks-bt-dot/,
 apks-rootfs-dot/ and apks-hotspot-dot/ in REVERBOX_INPUTS (default inputs/), and bin/wmtup,
-build/bluealsa/bluealsa, and the vendor-wake helpers (pryon_stream and vendorwake-exec, built by TECHO5's
+build/bluealsa/bluealsa, build/wpa_supplicant-radar/wpa_supplicant (build-wpa-supplicant.sh; it takes the
+place of the package's), and the vendor-wake helpers (pryon_stream and vendorwake-exec, built by TECHO5's
 tools/vendorwake/build.sh with the Android NDK); bin/techo5-shairport-sync and bin/techo5-nqptp (AirPlay 2)
 when both are.
 
@@ -30,6 +31,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.dirname(HERE))
+from image import wpa_fixed  # noqa: E402
 
 
 def btbridge_text(path):
@@ -307,15 +310,22 @@ def main(argv=None):
                     help="the clock AirPlay 2 needs, from the same build")
     ap.add_argument('--bluealsa', default=os.environ.get('REVERBOX_BLUEALSA') or os.environ.get('TECHO5_BLUEALSA')
                     or j(REPO, 'build', 'bluealsa', 'bluealsa'))
+    ap.add_argument('--wpa-supplicant', default=None,
+                    help="build-wpa-supplicant.sh's (default: $REVERBOX_WPA_SUPPLICANT, else "
+                         "build/wpa_supplicant-radar/wpa_supplicant), in place of the package's")
     ap.add_argument('--inputs', default=os.environ.get('REVERBOX_INPUTS') or os.environ.get('TECHO5_INPUTS')
                     or j(REPO, 'inputs'))
     ap.add_argument('--out', default=j(REPO, 'bin', 'reverbox-rootfs.tar.gz'))
     a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
 
     busybox = j(a.inputs, 'busybox.static')
-    for f in (a.daemon, busybox, a.bluealsa, a.wmtup):
+    wpa = a.wpa_supplicant or os.environ.get('REVERBOX_WPA_SUPPLICANT') \
+        or j(REPO, 'build', 'wpa_supplicant-radar', 'wpa_supplicant')
+    for f in (a.daemon, busybox, a.bluealsa, a.wmtup, wpa):
         if not os.path.exists(f):
             sys.exit('missing %s (docs/building.md says how to fetch or build it)' % f)
+    if not wpa_fixed(wpa):
+        sys.exit("%s lacks upstream's security fixes: build it with tools/linux/build-wpa-supplicant.sh" % wpa)
     pryon_stream, vendorwake_exec = resolve_vendorwake(a.pryon_stream, a.vendorwake_exec, a.techo5)
     vw_adds = vendorwake_adds(pryon_stream, vendorwake_exec) + vendorwake_reader_data(pryon_stream)
     # btbridge: echod, through a hard link.
@@ -359,7 +369,9 @@ def main(argv=None):
             '--drop', 'etc/avahi/services/ssh.service', '--drop', 'etc/avahi/services/sftp-ssh.service',
             ] + drop_unused_args() + [
             '--release', '%s %s (%s)' % ('reverbox', a.release, commit), '-o', a.out,
-            '--add', a.bluealsa + '=/usr/bin/bluealsa', '--add', a.wmtup + '=/usr/local/bin/wmtup']
+            '--add', a.bluealsa + '=/usr/bin/bluealsa', '--add', a.wmtup + '=/usr/local/bin/wmtup',
+            # Added after the packages, so it takes the place of the package's.
+            '--add', wpa + '=/sbin/wpa_supplicant']
 
     # Each program built from others' sources carries its licenses (tools/linux/licenses) in /usr/share/licenses.
     def licenses(name):
