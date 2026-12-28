@@ -124,6 +124,8 @@ ip6tables-legacy -P INPUT DROP || ok=
 # it runs, from TECHO5-ADDON-OK, which this makes and the daemon alone fills. Run again, nothing is taken out
 # first, so no add-on is unfenced for a moment and what the daemon let through stays.
 #
+# A connection is reset where the kernel has the REJECT target, and dropped where it has not.
+#
 # It needs the kernel's owner match. Where that is missing, both chains are taken out again, so the daemon
 # adds nothing to them, the rest of the firewall stands as it is, and /run/techo5-no-addon-fence says so.
 adfenced=1
@@ -133,9 +135,17 @@ for T in iptables-legacy ip6tables-legacy; do
 	$T -w -N TECHO5-ADDON-LO 2> /dev/null
 	fenced=1
 	$T -w -C TECHO5-ADDON-LO -j TECHO5-ADDON-OK 2> /dev/null || $T -w -I TECHO5-ADDON-LO 1 -j TECHO5-ADDON-OK || fenced=
+	# Asked once, in a chain nothing jumps to, so a kernel without REJECT does not complain port by port.
+	reset="REJECT --reject-with tcp-reset" verdict=DROP
+	$T -w -N TECHO5-ADDON-TRY 2> /dev/null
+	$T -w -A TECHO5-ADDON-TRY -p tcp -j $reset 2> /dev/null && verdict=$reset
+	$T -w -F TECHO5-ADDON-TRY 2> /dev/null
+	$T -w -X TECHO5-ADDON-TRY 2> /dev/null
 	for port in 4070 5000 6053 6638 7000 8181 8443 8554 8928 8940; do
-		rule="-p tcp --dport $port -j REJECT --reject-with tcp-reset"
-		$T -w -C TECHO5-ADDON-LO $rule 2> /dev/null || $T -w -A TECHO5-ADDON-LO $rule || fenced=
+		# A port that has either rule keeps it: one rule each, whatever an earlier run could add.
+		rule="-p tcp --dport $port -j"
+		$T -w -C TECHO5-ADDON-LO $rule $reset 2> /dev/null || $T -w -C TECHO5-ADDON-LO $rule DROP 2> /dev/null ||
+			$T -w -A TECHO5-ADDON-LO $rule $verdict || fenced=
 	done
 	# Jumped to last, once the chain is whole.
 	[ -n "$fenced" ] && { $T -w -C OUTPUT $jump 2> /dev/null || $T -w -I OUTPUT 1 $jump || fenced=; }

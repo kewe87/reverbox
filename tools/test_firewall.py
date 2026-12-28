@@ -15,13 +15,17 @@ SCRIPT = os.path.join(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-f
 TOOLS = ('iptables-legacy', 'ip6tables-legacy')
 
 # Enough of iptables for the script: a chain is a file, a rule a line of it. With NO_OWNER set a rule that
-# uses the owner match fails, as on a kernel built without it; with NO_DROP the DROP policy does.
+# uses the owner match fails, as on a kernel built without it; with NO_REJECT one that adds a REJECT rule
+# does; with NO_DROP the DROP policy does.
 MOCK = r'''#!/bin/sh
 d="$MOCK/${0##*/}"
 [ "$1" = -w ] && shift
 op=$1 c=$2
 shift 2
 [ -n "$NO_OWNER" ] && case " $* " in *" owner "*) exit 2 ;; esac
+[ -n "$NO_REJECT" ] && [ "$op" = -A ] && case " $* " in *" REJECT "*)
+	echo "iptables: No chain/target/match by that name." >&2; exit 1 ;;
+esac
 case $op in
 -P) [ -n "$NO_DROP" ] && [ "$1" = DROP ] && exit 1; echo "$1" > "$d/$c.policy" ;;
 -N) [ -e "$d/$c" ] && exit 1; : > "$d/$c" ;;
@@ -42,6 +46,7 @@ esac
 RESERVED = (4070, 5000, 6053, 6638, 7000, 8181, 8443, 8554, 8928, 8940)
 JUMP = '-o lo -p tcp -m owner --uid-owner 30000-30999 -j TECHO5-ADDON-LO'
 REFUSED = ['-j TECHO5-ADDON-OK'] + ['-p tcp --dport %d -j REJECT --reject-with tcp-reset' % p for p in RESERVED]
+DROPPED = ['-j TECHO5-ADDON-OK'] + ['-p tcp --dport %d -j DROP' % p for p in RESERVED]
 
 
 @unittest.skipUnless(shutil.which('sh'), 'no shell to run the firewall with')
@@ -105,7 +110,35 @@ class Firewall(unittest.TestCase):
             self.assertEqual(self.rules(tool, 'OUTPUT'), [JUMP], tool)
             self.assertEqual(self.rules(tool, 'TECHO5-ADDON-LO'), REFUSED, tool)
             self.assertEqual(self.rules(tool, 'TECHO5-ADDON-OK'), [through], tool)
+            self.assertIsNone(self.rules(tool, 'TECHO5-ADDON-TRY'), tool)
         self.assertFalse(self.marked('techo5-no-addon-fence'))
+
+    def test_without_the_reject_target_the_ports_are_dropped(self):
+        through = '-p tcp --dport 8181 -m owner --uid-owner 30000 -j ACCEPT'
+        r = self.run_it(NO_REJECT='1')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("add-ons kept off TECHO5's ports", r.stdout)
+        self.assertNotIn('No chain/target/match', r.stdout)
+        for tool in TOOLS:
+            self.write(tool + '/TECHO5-ADDON-OK', through + '\n')
+        # Run again, on the same kernel or one that now takes REJECT, nothing changes.
+        for env in ({'NO_REJECT': '1'}, {}):
+            self.assertEqual(self.run_it(**env).returncode, 0)
+            for tool in TOOLS:
+                self.assertEqual(self.rules(tool, 'OUTPUT'), [JUMP], tool)
+                self.assertEqual(self.rules(tool, 'TECHO5-ADDON-LO'), DROPPED, tool)
+                self.assertEqual(self.rules(tool, 'TECHO5-ADDON-OK'), [through], tool)
+                self.assertIsNone(self.rules(tool, 'TECHO5-ADDON-TRY'), tool)
+            self.assertFalse(self.marked('techo5-no-addon-fence'))
+
+    def test_without_the_reject_target_or_the_owner_match(self):
+        r = self.run_it(NO_REJECT='1', NO_OWNER='1')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertTrue(self.marked('techo5-no-addon-fence'))
+        for tool in TOOLS:
+            self.assertEqual(self.rules(tool, 'OUTPUT'), [], tool)
+            for chain in ('TECHO5-ADDON-LO', 'TECHO5-ADDON-OK', 'TECHO5-ADDON-TRY'):
+                self.assertIsNone(self.rules(tool, chain), (tool, chain))
 
     def test_without_the_owner_match(self):
         r = self.run_it(NO_OWNER='1')
