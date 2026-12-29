@@ -1,0 +1,88 @@
+# A tag vYEAR.MONTH.COUNT on a commit of main releases itself: the files are built (build.yml, the kernels
+# afresh, nothing from a cache) and the checks run (check.yml), and only then the last job signs the manifest with
+# the release key and publishes. The key is the secret REVERBOX_SIGN_KEY of the environment "release", and one
+# step of one job sees it. Before the tag, main has to have the version and TECHO5 commit in tools/release.env
+# and the release texts docs/releases/<version>.en.md and .de.md. A run that fails leaves at most a draft; a
+# published release is never written over. To try it without a key, run build.yml: its last job does all of
+# this with a key of its own and publishes nothing.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci-release.py gate --tag "$GITHUB_REF_NAME"
+
+  check:
+    needs: gate
+    uses: ./.github/workflows/check.yml
+
+  build:
+    needs: gate
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      no_cache: true
+
+  sign:
+    needs: [gate, check, build]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    env:
+      INPUT_VERSION: ${{ needs.gate.outputs.version }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reverbox-${{ needs.gate.outputs.version }}
+          path: dist
+      - name: Check the files and build the signing tool
+        env:
+          WANT: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          (cd dist && echo "$WANT  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
+          export TECHO5_COMMIT=$(sed -n 's/^TECHO5_COMMIT=//p' tools/release.env | tr -d '\r')
+          bash tools/ci-build.sh techo5 "$RUNNER_TEMP/techo5"
+          (cd "$RUNNER_TEMP/techo5/echod" && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkmanifest" ./cmd/mkmanifest)
+      - name: Sign the manifest
+        env:
+          REVERBOX_SIGN_KEY: ${{ secrets.REVERBOX_SIGN_KEY }}
+        run: python3 tools/ci-release.py sign --dir dist --mkmanifest "$RUNNER_TEMP/mkmanifest"
+      - name: Check the signature and every checksum
+        run: python3 tools/ci-release.py verify --dir dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci-release.py publish --dir dist

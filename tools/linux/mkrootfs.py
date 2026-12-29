@@ -23,6 +23,12 @@ import tarfile
 import time
 
 
+def build_time():
+    """The time the files in the image get: SOURCE_DATE_EPOCH when set, so that the same inputs give the
+    same bytes again, else now."""
+    return int(os.environ.get("SOURCE_DATE_EPOCH") or time.time())
+
+
 class Root:
     """The tree being assembled, written out as a tar."""
 
@@ -40,7 +46,7 @@ class Root:
         ti.mode, ti.type, ti.size, ti.linkname = mode, kind, size, link
         ti.uid = ti.gid = 0
         ti.uname = ti.gname = "root"
-        ti.mtime = int(time.time())
+        ti.mtime = build_time()
         return ti
 
     def dir(self, name, mode=0o755):
@@ -104,8 +110,9 @@ class Root:
 
     def add_dir(self, path, mode_exec=0o755):
         """An overlay directory, copied in as it stands. Scripts come out executable."""
-        for dirpath, _, files in os.walk(path):
-            for f in files:
+        for dirpath, dirs, files in os.walk(path):
+            dirs.sort()  # the same order on every filesystem
+            for f in sorted(files):
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, path).replace("\\", "/")
                 data = open(full, "rb").read()
@@ -134,7 +141,7 @@ class Root:
         with tarfile.open(fileobj=buf, mode="w") as tf:
             for info, data in order:
                 tf.addfile(info, io.BytesIO(data) if data is not None else None)
-        with gzip.open(path, "wb", compresslevel=6) as out:
+        with gzip.GzipFile(path, "wb", compresslevel=6, mtime=build_time()) as out:
             out.write(buf.getvalue())
 
 

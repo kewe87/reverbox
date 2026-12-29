@@ -275,6 +275,40 @@ python3 tools/linux/reverbox-sources.py --techo5 ../techo5 --inputs inputs --ver
 
 It writes `build/reverbox-third-party-sources.tar.gz` and needs `git`.
 
+## Releases built by GitHub
+
+[build.yml](../.github/workflows/build.yml) builds every file of a release but the signed manifest from public
+sources, with `SHA256SUMS` and a build provenance attestation (`gh attestation verify <file> --repo
+kewe87/reverbox`). It takes the version and the TECHO5 commit from [tools/release.env](../tools/release.env); run it
+from the Actions tab to build without releasing. Its last job rehearses the release with a key of its own.
+
+[release.yml](../.github/workflows/release.yml) releases on a tag. Before you push one, `main` needs:
+
+- the version and the public TECHO5 commit in `tools/release.env`;
+- the release texts `docs/releases/<version>.en.md` and `.de.md`;
+- a version that is not published yet. A beta says `(Beta)` in its `CHANGELOG.md` heading.
+
+Then tag that commit of `main` with the version and push the tag. The kernels are built afresh, the checks run, and
+the last job signs the manifest, checks it against the release key in `tools/reverboxlib.py`, uploads a draft,
+compares GitHub's digests, publishes, and moves the `dev` release's manifest on. The key is the secret
+`REVERBOX_SIGN_KEY` (the content of the key file) in the environment `release`; limit that environment to tags `v*`.
+
+GitHub builds Linux 6.18 with `build-kernel-61.sh`. Linux 6.1 it builds from the source archive published with the
+release that has it, pinned by its sha256 in [tools/ci-build.sh](../tools/ci-build.sh), and the result has to be the
+released kernel; a new 6.1 kernel is published first and pinned there.
+
+To compare a build with another, or with a release:
+
+```
+gh run download <run> -n reverbox-v2026.12.3 -D build/from-github
+python3 tools/ci-release.py compare build/from-github v2026.12.3     # or a folder, such as bin/release/v2026.12.3
+```
+
+The daemon and the Rescue Mode program come out the same, on Windows and Linux, from the same TECHO5 commit, Go
+version and `SOURCE_DATE_EPOCH` (the daemon carries its build date). GitHub takes the time of the Reverbox commit;
+set the same before a local build. The root filesystem still differs between the two systems: the vendor-wake
+launcher and the setup page's reader are built by TECHO5's scripts, with a build id of the system.
+
 ## Where things default
 
 Everything goes into git-ignored folders in this checkout, and each can be moved with an environment

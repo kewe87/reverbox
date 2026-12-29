@@ -35,6 +35,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 APORTS = 'https://gitlab.alpinelinux.org/alpine/aports.git'
+APORTS_MIRROR = 'https://github.com/alpinelinux/aports.git'  # Alpine's own; GitLab turns some build runners away
+APORTS_REMOTES = (('mirror', APORTS_MIRROR), ('origin', APORTS))  # tried in this order
 DISTFILES = ('https://distfiles.alpinelinux.org/distfiles/v3.24/', 'https://distfiles.alpinelinux.org/distfiles/edge/')
 COPYLEFT = re.compile(r'(?<![A-Za-z])(?:AGPL|LGPL|GPL|MPL)(?![A-Za-z])')
 LIMIT = 2 * 1024 ** 3  # GitHub's largest release asset
@@ -200,8 +202,10 @@ def download(urls, cache, name, algorithm, want):
 
 def git(repo, *args):
     # protectNTFS: aports has names Windows does not take, which only matters for a checkout; none is made.
+    # lowSpeed*: a server that says nothing is given up on, so the next one gets a turn.
     r = subprocess.run(['git', '-C', repo, '-c', 'core.autocrlf=false', '-c', 'core.eol=lf',
-                        '-c', 'core.protectNTFS=false'] + list(args),
+                        '-c', 'core.protectNTFS=false', '-c', 'http.lowSpeedLimit=1000',
+                        '-c', 'http.lowSpeedTime=60'] + list(args),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if r.returncode != 0:
         raise Problem('git %s: %s' % (' '.join(args), r.stderr.decode('utf-8', 'replace').strip()))
@@ -214,11 +218,27 @@ def aports_files(cache, origin, commit):
     if not os.path.isdir(os.path.join(repo, '.git')):
         os.makedirs(repo, exist_ok=True)
         git(repo, 'init', '-q')
-        git(repo, 'remote', 'add', 'origin', APORTS)
-    if subprocess.run(['git', '-C', repo, 'cat-file', '-e', commit + '^{commit}'],
-                      stderr=subprocess.DEVNULL).returncode != 0:
+    # Both are promisor remotes, so the files left out of a fetch can come from either one too.
+    for remote, url in APORTS_REMOTES:
+        git(repo, 'config', 'remote.%s.url' % remote, url)
+        git(repo, 'config', 'remote.%s.promisor' % remote, 'true')
+        git(repo, 'config', 'remote.%s.partialclonefilter' % remote, 'blob:none')
+    # A ref marks what was fetched: asking for the commit itself would make git fetch it on its own, history
+    # and all, from the promisor remotes.
+    fetched = 'refs/fetched/' + commit
+    if subprocess.run(['git', '-C', repo, 'rev-parse', '-q', '--verify', fetched],
+                      stdout=subprocess.DEVNULL).returncode != 0:
         print('== aports %s' % commit, flush=True)
-        git(repo, 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', commit)
+        errors = []
+        for remote, url in APORTS_REMOTES:
+            try:
+                git(repo, 'fetch', '-q', '--depth', '1', '--filter=blob:none', remote, commit)
+                git(repo, 'update-ref', fetched, commit)
+                break
+            except Problem as e:
+                errors.append('%s: %s' % (url, e))
+        else:
+            raise Problem('no aports commit %s:\n  %s' % (commit, '\n  '.join(errors)))
     paths = ['%s/%s' % (r, origin) for r in ('main', 'community', 'testing')]
     have = git(repo, 'ls-tree', '-d', '--name-only', commit, *paths).decode().split()
     if len(have) != 1:
@@ -277,9 +297,9 @@ Their licenses are in licenses/ (bluez-alsa's, MIT, is in its archive).
 
 The root filesystem and reverbox-rescue-apks.tar also carry unmodified Alpine Linux packages. For each one
 under the GPL, LGPL, AGPL or MPL, alpine/<origin>-<commit>/ holds its build files and patches from Alpine's
-aports (https://gitlab.alpinelinux.org/alpine/aports) at the commit the package was built from, and the
-source archives its APKBUILD names, checked against the sha512sums there. PACKAGES.tsv lists each package,
-its version, license, origin, commit and source files.
+aports (https://gitlab.alpinelinux.org/alpine/aports, mirrored at https://github.com/alpinelinux/aports)
+at the commit the package was built from, and the source archives its APKBUILD names, checked against the
+sha512sums there. PACKAGES.tsv lists each package, its version, license, origin, commit and source files.
 
 The kernels' sources are separate assets of the same release. Reverbox's own code and the rest of its
 notices are in https://github.com/kewe87/reverbox (LICENSE, NOTICE).

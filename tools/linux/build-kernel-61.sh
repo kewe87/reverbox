@@ -215,7 +215,12 @@ fi
 
 K=$WORK/out
 rm -rf "$K"
-mk() { make -s -C "$S" O="$K" ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" LD="${CROSS_COMPILE}ld.bfd" "$@"; }
+# RUSTC and BINDGEN name nothing: the kernel has no Rust, but its configuration, which is in the image, records
+# any Rust compiler the machine happens to have.
+mk() {
+	make -s -C "$S" O="$K" ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" LD="${CROSS_COMPILE}ld.bfd" \
+		RUSTC=no-rustc BINDGEN=no-bindgen "$@"
+}
 mk mt8163_arm32_defconfig
 "$S/scripts/kconfig/merge_config.sh" -m -O "$K" "$K/.config" "${FRAGMENTS[@]}" >/dev/null
 mk olddefconfig
