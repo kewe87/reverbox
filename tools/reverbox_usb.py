@@ -11,6 +11,7 @@ with the checksum written here, into the program's folder.
 """
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,13 +19,14 @@ import tempfile
 import time
 import webbrowser
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reverbox_net as net  # noqa: E402
 import reverbox_update as update  # noqa: E402
 import reverboxlib  # noqa: E402
-from image import board_from_product  # noqa: E402
+from image import board_from_product, is_linux_image  # noqa: E402
 from reverbox_ui import Stop, texts  # noqa: E402
 from reverboxlib import IS_MACOS, IS_WINDOWS, Adb, Fail  # noqa: E402
 
@@ -41,6 +43,14 @@ FIREOS_PAGE = 'https://ftvdb.com/echo/firmware/com.amazon.radar.android.os/'
 WIRING_GUIDE = 'https://github.com/aslater3/LibreEcho'
 INSTALL_GUIDE = 'https://github.com/kewe87/reverbox/blob/main/docs/install.md'
 UPDATE_FILE = 'update-kindle-radar_puffin-*.bin'
+# What a Fire OS update says about itself; the Echo 2nd gen's names "radar" there.
+UPDATE_ABOUT = ('META-INF/com/android/metadata', 'META-INF/com/google/android/updater-script')
+# The version of the unlock the guide names. Its download needs an account, so no checksum of it is known here: what
+# it holds is looked at, and another version only runs after a yes.
+UNLOCK_VERSION = '1.0.0'
+BROKEN_ZIP = (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError)
+# What install.py says when it ends without having seen the Echo on the network.
+UNCONFIRMED = ('nothing answered on the network in time', 'Whether it started was not checked')
 
 # How long a step the user does by hand is waited for, how often it is looked, and how often the hint comes again.
 WAIT, EVERY, HINT_EVERY = 20 * 60, 3, 60
@@ -208,14 +218,39 @@ class Cable:
                 out.append(found)
         return out
 
-    def wait(self, kinds, hint, seconds=None):
-        """Waits for an Echo of one of these kinds, saying every minute what to do meanwhile: it, or None."""
+    def product(self, serial):
+        """What fastboot says the device is ('' when it says nothing). It answers on stderr."""
+        try:
+            r = subprocess.run(reverboxlib.tool(self.fastboot) + ['-s', serial, 'getvar', 'product'],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+                               **update.own_group())
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.ctx.log.write('fastboot getvar: %s' % e)
+            return ''
+        m = re.search(r'^(?:\(bootloader\) )?product:[ \t]*(\S+)', r.stdout.decode('utf-8', 'replace'), re.M)
+        return m.group(1) if m else ''
+
+    def flash(self, serial, partition, image):
+        """fastboot flash: whether it says it worked."""
+        try:
+            r = subprocess.run(reverboxlib.tool(self.fastboot) + ['-s', serial, 'flash', partition, image],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600,
+                               **update.own_group())
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.ctx.log.write('fastboot flash: %s' % e)
+            return False
+        self.ctx.log.write('fastboot flash %s: %s' % (partition, r.stdout.decode('utf-8', 'replace')))
+        return r.returncode == 0
+
+    def wait(self, kinds, hint, seconds=None, serial=None):
+        """Waits for an Echo of one of these kinds (and with this serial number, when one is given), saying every
+        minute what to do meanwhile: it, or None."""
         ui = self.ctx.ui
         ui.say('u_waiting')
         started = hinted = time.time()
         while time.time() - started < (seconds or WAIT):
             for found in self.echos():
-                if found.kind in kinds:
+                if found.kind in kinds and (not serial or found.serial.upper() == serial.upper()):
                     ui.say('u_seen', 2)
                     return found
             if time.time() - hinted >= HINT_EVERY:
@@ -308,11 +343,96 @@ def get_file(ctx, patterns, page, what):
 
 # ------------------------------------------------------------------------------------------ to the maintenance mode
 
-def connect(ctx, cable):
-    """An Echo in its maintenance mode (TWRP), guiding there from wherever it is."""
+def tail(ctx, serial):
+    """The end of a serial number, to tell two Echos on the cable apart on the screen; not for the log."""
+    end = (serial or '')[-4:]
+    ctx.log.hide('…' + end, '<serial>')
+    return end
+
+
+def one_of(ctx, ready):
+    """The Echo to set up, when several on the cable could be it."""
+    if len(ready) == 1:
+        return ready[0]
+    ui = ctx.ui
+    if ctx.args.yes:
+        raise Stop('several', 'several_todo')
+    ui.say()
+    ui.say('several')
+    choice = ui.menu([(str(i), 'm_device_usb', dict(tail=tail(ctx, f.serial))) for i, f in enumerate(ready, 1)]
+                     + [('0', 'm_quit', {})])
+    if choice == '0':
+        raise Stop('cancelled_clean')
+    return ready[int(choice) - 1]
+
+
+def backups_for(ctx):
+    """{SERIAL: the TWRP image of its backup} for the backups on this computer that have a usable one: an Android boot
+    image that is not one of Reverbox's Linux."""
+    out = {}
+    for folder in (ctx.backups, os.path.join(ctx.starter, 'backups'), os.path.join(ctx.home, 'backups')):
+        for path in sorted(glob.glob(os.path.join(glob.escape(folder), '*', 'recovery.img'))):
+            try:
+                with open(path, 'rb') as f:
+                    if f.read(8) != b'ANDROID!':
+                        continue
+                if is_linux_image(path):
+                    continue
+            except OSError:
+                continue
+            out.setdefault(os.path.basename(os.path.dirname(path)).upper(), path)
+    return out
+
+
+def restore(ctx, cable, serial=None):
+    """The way back after a setup that was cut short once the Linux image was in the recovery partition: the Echo's own
+    TWRP, from the backup taken of this very unit, written over fastboot. Returns the Echo in its maintenance mode, or
+    None when a dry run ends here."""
+    ui = ctx.ui
+    if ctx.args.dry_run:
+        ui.say('u_dry_restore')
+        return None
+    if ctx.args.yes:
+        raise Stop('u_needs_you', 'u_needs_you_todo')
+    there = [f for f in cable.echos() if f.kind == 'fastboot' and (not serial or f.serial.upper() == serial.upper())]
+    if there:
+        found = there[0]
+    else:
+        ui.say()
+        ui.say('u_minus')
+        found = cable.wait(('fastboot',), 'u_minus', serial=serial)
+        if not found:
+            raise Stop('u_not_seen', 'u_not_seen_todo')
+    image = backups_for(ctx).get(found.serial.upper())
+    if not image:
+        raise Stop('u_no_backup', 'u_no_backup_todo')
+    product = cable.product(found.serial)
+    if not board_from_product(product.lower()):
+        raise Stop('u_f_other', 'retry_todo', 'fastboot names the product %r' % product)
+    ui.say()
+    ui.say('u_restore_plan')
+    if not ui.confirm():
+        raise Stop('cancelled_clean')
+    ctx.writing = True
+    with update.Writing(ui):
+        if not cable.flash(found.serial, 'recovery', image):
+            raise Stop('u_restore_failed', 'u_restore_todo')
+    ui.say('u_restored')
+    again = cable.wait(('maintenance',), 'u_plus', serial=found.serial)
+    if not again:
+        raise Stop('u_not_seen', 'u_not_seen_todo')
+    return again
+
+
+def connect(ctx, cable, serial=None):
+    """An Echo in its maintenance mode (TWRP), guiding there from wherever it is: it, or None when a dry run ends at a
+    step that would write. serial: the one chosen, when several are on the cable."""
     ui = ctx.ui
     cable.fetch()
-    found = cable.echos()
+
+    def look():
+        return [f for f in cable.echos() if not serial or f.serial.upper() == serial.upper()]
+    found = look()
     if not found:
         if ctx.args.yes:
             raise Stop('u_needs_you', 'u_needs_you_todo')
@@ -320,23 +440,32 @@ def connect(ctx, cable):
         ui.say('u_wire', wiring=WIRING_GUIDE, guide=INSTALL_GUIDE)
         if ui.read(ui.t('u_enter_wired')) in (None, '0'):
             raise Stop('cancelled_clean')
-        found = cable.echos()
+        found = look()
     for _ in range(20):
         ready = [f for f in found if f.kind == 'maintenance']
         if ready:
-            return ready[0]
+            return one_of(ctx, ready)
         android = [f for f in found if f.kind == 'android']
+        fastboot = [f for f in found if f.kind == 'fastboot']
         if android:
+            chosen = one_of(ctx, android)
             ui.say('u_to_maintenance')
-            cable.device(android[0].serial).reboot('recovery')
-            again = cable.wait(('maintenance',), None, RESTART_WAIT)
+            cable.device(chosen.serial).reboot('recovery')
+            again = cable.wait(('maintenance',), None, RESTART_WAIT, chosen.serial)
             if again:
                 return again
             ui.say('u_not_unlocked')
-            unlock(ctx, cable)
-        elif [f for f in found if f.kind == 'fastboot']:
+            if not unlock(ctx, cable):
+                return None
+        elif fastboot:
+            chosen = one_of(ctx, fastboot)
+            if chosen.serial.upper() in backups_for(ctx) and not ctx.args.yes:
+                ui.say()
+                ui.say('u_restore_found')
+                if ui.yes('u_restore_ask', default=False):
+                    return restore(ctx, cable, chosen.serial)
             ui.say('u_plus')
-            again = cable.wait(('maintenance',), 'u_plus')
+            again = cable.wait(('maintenance',), 'u_plus', serial=chosen.serial)
             if again:
                 return again
             raise Stop('u_not_seen', 'u_not_seen_todo')
@@ -345,24 +474,59 @@ def connect(ctx, cable):
                 raise Stop('u_needs_you', 'u_needs_you_todo')
             ui.say()
             ui.say('u_unauthorized' if found else 'u_nothing_there')
-            choice = ui.menu([('1', 'm_unlock', {}), ('2', 'm_unlocked', {}), ('3', 'm_again', {}), ('0', 'm_quit', {})],
-                             default='3')
+            entries = [('1', 'm_unlock', {}), ('2', 'm_unlocked', {}), ('3', 'm_again', {})]
+            saved = backups_for(ctx)
+            if saved and (not serial or serial.upper() in saved):
+                entries.append(('4', 'm_restore', {}))
+            choice = ui.menu(entries + [('0', 'm_quit', {})], default='3')
             if choice == '0':
                 raise Stop('cancelled_clean')
             if choice == '1':
-                unlock(ctx, cable)
+                if not unlock(ctx, cable):
+                    return None
             elif choice == '2':
                 ui.say('u_plus')
-                again = cable.wait(('maintenance',), 'u_plus')
+                again = cable.wait(('maintenance',), 'u_plus', serial=serial)
                 if again:
                     return again
-        found = cable.echos()
+            elif choice == '4':
+                return restore(ctx, cable, serial)
+        found = look()
     raise Stop('u_not_seen', 'u_not_seen_todo')
 
 
+def unlock_script(package, into):
+    """The script that unlocks, from the downloaded package unpacked into a folder: whole, and for the Echo 2nd gen."""
+    try:
+        unpack(package, into)
+    except (Fail,) + BROKEN_ZIP as e:
+        raise Stop('u_bad_file', 'u_bad_file_todo', str(e))
+    ext = 'ps1' if IS_WINDOWS else 'sh'
+    scripts = sorted(glob.glob(os.path.join(glob.escape(into), '**', 'fastbrick.' + ext), recursive=True), key=len)
+    if not scripts:
+        raise Stop('u_bad_file', 'u_bad_file_todo', 'no fastbrick.%s in %s' % (ext, package))
+    # The script reads the device it is for from the file beside it, and writes the images in bin.
+    folder = os.path.dirname(scripts[0])
+    try:
+        with open(os.path.join(folder, 'profile.' + ext), 'rb') as f:
+            profile = f.read().lower()
+    except OSError:
+        profile = b''
+    if b'radar' not in profile and b'echo 2nd gen' not in profile:
+        raise Stop('u_bad_file', 'u_bad_file_todo', '%s is not an unlock for the Echo 2nd gen' % package)
+    if not glob.glob(os.path.join(glob.escape(folder), 'bin', '*.img')):
+        raise Stop('u_bad_file', 'u_bad_file_todo', '%s holds no image to unlock with' % package)
+    return scripts[0]
+
+
 def unlock(ctx, cable):
-    """Runs the unlock program the user downloaded. The only step that can ruin an Echo, so it is asked for."""
+    """Runs the unlock program the user downloaded. The only step that can ruin an Echo, so it is asked for. False when
+    a dry run ends here."""
     ui = ctx.ui
+    if ctx.args.dry_run:
+        ui.say()
+        ui.say('u_dry_unlock')
+        return False
     if ctx.args.yes:
         raise Stop('u_needs_you', 'u_needs_you_todo')
     ui.say()
@@ -370,29 +534,29 @@ def unlock(ctx, cable):
     if not ui.yes('u_unlock_ask', default=False):
         raise Stop('cancelled_clean')
     package = get_file(ctx, ('*amonet*radar*.zip', '*radar*amonet*.zip'), UNLOCK_PAGE, 'u_get_unlock')
+    if UNLOCK_VERSION not in os.path.basename(package):
+        ui.say('u_other_version', name=os.path.basename(package), version=UNLOCK_VERSION)
+        if not ui.yes('u_other_version_ask', default=False):
+            raise Stop('cancelled_clean')
     os.makedirs(os.path.join(ctx.home, 'unlock'), exist_ok=True)
     into = tempfile.mkdtemp(dir=os.path.join(ctx.home, 'unlock'))
-    try:
-        unpack(package, into)
-    except (Fail, OSError, zipfile.BadZipFile) as e:
-        raise Stop('u_bad_file', 'u_bad_file_todo', str(e))
-    script = 'fastbrick.ps1' if IS_WINDOWS else 'fastbrick.sh'
-    scripts = sorted(glob.glob(os.path.join(glob.escape(into), '**', script), recursive=True), key=len)
-    if not scripts:
-        raise Stop('u_bad_file', 'u_bad_file_todo', 'no %s in %s' % (script, package))
+    script = unlock_script(package, into)
     ui.say()
     ui.say('u_action_button')
     if not ui.confirm():
         raise Stop('cancelled_clean')
-    command = (['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scripts[0]] if IS_WINDOWS
-               else ['sh', scripts[0]])
+    command = (['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script] if IS_WINDOWS
+               else ['sh', script])
     ctx.log.write('unlock: %s' % ' '.join(command))
+    env = dict(os.environ)
+    if cable.fastboot:  # the script takes fastboot from the PATH, and this computer may have only the fetched one
+        env['PATH'] = os.path.dirname(cable.fastboot) + os.pathsep + env.get('PATH', '')
     ctx.writing = True  # from here on a stop must not say that nothing was changed
     try:
         # Its own words go to the window: it says what to do, and may ask. One Ctrl+C only warns; on Windows it
         # does not reach the program either.
         with update.Writing(ui):
-            code = subprocess.call(command, cwd=os.path.dirname(scripts[0]),
+            code = subprocess.call(command, cwd=os.path.dirname(script), env=env,
                                    **(update.own_group() if IS_WINDOWS else {}))
     except OSError as e:
         raise Stop('u_unlock_failed', 'u_unlock_todo', str(e))
@@ -401,23 +565,52 @@ def unlock(ctx, cable):
     ui.say('u_green')
     if not cable.wait(('maintenance',), 'u_green'):
         raise Stop('u_unlock_failed', 'u_unlock_todo')
+    return True
 
 
 # ------------------------------------------------------------------------------------------ Fire OS
 
 def fire_os(adb):
-    """What the two places for Fire OS hold, and whether the Echo needs the newer one there."""
+    """(the Fire OS in use, whether one of the two places holds the old one, whether one of them cannot be read while
+    another can: what an update that was cut short leaves)."""
     said = pairs(adb.sh(FIREOS_VERSIONS))
     now = said.get('now', '').lstrip('_')
     current = said.get(now) or said.get('root') or ''
-    versions = [v for v in (said.get('a'), said.get('b'), current) if v]
-    return current, any('Fire OS 5' in v for v in versions)
+    held = [said.get(place) or (current if place == now else '') for place in ('a', 'b')]
+    old = any('Fire OS 5' in v for v in held + [current])
+    half = any(held + [current]) and not all(held)
+    return current, old, half
+
+
+def check_update(path):
+    """Stops unless path is a whole Fire OS update for the Echo 2nd gen: every part of it reads with its checksum, and
+    what it says about itself names it. Looked at before anything on the Echo is deleted."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            broken = z.testzip()
+            names = z.namelist()
+            about = b''.join(z.read(n) for n in UPDATE_ABOUT if n in names)
+    except BROKEN_ZIP as e:
+        raise Stop('u_bad_file', 'u_bad_file_todo', '%s: %s' % (path, e))
+    if broken:
+        raise Stop('u_bad_file', 'u_bad_file_todo', '%s: %s is damaged' % (path, broken))
+    if b'radar' not in about.lower():
+        raise Stop('u_bad_file', 'u_bad_file_todo', '%s is not a Fire OS for the Echo 2nd gen' % path)
+
+
+def cut_short_marker(ctx, serial):
+    """The file that says a change of Fire OS was started on this Echo and not finished."""
+    return os.path.join(ctx.home, 'fireos-' + serial)
 
 
 def update_fire_os(ctx, cable, serial, path):
     """Fire OS 6 into both places, as docs/install.md says. The Echo's data is deleted for it."""
     ui = ctx.ui
     adb = cable.device(serial)
+    marker = cut_short_marker(ctx, serial)
+    os.makedirs(ctx.home, exist_ok=True)
+    with open(marker, 'w') as f:
+        f.write('Fire OS was being changed\n')
 
     def step(*words):
         out = adb.sh(' '.join(words))
@@ -435,12 +628,13 @@ def update_fire_os(ctx, cable, serial, path):
     started = time.time()
     while adb.state() == 'recovery' and time.time() - started < 30:
         time.sleep(1)
-    if not cable.wait(('maintenance',), 'u_plus'):
+    if not cable.wait(('maintenance',), 'u_plus', serial=serial):
         raise Stop('u_not_seen', 'u_not_seen_todo')
     step('twrp install /sdcard/update.zip')
-    current, old = fire_os(adb)
-    if old or 'Fire OS 6' not in current:
+    current, old, half = fire_os(adb)
+    if old or half or 'Fire OS 6' not in current:
         raise Stop('u_fire_failed', 'u_fire_todo', 'after the update: %r' % (current,))
+    os.remove(marker)
     ui.say('u_fire_done')
 
 
@@ -458,13 +652,9 @@ def ask_wifi(ctx, default):
         ssid = ssid or default
         if not ssid:
             continue
-        if sys.stdin.isatty():
-            import getpass
-            word = getpass.getpass('  ' + ui.t('u_wifi_password', name=ssid))
-        else:
-            word = ui.read(ui.t('u_wifi_password', name=ssid))
-            if word is None:
-                raise Stop('cancelled_clean')
+        word = ui.secret(ui.t('u_wifi_password', name=ssid))
+        if word is None:
+            raise Stop('cancelled_clean')
         ctx.log.hide(word, '<password>')
         try:
             reverboxlib.wifi_conf(ssid, word)
@@ -527,19 +717,25 @@ def setup(ctx, serial=None):
     cable = Cable(ctx)
     for left in glob.glob(os.path.join(glob.escape(ctx.home), 'wifi-pass-*')):
         os.remove(left)  # of a run that was closed in the middle
-    plugged = connect(ctx, cable)
+    plugged = connect(ctx, cable, serial)
+    if plugged is None:  # a dry run that got to a step which writes
+        ui.say()
+        ui.say('dry_run')
+        return 0
     if serial and plugged.serial.upper() != serial.upper():
         raise Stop('wrong_serial', 'wrong_serial_todo')
     ctx.log.hide(plugged.serial, '<serial>')
     adb = cable.device(plugged.serial)
-    current, old = fire_os(adb)
+    current, old, half = fire_os(adb)
+    cut = os.path.exists(cut_short_marker(ctx, plugged.serial))
+    again = old or half or cut  # the newer Fire OS has to go on, over whatever is there
     ui.say()
     ui.put('%-16s %s' % (ui.t('row_echo'), ui.t('v_fits_usb')), 1)
-    ui.put('%-16s %s' % ('Fire OS', ui.t('v_fire_old' if old else 'v_fire_fits') if current else ui.t('v_fire_unknown')),
-           1)
-    if not current:
+    state = 'v_fire_old' if old else 'v_fire_half' if again else 'v_fire_fits' if current else 'v_fire_unknown'
+    ui.put('%-16s %s' % ('Fire OS', ui.t(state)), 1)
+    if not again and not current:
         raise Stop('u_no_fireos', 'u_no_fireos_todo')
-    if not old and 'Fire OS 6' not in current:
+    if not again and 'Fire OS 6' not in current:
         raise Stop('u_fire_other', 'u_no_fireos_todo', current)
     whom = choose(ctx)
     if whom is None:
@@ -547,15 +743,14 @@ def setup(ctx, serial=None):
         return 0
 
     update_file = None
-    if old and not args.dry_run:
+    if again:
         ui.say()
-        ui.say('u_fire_needed')
-        if args.yes:
-            raise Stop('u_needs_you', 'u_needs_you_todo')
-        update_file = get_file(ctx, (UPDATE_FILE,), FIREOS_PAGE, 'u_get_fire')
-        with open(update_file, 'rb') as f:
-            if f.read(2) != b'PK':
-                raise Stop('u_bad_file', 'u_bad_file_todo', '%s is no update package' % update_file)
+        ui.say('u_fire_needed' if old else 'u_fire_again')
+        if not args.dry_run:
+            if args.yes:
+                raise Stop('u_needs_you', 'u_needs_you_todo')
+            update_file = get_file(ctx, (UPDATE_FILE,), FIREOS_PAGE, 'u_get_fire')
+            check_update(update_file)
 
     switches, secret = [], None
     if whom == 'gift':
@@ -565,13 +760,13 @@ def setup(ctx, serial=None):
         saved = pairs(adb.sh(SAVED))
         ssid = None
         # What Fire OS saved goes with its data, which the newer one needs deleted.
-        keep = saved.get('own') == 'y' and not old
+        keep = saved.get('own') == 'y' and not again
         found = saved.get('wifi', '')
         ui.say()
-        if not keep and not (found and not old and (args.yes or ui.yes('u_wifi_use', name=found))):
+        if not keep and not (found and not again and (args.yes or ui.yes('u_wifi_use', name=found))):
             # A network just turned down is not offered again; one that is only asked because its data goes, is.
-            ssid, secret = ask_wifi(ctx, found if old else '')
-        if old or not (saved.get('name') and saved.get('key') == 'y'):
+            ssid, secret = ask_wifi(ctx, found if again else '')
+        if again or not (saved.get('name') and saved.get('key') == 'y'):
             switches += ['--name', ask_name(ctx)]
         key = public_key(ctx)
         if key:
@@ -599,7 +794,7 @@ def setup(ctx, serial=None):
                 passfile = os.path.join(ctx.home, 'wifi-pass-%d' % os.getpid())
                 reverboxlib.write_private(passfile, secret)
                 switches += ['--wifi', ssid, '--wifi-passphrase-file', passfile]
-            incomplete = install(ctx, cable, plugged.serial, switches)
+            ends = install(ctx, cable, plugged.serial, switches)
     finally:
         if passfile and os.path.exists(passfile):
             os.remove(passfile)
@@ -607,31 +802,50 @@ def setup(ctx, serial=None):
     if args.dry_run:
         ui.say('dry_run')
         return 0
-    finished(ctx, plugged.serial, whom, incomplete)
-    return 0
+    return finished(ctx, plugged.serial, whom, ends)
+
+
+def outcome(code, said, gift):
+    """What the installer's end leaves to be said, as a set: 'gone' or 'stuck' (the Echo did not come back from the
+    test of Rescue Mode, or stayed in it), 'unseen' (it was not seen on the network), 'unfinished' (Rescue Mode is not
+    ready). None when the installer failed."""
+    if code and 'INCOMPLETE' not in said:
+        return None
+    ends = set()
+    if 'did not come back from it' in said:
+        ends.add('gone')
+    elif 'stayed in the rescue system' in said:
+        ends.add('stuck')
+    else:
+        if 'INCOMPLETE' in said:
+            ends.add('unfinished')
+        if not gift and any(needle in said for needle in UNCONFIRMED):  # a gift has no network yet
+            ends.add('unseen')
+    return ends
 
 
 def install(ctx, cable, serial, switches):
-    """tools/install.py, its questions answered by switches. Returns whether Rescue Mode was left unfinished."""
+    """tools/install.py, its questions answered by switches. Returns what is left to be said (outcome)."""
     argv = [sys.executable, '-u', '-X', 'utf8', os.path.join(ctx.tool_scripts, 'install.py'), '--serial', serial,
             '--adb', cable.adb, '--backups', ctx.backups_of(serial), '--work', ctx.work, '--release', ctx.release]
     ctx.log.write('run: install.py %s' % ' '.join(s for s in switches if s.startswith('--')))
     ctx.ui.say()
     code, said = update.run_tool(ctx, 'install.py', argv + switches, PROGRESS)
-    if code == 0:
-        return False
-    if 'INCOMPLETE' in said:
-        return True
+    ends = outcome(code, said, '--for-someone-else' in switches)
+    if ends is not None:
+        return ends
     key = next((key for needle, key in FAILURES if needle in said), 'f_tool')
     raise Stop(key, 'retry_todo', 'install.py ended with %d' % code)
 
 
-def finished(ctx, serial, whom, incomplete):
+def finished(ctx, serial, whom, ends):
+    """The last screen: done only when nothing speaks against it. Returns the exit code."""
     ui = ctx.ui
     folder = os.path.join(ctx.backups_of(serial), serial)
-    ui.say('u_done')
-    if incomplete:
-        ui.say('u_incomplete')
+    problem = next((end for end in ('gone', 'stuck', 'unseen') if end in ends), None)
+    ui.say('u_' + (problem or 'done'))
+    if 'unfinished' in ends:
+        ui.say('u_rescue_missing' if problem else 'u_incomplete')
     if whom == 'gift':
         ui.say('u_done_gift', path=os.path.join(folder, 'rescue-password.txt'))
     else:
@@ -644,13 +858,51 @@ def finished(ctx, serial, whom, incomplete):
         if key:
             ctx.log.hide(key, '<key>')
             ui.say('u_key_copied' if net.to_clipboard(key) else 'u_key_file', path=key_file)
+        if problem:
+            ui.say('u_once_up')
         ui.say('u_done_ha')
     ui.say('u_keep', folder=folder)
+    return 1 if problem else 0
 
 
 texts({
     'm_setup': ('Neuen Echo mit dem USB-Kabel einrichten', 'Set up a new Echo with the USB cable'),
-    'm_device_usb': ('Echo am USB-Kabel', 'Echo on the USB cable'),
+    'm_setup_again': ('Echo mit dem USB-Kabel einrichten (auch nach einem Abbruch)',
+                      'Set up an Echo with the USB cable (also after it was cut short)'),
+    'm_device_usb': ('Echo am USB-Kabel (Seriennummer endet auf …%(tail)s)',
+                     'Echo on the USB cable (serial number ends in …%(tail)s)'),
+    'm_restore': ('Die Einrichtung wurde unterbrochen (Stromausfall, Kabel gezogen): Echo wiederherstellen',
+                  'The setup was cut short (power cut, cable pulled): restore the Echo'),
+    'u_restore_found': ('Von diesem Echo liegt hier eine Sicherung. Wurde seine Einrichtung unterbrochen,\n'
+                        'kann ich ihn daraus wiederherstellen.',
+                        'There is a backup of this Echo here. Was its setup cut short, it can be restored\n'
+                        'from that.'),
+    'u_restore_ask': ('Jetzt wiederherstellen?', 'Restore it now?'),
+    'u_minus': ('Zieh den Strom ab. Halte die Taste − (leiser) gedrückt und steck den Strom wieder ein.\n'
+                'Lass los, wenn der Ring in Regenbogenfarben leuchtet.',
+                'Unplug the power. Hold the − (quieter) button and plug the power in again.\n'
+                'Let go once the ring shows rainbow colours.'),
+    'u_no_backup': ('Von diesem Echo liegt keine Sicherung auf diesem Computer. Nichts wurde verändert.',
+                    'There is no backup of this Echo on this computer. Nothing was changed.'),
+    'u_no_backup_todo': ('Starte das Programm dort, wo du ihn eingerichtet hast (Ordner „backups“).',
+                         'Start the program where you set it up (folder "backups").'),
+    'u_restore_plan': ('Ich schreibe den gesicherten Wartungsmodus dieses Echos zurück. Das dauert eine Minute.\n'
+                       'Danach geht die Einrichtung weiter.',
+                       'The backed-up maintenance mode of this Echo is written back. That takes a minute.\n'
+                       'The setup carries on after that.'),
+    'u_restore_failed': ('Das Zurückschreiben hat nicht geklappt. Lass Kabel und Strom dran!',
+                         'Writing it back did not work. Leave cable and power connected!'),
+    'u_restore_todo': ('Starte das Programm noch einmal und wähle wieder „Echo wiederherstellen“.',
+                       'Start the program again and choose "restore the Echo" once more.'),
+    'u_restored': ('Zurückgeschrieben. Zieh jetzt den Strom ab, halte die Taste + gedrückt und steck ihn wieder ein.',
+                   'Written back. Now unplug the power, hold the + button and plug it in again.'),
+    'u_dry_unlock': ('Probelauf: Hier würde ich den Echo freischalten. Das tue ich im Probelauf nicht.',
+                     'Dry run: the Echo would be unlocked here. A dry run does not do that.'),
+    'u_dry_restore': ('Probelauf: Hier würde ich die Sicherung auf den Echo zurückschreiben. Das tue ich nicht.',
+                      'Dry run: the backup would be written back to the Echo here. A dry run does not do that.'),
+    'u_other_version': ('Die Datei %(name)s ist nicht erkennbar die Version %(version)s aus der Anleitung.',
+                        'The file %(name)s is not recognisably version %(version)s named in the guide.'),
+    'u_other_version_ask': ('Trotzdem benutzen?', 'Use it anyway?'),
     'm_setup_now': ('Reverbox auf diesem Echo einrichten', 'Set up Reverbox on this Echo'),
     'm_gift': ('Für jemand anderen einrichten (ohne WLAN und Namen)', 'Set up for someone else (no Wi-Fi, no name)'),
     'm_unlock': ('Diesen Echo zum ersten Mal freischalten', 'Unlock this Echo for the first time'),
@@ -735,10 +987,13 @@ texts({
     'v_fire_fits': ('6, passt', '6, fits'),
     'v_fire_old': ('5, bekommt zuerst Fire OS 6', '5, gets Fire OS 6 first'),
     'v_fire_unknown': ('unbekannt', 'unknown'),
-    'u_no_fireos': ('Ich kann nicht lesen, welches Fire OS der Echo hat. Nichts wurde verändert.',
-                    'The Echo\'s Fire OS version cannot be read. Nothing was changed.'),
-    'u_fire_other': ('Dieser Echo hat ein Fire OS, das ich nicht kenne. Nichts wurde verändert.',
-                     'This Echo has a Fire OS I do not know. Nothing was changed.'),
+    'v_fire_half': ('unvollständig, Fire OS 6 wird neu aufgespielt', 'incomplete, Fire OS 6 goes on again'),
+    'u_no_fireos': ('Ich kann nicht lesen, welches Fire OS der Echo hat. Jetzt habe ich nichts verändert.',
+                    'The Echo\'s Fire OS version cannot be read. Nothing was changed just now.'),
+    'u_fire_other': ('Dieser Echo hat ein Fire OS, das ich nicht kenne. Jetzt habe ich nichts verändert.',
+                     'This Echo has a Fire OS I do not know. Nothing was changed just now.'),
+    'u_fire_again': ('Das Fire OS auf dem Echo ist unvollständig: Ein Wechsel wurde unterbrochen. Ich spiele es neu auf.',
+                     'The Fire OS on the Echo is incomplete: a change of it was cut short. It goes on again.'),
     'u_no_fireos_todo': ('Melde das mit dem Protokoll im Projekt auf GitHub.',
                          'Report it, with the log, in the project on GitHub.'),
     'u_fire_needed': ('Der Echo braucht zuerst ein neueres Fire OS (Version 6).',
@@ -774,8 +1029,10 @@ texts({
                 'Writing to the Echo now. Leave cable and power connected!'),
     'u_system': ('Software wird aufgespielt ...', 'Installing the software ...'),
     'u_kernel': ('Neuer Kernel wird aufgespielt ...', 'Installing the new kernel ...'),
-    'u_restart': ('Der Echo startet neu und testet sich. Das dauert bis zu 10 Minuten; lass ihn am Strom.',
-                  'The Echo restarts and tests itself. That takes up to 10 minutes; leave it powered.'),
+    'u_restart': ('Der Echo startet neu und testet sich. Das dauert bis zu 10 Minuten; lass ihn am Strom.\n'
+                  'Bleibt er länger als fünf Minuten dunkel: Strom ziehen, Taste + halten und wieder einstecken.',
+                  'The Echo restarts and tests itself. That takes up to 10 minutes; leave it powered.\n'
+                  'Should it stay dark for more than five minutes: unplug, hold the + button and plug in again.'),
     'u_f_keep': ('Beim Schreiben auf den Echo ist etwas schiefgegangen. Lass Kabel und Strom dran!',
                  'Something went wrong while writing to the Echo. Leave cable and power connected!'),
     'u_f_cable': ('Die Verbindung über das USB-Kabel ist nicht zuverlässig.',
@@ -785,6 +1042,35 @@ texts({
     'u_f_rescue': ('Der Rettungsmodus lässt sich auf diesem Echo nicht einrichten. Nichts wurde verändert.',
                    'Rescue Mode cannot be set up on this Echo. Nothing was changed.'),
     'u_done': ('Fertig.', 'Done.'),
+    'u_gone': ('Noch nicht fertig: Die Software ist aufgespielt, aber der Echo ist nach dem Test des Rettungsmodus\n'
+               'nicht zurückgekommen.\n'
+               'Zieh jetzt den Strom ab, halte die Taste + gedrückt und steck den Strom wieder ein.\n'
+               'Dann läuft der Echo normal, aber ohne Rettungsmodus. Später: Programm starten und\n'
+               '„Rettungsmodus neu aufspielen“ wählen.',
+               'Not done yet: the software is installed, but the Echo did not come back from the test of\n'
+               'Rescue Mode.\n'
+               'Now unplug the power, hold the + button and plug the power in again.\n'
+               'The Echo then runs as normal, but without Rescue Mode. Later: start the program and choose\n'
+               '"Install Rescue Mode again".'),
+    'u_stuck': ('Noch nicht fertig: Die Software ist aufgespielt, aber der Echo ist im Rettungsmodus geblieben.\n'
+                'Zieh jetzt den Strom ab, halte die Taste + gedrückt und steck den Strom wieder ein.\n'
+                'Dann läuft der Echo normal, aber ohne Rettungsmodus. Später: Programm starten und\n'
+                '„Rettungsmodus neu aufspielen“ wählen.',
+                'Not done yet: the software is installed, but the Echo stayed in Rescue Mode.\n'
+                'Now unplug the power, hold the + button and plug the power in again.\n'
+                'The Echo then runs as normal, but without Rescue Mode. Later: start the program and choose\n'
+                '"Install Rescue Mode again".'),
+    'u_unseen': ('Noch nicht fertig: Die Software ist aufgespielt, aber ich habe den Echo noch nicht im WLAN gesehen.\n'
+                 'Lass ihn zehn Minuten am Strom. Bleibt er dunkel: Strom ziehen, Taste + halten, Strom wieder '
+                 'einstecken.\n'
+                 'Meldet er sich gar nicht, stimmt meist das WLAN-Passwort nicht: Lass das Kabel dran, starte das\n'
+                 'Programm noch einmal und wähle „Die Einrichtung wurde unterbrochen“.',
+                 'Not done yet: the software is installed, but the Echo has not been seen on the network.\n'
+                 'Leave it powered for ten minutes. Should it stay dark: unplug, hold the + button, plug in again.\n'
+                 'If it never shows up, the Wi-Fi password is mostly wrong: leave the cable connected, start the\n'
+                 'program again and choose "The setup was cut short".'),
+    'u_rescue_missing': ('Der Rettungsmodus ist noch nicht bereit.', 'Rescue Mode is not ready yet.'),
+    'u_once_up': ('Sobald er läuft:', 'Once it is running:'),
     'u_incomplete': ('Reverbox läuft, aber der Rettungsmodus ist noch nicht bereit. Starte das Programm später noch\n'
                      'einmal und wähle „Rettungsmodus neu aufspielen“.',
                      'Reverbox runs, but Rescue Mode is not ready yet. Start the program again later and choose\n'

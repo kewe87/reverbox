@@ -774,6 +774,14 @@ class Flow(unittest.TestCase):
                 self.assert_verdict(story, 'could not be seen from this computer', flags=flags,
                                     not_words=('Rescue Mode: ready', 'did not pass'))
 
+    def test_an_address_that_never_answered_is_not_given_as_the_echos(self):
+        # The address it had in Fire OS, and then nothing on the network at all, as with a wrong Wi-Fi password.
+        story, clock = Story(DARK), [0.0]
+        stood_in = mock.Mock(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+        with mock.patch.object(install, 'time', stood_in), mock.patch.object(install, 'api_port_open', story.port), \
+                mock.patch.object(install, 'find_on_network', story.find), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(install.watch_test(self.console(story)(), 'ab', '10.0.0.7', None), ('unknown', ''))
+
     def test_one_missed_look_at_the_deadline_is_not_gone(self):
         # It restarted, came back with its console, and then stopped answering: for one look, or for two minutes.
         linux = (10, True, 'linux'), (90, False, None)

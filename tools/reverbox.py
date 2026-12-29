@@ -186,8 +186,8 @@ def find(ctx):
 
 
 def nothing_menu(ctx):
-    return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}), ('4', 'm_setup', {}),
-            ('0', 'm_quit', {})]
+    return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}),
+            ('4', 'm_setup_again' if usb.backups_for(ctx) else 'm_setup', {}), ('0', 'm_quit', {})]
 
 
 def pick(ctx, devices):
@@ -198,7 +198,9 @@ def pick(ctx, devices):
     ui.say('several')
     entries = [(str(i), 'm_device_rescue' if isinstance(d, rescue.Found) else
                 'm_device_usb' if isinstance(d, usb.Plugged) else 'm_device',
-                dict(name=getattr(d, 'name', ''), address=d.address)) for i, d in enumerate(devices, 1)]
+                dict(name=getattr(d, 'name', ''), address=d.address,
+                     tail=usb.tail(ctx, d.serial) if isinstance(d, usb.Plugged) else ''))
+               for i, d in enumerate(devices, 1)]
     choice = ui.menu(entries + [('0', 'm_quit', {})])
     return None if choice == '0' else devices[int(choice) - 1]
 
@@ -500,9 +502,10 @@ def arguments(argv):
     what.add_argument('--update', action='store_true', help='everything that is behind: system, Rescue Mode, kernel')
     what.add_argument('--reinstall', action='store_true', help='the software again; settings stay')
     what.add_argument('--reinstall-rescue', action='store_true', help='Rescue Mode again, with its test')
-    what.add_argument('--linux-61', action='store_true', help='back to Linux 6.1')
     what.add_argument('--backup', action='store_true', help='only take a backup of the Echo')
     what.add_argument('--setup', action='store_true', help='set up the Echo on the USB cable')
+    ap.add_argument('--linux-61', action='store_true',
+                    help='back to Linux 6.1; with --setup: set up with Linux 6.1')
     ap.add_argument('--for-someone-else', action='store_true',
                     help='with the USB cable: no Wi-Fi or name is asked for; the new owner sets the Echo up')
     ap.add_argument('--address',help="the Echo's address on your network, instead of looking for it")
@@ -510,7 +513,11 @@ def arguments(argv):
     ap.add_argument('--release', default='latest', help='a release tag (vX.Y.Z), or latest')
     ap.add_argument('--yes', action='store_true', help='ask nothing: take what Enter would')
     ap.add_argument('--dry-run', action='store_true', help='look and say what would be done; write nothing to the Echo')
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    for other in ('update', 'reinstall', 'reinstall_rescue', 'backup'):
+        if args.linux_61 and getattr(args, other):
+            ap.error('argument --linux-61: not allowed with argument --%s' % other.replace('_', '-'))
+    return args
 
 
 def main(argv=None):

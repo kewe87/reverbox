@@ -669,6 +669,7 @@ def watch_test(console, image_id, ip, shown, heard=False):
         'the USB cable connected' if heard else 'it powered'))
     address, started, deadline = ip, time.time(), time.time() + TEST_WAIT
     went_away, rescue_seen, down_since, since, told = False, False, None, None, ''
+    answered = False  # whether an address has answered at all: ip alone, the one in Fire OS, confirms nothing
     while time.time() < deadline:
         out = console.run(TEST_QUERY, 8)
         kv = dict(re.findall(r'^(\w+)=(.*)$', out or '', re.M))
@@ -696,6 +697,7 @@ def watch_test(console, image_id, ip, shown, heard=False):
                 found = find_on_network(host)
                 if found and api_port_open(found):
                     address, up = found, True
+        answered = answered or up
         if up or on_console:
             if up and not heard:
                 note('the Echo is on the network at %s; it restarts once more by itself' % address)
@@ -719,7 +721,7 @@ def watch_test(console, image_id, ip, shown, heard=False):
         time.sleep(5)
     # One missed look at the deadline is not an Echo that is gone.
     gone = went_away and down_since and time.time() - down_since >= AWAY
-    return ('gone' if gone else 'unknown'), address
+    return ('gone' if gone else 'unknown'), (address if answered else '')
 
 
 def typed(word):
