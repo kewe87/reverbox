@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -195,6 +196,24 @@ if fail:
     print('error: ' + fail)
     sys.exit(1)
 if name == 'install.py':
+    # An Echo on the cable is refused for what the real installer refuses it for: where its Fire OS starts from, and
+    # what is in that place.
+    cable = os.path.join(top, 'usb.json')
+    if os.path.exists(cable):
+        with open(cable, encoding='utf-8') as f:
+            plugged = json.load(f)
+        which = 'after' if 'after' in plugged and os.path.exists(os.path.join(top, 'unlocked.flag')) else 'devices'
+        for d in plugged[which]:
+            if d['serial'] != value('--serial'):
+                continue
+            place = d['now'][1:]
+            if place != 'b':
+                print('error: Rescue Mode is part of every install, and it cannot be set up here, because this Echo\'s '
+                      'Fire OS starts from the wrong place for it (slot _%s).' % place)
+                sys.exit(1)
+            if 'Fire OS 6' not in d[place]:
+                print('error: could not read the Fire OS version in slot _b')
+                sys.exit(1)
     folder = os.path.join(value('--backups'), value('--serial'))
     os.makedirs(folder, exist_ok=True)
     if '--wifi-passphrase-file' in args:
@@ -219,6 +238,16 @@ if name == 'install.py':
         sys.exit(1)
     if end == 'unseen':
         print('Installed and rebooted, but nothing answered on the network in time, so the start is not confirmed.')
+    elif '--for-someone-else' in args:
+        print('Installed and rebooted. Whether it started was not checked from here.')
+        print('Rescue Mode: on the Echo, not tested yet.')
+    elif end == 'well':  # only with a console of the Echo's own
+        print("Installed, and 127.0.0.1:6053 (Home Assistant's API port) answers. The Echo started well.")
+        print('Rescue Mode: ready. Its test passed.')
+    elif '--dry-run' not in args:  # what a release kernel, which has no console, ends with
+        print("Installed, and 127.0.0.1:6053 (Home Assistant's API port) answers. Whether the start counts as healthy "
+              "was not checked.")
+        print('Rescue Mode: whether its test passed could not be seen from this computer.')
     if st.get('incomplete'):
         save()
         print('INCOMPLETE: the test of Rescue Mode did not pass.')
@@ -315,8 +344,8 @@ class Responder:
         while not self.closed:
             try:
                 _, source = self.socket.recvfrom(9000)
-                if self.devices:
-                    self.socket.sendto(announcement(self.devices), source)
+                for device in list(self.devices):  # each answers for itself, as on a network
+                    self.socket.sendto(announcement([device]), source)
             except OSError:
                 continue
 
@@ -761,7 +790,8 @@ class Home(unittest.TestCase):
             def asset(self, name):
                 out = os.path.join(self.dir, name)
                 data = {'reverbox-kernel-618.zImage-dtb': b'zImage' + gzip.compress(b'\0' + KERNEL_618.encode() + b'\n\0'),
-                        'reverbox-kernel-61.zImage-dtb': b'kernel 6.1', 'reverbox-rescue-arm': b'program'}[name]
+                        'reverbox-kernel-61.zImage-dtb': b'kernel 6.1', 'reverbox-rescue-arm': b'program',
+                        'reverbox-rescue-apks.tar': b'apks'}[name]
                 with open(out, 'wb') as f:
                     f.write(data)
                 return out
@@ -784,6 +814,7 @@ class Home(unittest.TestCase):
 
         screen, clock, browse = io.StringIO(), Clock(), net.browse
         with mock.patch.object(update.reverboxlib, 'Release', self.release_stand_in()), \
+                mock.patch.object(reverboxlib, 'alpine', lambda workdir: None), \
                 mock.patch.object(update.build_rescue, 'read_image', read_image), \
                 mock.patch.object(update, 'time', clock), \
                 mock.patch.object(update, 'verified_manifest', verified), \
@@ -794,6 +825,7 @@ class Home(unittest.TestCase):
                 mock.patch.object(wifi, 'time', Clock()), \
                 mock.patch.object(rescue, 'time', self.rescue_clock()), \
                 mock.patch.object(net, 'browse', lambda wait=4.0: browse(0.6)), \
+                mock.patch.object(usb, 'LOOK', 0.6, create=True), \
                 mock.patch.object(reverbox, 'SSH_EVERY', 0.05), \
                 mock.patch.object(sys, 'stdin', io.StringIO(typed)), \
                 contextlib.redirect_stdout(screen), contextlib.redirect_stderr(screen):
@@ -1730,6 +1762,9 @@ elif rest[0] == 'push':
     log('push', rest[2])
 elif rest[0] == 'reboot':
     log('reboot', *rest[1:])
+    if 'active' in d:
+        d['now'] = '_' + d['active']
+        save()
     if d['state'] == 'device' and d.get('unlocked'):
         d['state'] = 'recovery'
     elif d['state'] == 'device':
@@ -1742,21 +1777,34 @@ elif 'for s in a b' in rest[1]:
     print('a=%s\nb=%s\nnow=%s\nroot=' % (d['a'], d['b'], d['now']))
 elif 'wpa_supplicant.conf' in rest[1]:
     print('wifi=%s\nown=%s\nname=%s\nkey=%s' % (d.get('wifi', ''), d.get('own', ''), d.get('name', ''), d.get('key', '')))
+elif 'installed=y' in rest[1]:
+    if d.get('reverbox'):
+        print('installed=y')
+elif 'df -k /sdcard' in rest[1]:
+    print('/dev/block/mmcblk0p16 1274000 1000 %d 1%% /data\nold=' % d.get('free_kb', 1200000))
+elif rest[1] == 'bcbtool get_active':  # what the next start takes; this one's is ro.boot.slot_suffix
+    print(d.get('active', d['now'][1:]))
 else:
     log('shell', rest[1])
     other = 'b' if d['now'] == '_a' else 'a'
     if rest[1] == 'twrp install /sdcard/update.zip' and not d.get('update_broken'):
         d[other] = 'Fire OS 6.6.0.0'
-    elif rest[1].startswith('s=$(bcbtool'):
-        d['now'] = '_' + other
+        if d.get('update_switches'):  # an update may make what it wrote the active one, or may not
+            d['active'] = other
+    elif rest[1].startswith('bcbtool set_active ') and not d.get('slot_stuck'):
+        d['active'] = rest[1][-1]
     save()
 '''
 
 SIX, FIVE = 'Fire OS 6.5.5.5', 'Fire OS 5.4.2.5'
+# What Amazon's own update files for this board say about themselves; the one of Fire OS 5 has an updater-script too.
+SIX_METADATA = ('pre-device=radar_puffin\n'
+                'post-build=Amazon/radar_puffin/radar_puffin:6.0/NS65751/8888N:user/amz-p,release-keys\n')
+FIVE_METADATA = 'pre-device=radar\npost-build=Amazon/csm_radar/radar:5.1.1/LVY48F/1:user/release-keys\n'
 
 
 def plugged(state='recovery', fireos=SIX, **more):
-    d = dict(serial=USB_SERIAL, state=state, product='radar_puffin', a=fireos, b=fireos, now='_a', wifi='HomeNet',
+    d = dict(serial=USB_SERIAL, state=state, product='radar_puffin', a=fireos, b=fireos, now='_b', wifi='HomeNet',
              unlocked=True)
     d.update(more)
     return d
@@ -1797,7 +1845,7 @@ class OnTheCable(Home):
     def download(self, name, members=None, data=None):
         path = os.path.join(self.path('downloads'), name)
         if members is None and data is None:
-            members = {'META-INF/com/android/metadata': 'pre-device=radar_puffin\n', 'system.new.dat': 'x' * 2000}
+            members = {'META-INF/com/android/metadata': SIX_METADATA, 'system.new.dat': 'x' * 2000}
         if members is None:
             with open(path, 'wb') as f:
                 f.write(data)
@@ -1835,7 +1883,8 @@ class OnTheCable(Home):
         self.assertNotIn(MADE_UP['api_key'], text)
         self.assertNotIn(MADE_UP['api_key'], self.log())
         self.assertNotIn(USB_SERIAL, self.log())
-        for said in ('2. Generation am USB-Kabel', 'das WLAN „HomeNet“', 'Ich sichere', 'Fertig.', 'Entdeckt'):
+        for said in ('2. Generation am USB-Kabel', 'das WLAN „HomeNet“', 'Ich sichere', 'meldet sich im WLAN',
+                     'Entdeckt', 'Rettungsmodus bereit'):
             self.assertIn(said, text)
         self.assertEqual(self.asked(), [])  # only install.py writes
 
@@ -1876,12 +1925,21 @@ class OnTheCable(Home):
         self.nothing_written()
 
     def test_a_dry_run(self):
-        self.cable([plugged(fireos=FIVE)])
-        code, text = self.run_program('--dry-run', typed='\nHomeNet\ngeheim-geheim\n\n')
+        self.cable([plugged()])
+        code, text = self.run_program('--dry-run', typed='\n\n\n\n')
         self.assertEqual(code, 0, text)
         self.assertIn('--dry-run', self.installed())
         self.assertEqual(self.asked(), [])
         self.assertIn('Probelauf', text)
+
+    def test_a_dry_run_does_not_hand_the_installer_an_echo_it_would_refuse(self):
+        for device, words in ((plugged(fireos=FIVE), 'Fire OS 6 aufspielen'), (plugged(now='_a'), 'Platz B umstellen')):
+            with self.subTest(words):
+                self.cable([device])
+                code, text = self.run_program('--dry-run', typed='\n\n\n\n')
+                self.assertEqual(code, 0, text)
+                self.assertIn(words, text)
+                self.assertEqual((self.asked(), self.tool_runs()), ([], []))
 
     def test_fire_os_5_gets_6_first(self):
         self.cable([plugged(fireos=FIVE)])
@@ -1890,8 +1948,8 @@ class OnTheCable(Home):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.asked(), [
             ['shell', 'twrp wipe cache'], ['shell', 'twrp wipe data'], ['push', '/sdcard/update.zip'],
-            ['shell', 'twrp install /sdcard/update.zip'], ['shell', usb.SWITCH_SLOT], ['reboot', 'recovery'],
-            ['shell', 'twrp install /sdcard/update.zip']])
+            ['shell', 'twrp install /sdcard/update.zip'], ['shell', 'bcbtool set_active a'], ['reboot', 'recovery'],
+            ['shell', 'twrp install /sdcard/update.zip'], ['shell', 'bcbtool set_active b'], ['reboot', 'recovery']])
         args = self.installed()
         # The saved network's password goes with the data that is deleted: asked for although the name is known.
         self.assertEqual(args[args.index('--wifi') + 1], 'HomeNet')
@@ -2123,16 +2181,16 @@ class OnTheCable(Home):
         self.installed()
         return text
 
-    def test_half_a_fire_os_is_changed_again(self):
-        # The second of the two places was cut short, and, in the other run, the one in use.
-        for what, device in (('other place', plugged(b='')), ('place in use', plugged(a=''))):
+    def test_half_a_fire_os_is_changed_again_after_a_yes(self):
+        # One of the two places cannot be read: the one in use not, and, in the other run, the one in use.
+        for what, device in (('other place', plugged(a='')), ('place in use', plugged(b=''))):
             with self.subTest(what):
                 self.forget_runs()
                 if os.path.exists(self.path('adb.log')):
                     os.remove(self.path('adb.log'))
-                text = self.change_again(device)
-                self.assertIn('unvollständig', text)
-                self.assertNotIn('Nichts wurde verändert', text)
+                text = self.change_again(device, typed='j\n\n\ngeheim-geheim\n\n\n')
+                self.assertIn('leer oder unlesbar', text)
+                self.assertNotIn('nichts verändert', text.lower())
 
     def test_a_change_of_fire_os_that_did_not_finish_is_made_again(self):
         self.cable([plugged(fireos=FIVE, update_broken=True)])
@@ -2141,11 +2199,22 @@ class OnTheCable(Home):
         self.assertEqual(code, 1, text)
         marker = os.path.join(self.dir, 'home', 'fireos-' + USB_SERIAL)
         self.assertTrue(os.path.exists(marker))
-        # Both places read as Fire OS 6 by now; that it was begun and not finished is what counts.
         os.remove(self.path('adb.log'))
         self.forget_runs()
-        self.change_again(plugged())
+        self.change_again(plugged(a=''))
         self.assertFalse(os.path.exists(marker))
+
+    def test_a_change_of_fire_os_that_did_finish_is_not_made_twice(self):
+        # Finding 9: both places read as Fire OS 6, so the note of a cut-short change goes and nothing is deleted.
+        marker = os.path.join(self.dir, 'home', 'fireos-' + USB_SERIAL)
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, 'w') as f:
+            f.write('Fire OS was being changed\n')
+        code, text = self.run_program(typed='\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked(), [])
+        self.assertFalse(os.path.exists(marker))
+        self.installed()
 
     # ---- cut short after the Echo's maintenance mode was replaced: back over fastboot, from the backup
 
@@ -2231,6 +2300,341 @@ class OnTheCable(Home):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.lines('commands.log'), ['to-twrp --yes'])
         self.assertNotIn('--name', self.installed())
+
+    # ---- Ctrl+C while the unlock program writes
+
+    def test_ctrl_c_during_the_unlock_never_stops_it(self):
+        self.cable([], after=[plugged()])
+        self.unlock_zip()
+
+        def unlocking(*_, **__):
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+            with open(self.path('unlocked.flag'), 'w') as f:
+                f.write('1')
+            return 0
+        with mock.patch.object(usb.subprocess, 'call', unlocking):
+            code, text = self.run_program('--setup', typed='\n1\nj\n\n\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('Strg+C hält das nicht an', text)
+        self.installed()
+
+    @unittest.skipIf(reverboxlib.IS_WINDOWS, 'there the program gets a process group of its own')
+    def test_a_ctrl_c_in_the_window_does_not_reach_the_unlock_program(self):
+        self.cable([], after=[plugged()])
+        survived = self.path('survived.txt')
+        self.unlock_zip(members=self.unlock_members(sh="kill -INT $$\necho yes > '%s'\n" % survived))
+        code, text = self.run_program('--setup', typed='\n1\nj\n\n\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertTrue(os.path.exists(survived), text)
+
+    # ---- the place Fire OS starts from: Rescue Mode, and with it the installer, needs b
+
+    def now(self):
+        with open(self.path('usb.json'), encoding='utf-8') as f:
+            return json.load(f)['devices'][0]['now']
+
+    def test_an_echo_that_starts_from_place_a_is_switched_first(self):
+        self.cable([plugged(now='_a')])
+        code, text = self.run_program(typed='\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked(), [['shell', 'bcbtool set_active b'], ['reboot', 'recovery']])
+        self.assertEqual(self.now(), '_b')
+        self.installed()
+
+    def test_after_a_change_of_fire_os_it_starts_from_b_whoever_switches(self):
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        for now in ('_a', '_b'):
+            for switches in (False, True):
+                with self.subTest(now=now, update_switches=switches):
+                    self.forget_runs()
+                    self.cable([plugged(fireos=FIVE, now=now, update_switches=switches)])
+                    code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+                    self.assertEqual(code, 0, text)
+                    self.assertIn('Fire OS 6 ist drauf.', text)
+                    self.assertEqual(self.now(), '_b')
+                    self.installed()
+
+    def test_a_place_that_will_not_switch_says_so_honestly(self):
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        for what, device in (('as it is', plugged(now='_a', slot_stuck=True)),
+                             ('after a change of Fire OS', plugged(fireos=FIVE, slot_stuck=True))):
+            with self.subTest(what):
+                self.cable([device])
+                code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+                self.assertEqual(code, 1, text)
+                self.assertIn('nicht sicher auf den richtigen Fire-OS-Platz', text)
+                self.assertIn('bcbtool set_active b', text)
+                self.assertNotIn('nichts verändert', text.lower())
+                self.assertEqual(self.tool_runs(), [])
+
+    def test_place_a_without_two_whole_fire_os_stops_before_anything_is_written(self):
+        self.cable([plugged(now='_a', b='')])
+        code, text = self.run_program(typed='\n\n\n\n\n')  # no to putting Fire OS on again
+        self.assertEqual(code, 1, text)
+        self.assertIn('Reverbox braucht Platz B', text)
+        self.nothing_written()
+
+    def test_what_the_installer_refuses_after_a_change_is_not_called_nothing_changed(self):
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        self.cable([plugged(fireos=FIVE)])
+        state = self.state()
+        state['tool_fails'] = {'install.py': 'Rescue Mode is part of every install, and it cannot be set up here'}
+        self.put('echo.json', json.dumps(state))
+        code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('Rettungsmodus lässt sich auf diesem Echo nicht einrichten', text)
+        self.assertNotIn('Nichts wurde verändert', text)
+
+    # ---- an Echo whose setup was cut short is restored before it is unlocked again
+
+    def test_a_fire_os_that_will_not_restart_but_has_a_backup_is_restored_first(self):
+        self.backup()
+        self.cable([plugged(state='device', unlocked=False)],
+                   later={'looks': 60, 'devices': [plugged(state='fastboot')]})
+        code, text = self.run_program(typed='\n\n\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.flashed(), [['flash', 'recovery', 'ANDROID!']])
+        self.assertNotIn('WARNUNG', text)
+        self.assertNotIn('noch nicht freigeschaltet', text)
+        self.installed()
+
+    # ---- a Wi-Fi password that did not work
+
+    def test_an_unseen_echo_is_asked_for_its_wifi_again(self):
+        code, text = self.run_program_ending('unseen', typed='\nn\nNetz\nfalsch-falsch\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('ist wahrscheinlich das WLAN-Passwort falsch', text)
+        # The Echo has stored it by now.
+        self.forget_runs()
+        self.cable([plugged(own='y', name='Echo', key='y')])
+        code, text = self.run_program_ending(None, typed='\n\nrichtig-richtig\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('[Netz]', text)
+        args = self.installed()
+        self.assertEqual(args[args.index('--wifi') + 1], 'Netz')
+        self.assertEqual(self.state()['passphrase'], 'richtig-richtig')
+        # Seen this time: what the Echo stores is kept again.
+        self.forget_runs()
+        code, text = self.run_program_ending(None, typed='\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('--wifi', self.installed())
+
+    def run_program_ending(self, end, typed):
+        state = self.state()
+        state['end'] = end
+        self.put('echo.json', json.dumps(state))
+        return self.run_program(typed=typed)
+
+    # ---- done only for what was seen
+
+    def test_done_only_with_a_checked_start_and_a_passed_test(self):
+        code, text = self.ends('well')
+        self.assertEqual(code, 0, text)
+        self.assertIn('  Fertig.', text)
+        self.forget_runs()
+        code, text = self.ends(None)  # answers on the network, nothing more
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('  Fertig.', text)
+        for said in ('sehe ich von hier nicht', 'So prüfst du das', 'Rettungsmodus bereit'):
+            self.assertIn(said, text)
+
+    def test_an_unfinished_rescue_mode_is_not_called_done(self):
+        state = self.state()
+        state['incomplete'] = True
+        self.put('echo.json', json.dumps(state))
+        code, text = self.run_program(typed='\n\n\n\n')
+        self.assertIn('Noch nicht fertig', text)
+        self.assertNotIn('  Fertig.', text)
+
+    def test_a_gift_is_not_called_done_and_says_what_to_look_at(self):
+        code, text = self.run_program(typed='4\n1\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('  Fertig.', text)
+        self.assertIn('kann ich hier nicht prüfen', text)
+        self.assertIn('atmet er orange', text)
+
+    # ---- two Echos of one name
+
+    def twin(self, mac='001122334455'):
+        return ('echo', 'Echo', '127.0.0.1', self.port, echo_txt(mac=mac))
+
+    def test_a_name_another_echo_has_is_not_given_again(self):
+        self.responder.devices = [self.twin()]
+        for switches, typed in ((('--setup',), '\n\n\n\n'), (('--setup', '--yes'), ''),
+                                (('--setup',), '\n\nEcho\n\n\n')):
+            with self.subTest(switches=switches, typed=typed):
+                self.forget_runs()
+                code, text = self.run_program(*switches, typed=typed)
+                args = self.installed()
+                self.assertEqual(args[args.index('--name') + 1], 'Echo 2', text)
+        self.assertIn('hat schon ein anderes Gerät', text)
+
+    def test_the_answer_of_another_echo_of_the_same_name_is_not_this_one(self):
+        self.responder.devices = [self.twin()]
+        self.cable([plugged(name='Echo', key='y')])
+        state = self.state()
+        state['end'] = 'well'
+        self.put('echo.json', json.dumps(state))
+        code, text = self.run_program('--setup', typed='\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('nur ein anderes Gerät', text)
+        self.assertNotIn('  Fertig.', text)
+        # With this one answering too, which it did not before, it is seen.
+        self.forget_runs()
+        real = usb.install
+
+        def installing(*args):
+            ends = real(*args)
+            self.responder.devices.append(self.twin(mac='665544332211'))
+            return ends
+        with mock.patch.object(usb, 'install', installing):
+            # Not seen last time, so the Wi-Fi is asked for again.
+            code, text = self.run_program('--setup', typed='\n\ngeheim-geheim\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('  Fertig.', text)
+
+    # ---- Fire OS goes on again by itself only where it has to
+
+    def test_an_empty_place_on_an_echo_with_reverbox_deletes_nothing_by_itself(self):
+        for what, device in (('empty place', plugged(a='', reverbox=True)),
+                             ('old Fire OS in one place', plugged(a=FIVE, reverbox=True))):
+            with self.subTest(what):
+                self.forget_runs()
+                self.cable([device])
+                self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+                code, text = self.run_program(typed='\n\n\n\n\n')
+                self.assertEqual(self.asked(), [], text)
+                self.assertIn('Auf diesem Echo ist schon Reverbox', text)
+                self.assertIn('[j/N]', text)
+
+    def test_with_a_yes_it_goes_on_again_all_the_same(self):
+        self.cable([plugged(a='', reverbox=True)])
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        code, text = self.run_program(typed='j\n\n\ngeheim-geheim\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn(['shell', 'twrp wipe data'], self.asked())
+
+    def test_nothing_is_deleted_before_the_release_is_here(self):
+        self.cable([plugged(fireos=FIVE)])
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        self.rootfs_sent = b'not what the release lists'
+        code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.nothing_written()
+
+    def test_nothing_is_deleted_without_room_for_the_fire_os(self):
+        self.cable([plugged(fireos=FIVE, free_kb=1000)])
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('nicht sicher genug Platz', text)
+        self.nothing_written()
+
+    def test_only_a_fire_os_6_for_this_echo_is_taken(self):
+        self.cable([plugged(fireos=FIVE)])
+        name = 'update-kindle-radar_puffin-NS65751_8888.bin'
+        script = 'META-INF/com/google/android/updater-script'
+        for what, members in (
+                ("Amazon's Fire OS 5", {'META-INF/com/android/metadata': FIVE_METADATA, script: 'radar'}),
+                ('a later version', {'META-INF/com/android/metadata': SIX_METADATA.replace(':6.0/', ':7.1/')}),
+                ('a script alone', {script: 'radar_puffin'})):
+            with self.subTest(what):
+                self.download(name, members)
+                code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+                self.assertEqual(code, 1, text)
+                self.assertIn('nicht die richtige', text)
+                self.nothing_written()
+
+    # ---- the computer stays awake while it writes
+
+    def test_the_computer_does_not_sleep_while_it_writes(self):
+        said = []
+        if reverboxlib.IS_WINDOWS:
+            import ctypes
+            with mock.patch.object(ctypes.windll.kernel32, 'SetThreadExecutionState',
+                                   lambda state: said.append((state, len(self.tool_runs())))):
+                code, text = self.run_program(typed='\n\n\n\n')
+            self.assertEqual(said, [(0x80000001, 0), (0x80000000, 1)])
+        else:
+            os.makedirs(self.path('bin'))
+            for name in ('systemd-inhibit', 'caffeinate'):
+                with open(self.path('bin/' + name), 'w') as f:
+                    f.write('#!/bin/sh\necho "$0 $1" >> "%s"\nexec sleep 30\n' % self.path('awake.log'))
+                os.chmod(self.path('bin/' + name), 0o755)
+            with mock.patch.dict(os.environ, PATH=self.path('bin') + os.pathsep + os.environ['PATH']):
+                code, text = self.run_program(typed='\n\n\n\n')
+            with open(self.path('awake.log')) as f:
+                self.assertIn('--what=sleep:idle' if not reverboxlib.IS_MACOS else '-i', f.read())
+        self.assertEqual(code, 0, text)
+
+    # ---- two in fastboot
+
+    def test_of_two_in_fastboot_the_chosen_one_is_restored(self):
+        other = 'G0911XY099998888'
+        self.backup(serial=other)
+        # Nothing to see at first, then both at once. From the menu: restore, the second.
+        both = [plugged(state='fastboot'), plugged(state='fastboot', serial=other)]
+        self.cable([], later={'looks': 4, 'devices': both})
+        code, text = self.run_program('--setup', typed='\n4\n2\n\n\n\n\n\n')
+        self.assertIn('endet auf …8888', text)
+        self.assertEqual(self.flashed(), [['flash', 'recovery', 'ANDROID!']], text)
+        # What fastboot says it is counts for the one chosen, not for the first.
+        os.remove(self.path('adb.log'))
+        both[1]['fastboot_product'] = 'BISCUIT'
+        self.cable([], later={'looks': 4, 'devices': both})
+        code, text = self.run_program('--setup', typed='\n4\n2\n\n\n')
+        self.assertEqual((code, self.flashed()), (1, []), text)
+        self.assertIn('kein Echo 2', text)
+
+
+class RealShell(unittest.TestCase):
+    """The questions to the Echo that decide whether Fire OS goes on again, run by a real shell on made-up places."""
+
+    def asked(self, command, files):
+        """What command prints on an Echo with these files: {path: content}. A partition of Fire OS is a folder under
+        dev/by-name, boot_b a file there, and store/ is what the cache partition holds."""
+        sh = shutil.which('sh')
+        if not sh:
+            self.skipTest('no sh here')
+        with tempfile.TemporaryDirectory() as tmp:
+            top = tmp.replace('\\', '/')
+            for path, content in dict(files, mounts=' %s/store ext4\n' % top).items():
+                full = os.path.join(tmp, path)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, 'wb') as f:
+                    f.write(content.encode())
+            command = (command.replace('/dev/block', top + '/dev').replace('/tmp/t5sys', top + '/t5sys')
+                       .replace('/system_root', top + '/system_root').replace('/proc/mounts', top + '/mounts')
+                       .replace('/cache/', top + '/store/').replace("' /cache '", "' %s/store '" % top))
+            # mount copies the place's folder, umount empties it again; a place that is not there cannot be mounted.
+            played = ('mount() { [ -d "$5" ] && cp -r "$5/." "$6/"; }; umount() { rm -rf "$1"/*; }; '
+                      'getprop() { echo _b; }; ')
+            r = subprocess.run([sh, '-c', played + command], capture_output=True, text=True, timeout=60)
+            return r.stdout
+
+    def test_the_two_places_of_fire_os_are_read(self):
+        # Fire OS 6 keeps build.prop under system/, Fire OS 5 at the top; an empty place has neither.
+        six = ('system/build.prop', 'ro.build.version.name=Fire OS 6.5.5.5\n')
+        five = ('build.prop', 'ro.build.version.name=Fire OS 5.4.2.5\n')
+        empty = ('lost+found/nothing', '')
+        for places, a, b, old, half in (
+                ((six, six), 'Fire OS 6.5.5.5', 'Fire OS 6.5.5.5', False, False),
+                ((empty, six), '', 'Fire OS 6.5.5.5', False, True),
+                ((five, six), 'Fire OS 5.4.2.5', 'Fire OS 6.5.5.5', True, False)):
+            with self.subTest(a=a, b=b):
+                files = {'dev/by-name/system_%s/%s' % (place, name): text for place, (name, text) in zip('ab', places)}
+                there = usb.fire_os(mock.Mock(sh=lambda command, files=files: self.asked(command, files)))
+                self.assertEqual((there.a, there.b, there.now, there.old, there.half), (a, b, 'b', old, half))
+
+    def test_reverbox_is_known_by_what_it_keeps(self):
+        nothing = {'dev/by-name/cache': '', 'dev/by-name/boot_b': '\0' * 64}
+        self.assertNotIn('installed=y', self.asked(usb.INSTALLED, nothing))
+        for what, more in (('its systems', {'store/techo5/slots/a/etc/x': ''}),
+                           ('its copy of TWRP', {'store/techo5/twrp.img': 'ANDROID!'}),
+                           ('Rescue Mode in boot_b', {'dev/by-name/boot_b': '\0' * 48 + 'TECHO5-RESCUE-1\0'})):
+            with self.subTest(what):
+                self.assertIn('installed=y', self.asked(usb.INSTALLED, dict(nothing, **more)))
 
 
 class FetchingAdb(Home):
@@ -2545,8 +2949,10 @@ class InstallerEnds(unittest.TestCase):
         self.assertEqual(self.said('gone'), {'gone'})
         self.assertEqual(self.said('stuck'), {'stuck'})
         self.assertEqual(self.said('unknown'), {'unseen'})
-        self.assertEqual(self.said('unknown', '10.0.0.7'), set())
-        self.assertEqual(self.said('failed', '10.0.0.7'), {'unfinished'})
+        # Answering on the network shows neither a healthy start nor a passed test.
+        self.assertEqual(self.said('unknown', '10.0.0.7'), {'unchecked'})
+        self.assertEqual(self.said('ready', '10.0.0.7'), set())
+        self.assertEqual(self.said('failed', '10.0.0.7'), {'unfinished', 'unchecked'})
 
     def test_a_failed_installer_is_no_end(self):
         self.assertIsNone(usb.outcome(1, 'FAILED: reading recovery failed', False))
