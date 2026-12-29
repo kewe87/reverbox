@@ -211,6 +211,14 @@ if name == 'install.py':
         with open(os.path.join(folder, 'home-assistant.key'), 'w') as f:
             f.write(key)
         print('    ' + key)
+    end = st.get('end')  # install.py's own words for these; see InstallerEnds
+    if end in ('gone', 'stuck'):
+        save()
+        print('INCOMPLETE: the test of Rescue Mode did not pass (%s).' % (
+            'the Echo did not come back from it' if end == 'gone' else 'the Echo stayed in the rescue system'))
+        sys.exit(1)
+    if end == 'unseen':
+        print('Installed and rebooted, but nothing answered on the network in time, so the start is not confirmed.')
     if st.get('incomplete'):
         save()
         print('INCOMPLETE: the test of Rescue Mode did not pass.')
@@ -1424,6 +1432,35 @@ class Rescue(Home):
         self.assertEqual(self.netsh(), ['download'])
         self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
         self.assertIn('wieder mit deinem WLAN', text)
+        # Nothing tells this Echo from another that is new on the network: it is not claimed to be the repaired one.
+        self.assertIn('nicht sicher sagen', text)
+        self.assertNotIn('Fertig. Der Echo', text)
+
+    def test_by_hand_the_password_is_named_and_shown_when_asked(self):
+        self.rescue.mode = 'ap'
+        self.wifi(card=False)
+        self.save_password()
+
+        real = rescue.connect_by_hand
+
+        def joins(ctx, found):
+            self.wifi(card=False, current=RESCUE_SSID)
+            return real(ctx, found)
+        with mock.patch.object(rescue, 'connect_by_hand', joins):
+            code, text = self.run_program(typed='3\n\n\nj\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('rescue-password.txt', text)
+        self.assertIn(MADE_UP['password'], text)
+        self.assertNotIn(MADE_UP['password'], self.log())
+
+    def test_by_hand_and_never_joined_still_says_to_go_back(self):
+        self.rescue.mode = 'ap'
+        self.wifi(card=False)
+        code, text = self.run_program(typed='3\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('wieder mit deinem WLAN', text)
+        self.assertIn('das Passwort stimmt', text)
+        self.assertNotIn('näher', text)
 
     # ---- back to the old Wi-Fi whatever happens
 
@@ -1660,6 +1697,16 @@ def log(*what):
 
 
 if os.path.basename(__file__) == 'fastboot.py':
+    if args[:1] == ['-s']:
+        d = next(d for d in st[which] if d['serial'] == args[1])
+        if args[2:] == ['getvar', 'product']:  # as the real one: on stderr
+            sys.stderr.write('product: %s\nFinished. Total time: 0.001s\n' % d.get('fastboot_product', 'RADAR'))
+        elif args[2] == 'flash':
+            with open(args[4], 'rb') as f:
+                log('flash', args[3], f.read(8).decode('latin-1'))
+            d['state'] = 'recovery'
+            save()
+        sys.exit(0)
     for d in st[which]:
         if d['state'] == 'fastboot':
             print(d['serial'] + '\tfastboot')
@@ -1747,8 +1794,10 @@ class OnTheCable(Home):
         with open(self.path('clipboard.txt'), encoding='utf-8') as f:
             return f.read()
 
-    def download(self, name, members=None, data=b'PK\x03\x04 update'):
+    def download(self, name, members=None, data=None):
         path = os.path.join(self.path('downloads'), name)
+        if members is None and data is None:
+            members = {'META-INF/com/android/metadata': 'pre-device=radar_puffin\n', 'system.new.dat': 'x' * 2000}
         if members is None:
             with open(path, 'wb') as f:
                 f.write(data)
@@ -1758,11 +1807,20 @@ class OnTheCable(Home):
                     z.writestr(member, text)
         return path
 
-    def unlock_zip(self):
-        flag = self.path('unlocked.flag')
-        return self.download('amonet-radar-v1.0.0.zip', {
-            'amonet/fastbrick.ps1': "Set-Content -LiteralPath '%s' -Value 1\n" % flag.replace("'", "''"),
-            'amonet/fastbrick.sh': "echo 1 > '%s'\n" % flag.replace('\\', '/')})
+    def unlock_members(self, ps1='', sh=''):
+        """What the unlock package holds, as far as the program looks: the script, the device's profile beside it and
+        an image. The script stands in: it says it ran, and notes the PATH it was given."""
+        flag, path = self.path('unlocked.flag'), self.path('unlock-path.txt')
+        return {
+            'amonet/fastbrick.ps1': "Set-Content -LiteralPath '%s' -Value 1\nSet-Content -LiteralPath '%s' -Value $env:PATH\n"
+                                    % (flag.replace("'", "''"), path.replace("'", "''")) + ps1,
+            'amonet/fastbrick.sh': "echo 1 > '%s'\necho \"$PATH\" > '%s'\n"
+                                   % (flag.replace('\\', '/'), path.replace('\\', '/')) + sh,
+            'amonet/profile.ps1': '# Amazon Echo 2nd Gen (2017)\n$DefaultImage = "bin\\fastbrick.img"\n',
+            'amonet/profile.sh': '# Amazon Echo 2nd Gen (2017)\n', 'amonet/bin/fastbrick.img': 'image'}
+
+    def unlock_zip(self, name='amonet-radar-v1.0.0.zip', members=None):
+        return self.download(name, members or self.unlock_members())
 
     def test_enter_is_enough(self):
         code, text = self.run_program(typed='\n\n\n\n')
@@ -1954,6 +2012,215 @@ class OnTheCable(Home):
         code, text = self.run_program(typed='\n\n\n\n')
         self.assertEqual(code, 0, text)
         self.assertIn('Rettungsmodus ist noch nicht bereit', text)
+
+    # ---- what the installer could not confirm
+
+    def ends(self, end):
+        state = self.state()
+        state['end'] = end
+        self.put('echo.json', json.dumps(state))
+        return self.run_program(typed='\n\n\n\n')
+
+    def test_an_echo_that_did_not_come_back_from_the_test_is_not_called_done(self):
+        for end, words in (('gone', 'nicht zurückgekommen'), ('stuck', 'im Rettungsmodus geblieben')):
+            with self.subTest(end):
+                self.forget_runs()
+                code, text = self.ends(end)
+                self.assertEqual(code, 1, text)
+                for said in (words, 'Noch nicht fertig', 'Taste + gedrückt', 'Sobald er läuft'):
+                    self.assertIn(said, text)
+                self.assertNotIn('  Fertig.', text)
+                self.assertNotIn('Reverbox läuft, aber', text)
+
+    def test_an_echo_that_was_not_seen_on_the_network_is_not_called_done(self):
+        code, text = self.ends('unseen')
+        self.assertEqual(code, 1, text)
+        for said in ('noch nicht im WLAN gesehen', 'Taste + halten', 'WLAN-Passwort', 'Die Einrichtung wurde'):
+            self.assertIn(said, text)
+        self.assertNotIn('  Fertig.', text)
+
+    def test_what_to_do_about_a_dark_echo_is_on_the_screen_while_it_restarts(self):
+        code, text = self.run_program(typed='\n\n\n\n')
+        self.assertIn('länger als fünf Minuten dunkel', text)
+
+    # ---- a dry run
+
+    def test_a_dry_run_unlocks_nothing(self):
+        # From the menu with nothing to see, and by way of an Android that does not start its maintenance mode.
+        for devices, typed in (([], '\n1\nj\n\n'), ([plugged(state='device', unlocked=False)], 'j\n\n')):
+            with self.subTest(devices=len(devices)):
+                self.cable(devices, after=[plugged()])
+                self.unlock_zip()
+                code, text = self.run_program('--dry-run', '--setup', typed=typed)
+                self.assertEqual(code, 0, text)
+                self.assertFalse(os.path.exists(self.path('unlocked.flag')))
+                self.assertIn('Probelauf: Hier würde ich den Echo freischalten', text)
+                self.assertEqual(self.tool_runs(), [])
+
+    # ---- the unlock package
+
+    def unlocked_with(self, name='amonet-radar-v1.0.0.zip', members=None, typed='\n1\nj\n\n\n\n\n\n'):
+        self.cable([], after=[plugged()])
+        self.unlock_zip(name, members)
+        return self.run_program('--setup', typed=typed)
+
+    def test_the_unlock_script_finds_the_fetched_fastboot_first(self):
+        code, text = self.unlocked_with()
+        self.assertEqual(code, 0, text)
+        with open(self.path('unlock-path.txt'), encoding='utf-8-sig', errors='replace') as f:
+            first = f.read().strip().split(os.pathsep)[0]
+        self.assertEqual(os.path.normcase(os.path.realpath(first)), os.path.normcase(os.path.realpath(self.dir)))
+
+    def test_an_unlock_package_for_something_else_is_not_run(self):
+        members = self.unlock_members()
+        no_profile = {k: v for k, v in members.items() if '/profile.' not in k}
+        other = dict(members, **{'amonet/profile.ps1': '# Echo Dot\n', 'amonet/profile.sh': '# Echo Dot\n'})
+        no_image = {k: v for k, v in members.items() if '/bin/' not in k}
+        for what, content in (('no profile', no_profile), ('other device', other), ('no image', no_image)):
+            with self.subTest(what):
+                code, text = self.unlocked_with(members=content)
+                self.assertEqual(code, 1, text)
+                self.assertIn('nicht die richtige', text)
+                self.assertFalse(os.path.exists(self.path('unlocked.flag')))
+
+    def test_another_version_of_the_unlock_runs_only_after_a_yes(self):
+        code, text = self.unlocked_with(name='amonet-radar-v1.2.0.zip', typed='\n1\nj\n\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('nicht erkennbar die Version 1.0.0', text)
+        self.assertFalse(os.path.exists(self.path('unlocked.flag')))
+        code, text = self.unlocked_with(name='amonet-radar-v1.2.0.zip', typed='\n1\nj\nj\n\n\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertTrue(os.path.exists(self.path('unlocked.flag')))
+
+    # ---- Fire OS
+
+    def test_a_damaged_or_foreign_fire_os_file_deletes_nothing(self):
+        self.cable([plugged(fireos=FIVE)])
+        name = 'update-kindle-radar_puffin-NS65751_8888.bin'
+        whole = self.download(name)
+        with open(whole, 'rb') as f:
+            data = f.read()
+        files = (('cut off', dict(data=data[:len(data) // 2])),
+                 ('a part damaged', dict(data=data.replace(b'xxxxxxxx', b'xxxxyxxx', 1))),
+                 ('for another device', dict(members={'META-INF/com/android/metadata': 'pre-device=biscuit_puffin\n'})),
+                 ('not saying', dict(members={'system.new.dat': 'x'})),
+                 ('only its first letters', dict(data=b'PK\x03\x04 update')))
+        for what, content in files:
+            with self.subTest(what):
+                self.download(name, **content)
+                code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+                self.assertEqual(code, 1, text)
+                self.assertIn('nicht die richtige', text)
+                self.nothing_written()
+
+    def change_again(self, device, typed='\n\ngeheim-geheim\n\n\n'):
+        self.cable([device])
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        code, text = self.run_program(typed=typed)
+        self.assertEqual(code, 0, text)
+        self.assertIn(['shell', 'twrp wipe data'], self.asked())
+        self.assertIn('Fire OS 6 ist drauf.', text)
+        self.installed()
+        return text
+
+    def test_half_a_fire_os_is_changed_again(self):
+        # The second of the two places was cut short, and, in the other run, the one in use.
+        for what, device in (('other place', plugged(b='')), ('place in use', plugged(a=''))):
+            with self.subTest(what):
+                self.forget_runs()
+                if os.path.exists(self.path('adb.log')):
+                    os.remove(self.path('adb.log'))
+                text = self.change_again(device)
+                self.assertIn('unvollständig', text)
+                self.assertNotIn('Nichts wurde verändert', text)
+
+    def test_a_change_of_fire_os_that_did_not_finish_is_made_again(self):
+        self.cable([plugged(fireos=FIVE, update_broken=True)])
+        self.download('update-kindle-radar_puffin-NS65751_8888.bin')
+        code, text = self.run_program(typed='\n\ngeheim-geheim\n\n\n')
+        self.assertEqual(code, 1, text)
+        marker = os.path.join(self.dir, 'home', 'fireos-' + USB_SERIAL)
+        self.assertTrue(os.path.exists(marker))
+        # Both places read as Fire OS 6 by now; that it was begun and not finished is what counts.
+        os.remove(self.path('adb.log'))
+        self.forget_runs()
+        self.change_again(plugged())
+        self.assertFalse(os.path.exists(marker))
+
+    # ---- cut short after the Echo's maintenance mode was replaced: back over fastboot, from the backup
+
+    def backup(self, serial=None, content=b'ANDROID!' + bytes(600)):
+        folder = os.path.join(self.dir, 'home', 'backups', serial or USB_SERIAL)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'recovery.img'), 'wb') as f:
+            f.write(content)
+
+    def flashed(self):
+        return [line for line in self.asked() if line[0] == 'flash']
+
+    def test_an_echo_in_fastboot_is_restored_from_its_backup(self):
+        self.backup()
+        self.cable([plugged(state='fastboot')])
+        code, text = self.run_program('--setup', typed='j\n\n\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.flashed(), [['flash', 'recovery', 'ANDROID!']])
+        self.assertIn('Taste + gedrückt', text)
+        self.installed()
+
+    def test_restoring_is_offered_when_nothing_is_to_be_seen(self):
+        self.backup()
+        self.cable([], later={'looks': 5, 'devices': [plugged(state='fastboot')]})
+        code, text = self.run_program(typed='4\n\n4\n\n\n\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('auch nach einem Abbruch', text)
+        self.assertIn('Taste − (leiser)', text)
+        self.assertEqual(self.flashed(), [['flash', 'recovery', 'ANDROID!']])
+
+    def test_nothing_is_written_back_that_does_not_belong(self):
+        linux = b'ANDROID!' + bytes(56) + b'techo5.slot=a' + bytes(600)
+        cases = (('no backup of this one', dict(serial='G0911ZZ098765432'), {}, ()),
+                 ('the backup is a Linux image', dict(content=linux), {}, ()),
+                 ('another product', {}, dict(fastboot_product='BISCUIT'), ()),
+                 ('a dry run', {}, {}, ('--dry-run',)))
+        for what, kept, device, switches in cases:
+            with self.subTest(what):
+                shutil.rmtree(os.path.join(self.dir, 'home', 'backups'), ignore_errors=True)
+                self.backup(**kept)
+                self.cable([plugged(state='fastboot', **device)])
+                code, text = self.run_program('--setup', *switches, typed='j\n\n\n')
+                self.assertEqual(self.flashed(), [], text)
+                self.assertEqual(self.tool_runs(), [], text)
+
+    def test_zero_at_the_restore_writes_nothing(self):
+        self.backup()
+        self.cable([plugged(state='fastboot')])
+        code, text = self.run_program('--setup', typed='j\n0\n')
+        self.assertEqual((self.flashed(), self.tool_runs()), ([], []), text)
+
+    # ---- two on the cable, and the older kernel
+
+    def two(self):
+        self.cable([plugged(), plugged(serial='G0911XY099998888')])
+
+    def test_the_second_of_two_on_the_cable_is_the_one_set_up(self):
+        for switches in ((), ('--setup',)):
+            with self.subTest(switches):
+                self.forget_runs()
+                self.two()
+                code, text = self.run_program(*switches, typed='2\n\n\n\n\n')
+                self.assertEqual(code, 0, text)
+                self.assertIn('endet auf …5678', text)
+                self.assertIn('endet auf …8888', text)
+                args = self.installed()
+                self.assertEqual(args[args.index('--serial') + 1], 'G0911XY099998888')
+                self.assertNotIn('…8888', self.log())
+
+    def test_set_up_with_linux_61(self):
+        code, text = self.run_program('--setup', '--linux-61', typed='\n\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('--linux-61', self.installed())
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            reverbox.arguments(['--update', '--linux-61'])
 
     def test_techo5_dot_changes_over(self):
         self.responder.devices = [('kueche', 'Küche', '127.0.0.1', self.port, echo_txt())]
@@ -2182,6 +2449,115 @@ class ShStarter(Starter):
         code, out = self.start(script)
         self.assertNotIn('Ich lade', out)
         self.seen(code, out)
+
+
+class Keyboard(io.StringIO):
+    """Input that is a keyboard."""
+
+    def isatty(self):
+        return True
+
+
+class Secrets(unittest.TestCase):
+    """What is secret is not shown while it is typed, and not put where other programs see it."""
+
+    def ctx(self):
+        log = reverbox_ui.Log()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        d = folder.name
+        return mock.Mock(args=mock.Mock(yes=False), log=log, ui=reverbox_ui.UI(log, 'de'), backups=d, starter=d, home=d)
+
+    def test_the_wifi_and_rescue_passwords_are_typed_unseen(self):
+        typed = iter([MADE_UP['password'], MADE_UP['password']])
+        prompts = []
+
+        def unseen(prompt):
+            prompts.append(prompt)
+            return next(typed)
+        with mock.patch.object(sys, 'stdin', Keyboard('Netz\n')), mock.patch('getpass.getpass', unseen), \
+                contextlib.redirect_stdout(io.StringIO()) as screen:
+            ctx = self.ctx()
+            self.assertEqual(rescue.ask_wifi(ctx), ('Netz', MADE_UP['password']))
+            self.assertEqual(next(rescue.passwords(ctx)), MADE_UP['password'])
+        self.assertEqual(len(prompts), 2, prompts)
+        self.assertNotIn(MADE_UP['password'], screen.getvalue())
+
+    def test_networkmanager_gets_a_profile_it_never_joins_by_itself_and_no_password_as_a_word(self):
+        with tempfile.TemporaryDirectory() as home:
+            computer = wifi.Nmcli('nmcli', home)
+            calls, files = [], []
+
+            def run(*args):
+                calls.append(args)
+                if 'passwd-file' in args:
+                    with open(args[args.index('passwd-file') + 1]) as f:
+                        files.append(f.read())
+                return 0, ''
+            computer.run = run
+            self.assertTrue(computer.join(RESCUE_SSID, MADE_UP['password'], 'wlan0', False))
+            words = [word for call in calls for word in call]
+            self.assertNotIn(MADE_UP['password'], words)
+            self.assertIn(('autoconnect', 'no'), list(zip(words, words[1:])))
+            self.assertEqual(files, ['802-11-wireless-security.psk:%s\n' % MADE_UP['password']])
+            self.assertEqual(os.listdir(home), [])  # the file with the password is gone
+
+
+class CameBack(unittest.TestCase):
+    """Which Echo on the network is the repaired one."""
+
+    def look(self, found, before=(), suffix='', ip=''):
+        ctx = mock.Mock()
+        with mock.patch.object(net, 'browse', lambda: found), mock.patch.object(net, 'reachable', lambda *a: True), \
+                mock.patch.object(rescue, 'time', Clock()), mock.patch.object(rescue, 'home_address', lambda: ''):
+            return rescue.came_back(ctx, set(before), suffix, ip)
+
+    def test_only_its_address_or_the_end_of_its_wifi_address_make_it_sure(self):
+        new = net.Device('flur', 'Flur', '10.0.0.5', 6053, 'aabbccddeeff', 'radar')
+        self.assertEqual(self.look([new]), (new, False))
+        self.assertEqual(self.look([new], ip='10.0.0.9'), (new, False))
+        self.assertEqual(self.look([new], ip='10.0.0.5'), (new, True))
+        self.assertEqual(self.look([new], suffix='EEFF'), (new, True))
+        self.assertEqual(self.look([new], suffix='1234'), (None, False))
+
+    def test_the_page_tells_the_end_of_its_address(self):
+        page = rescue.View('<dl><dt>Network</dt><dd>Own network<br><span class="note">%s</span></dd></dl>' % RESCUE_SSID)
+        self.assertEqual(rescue.suffix_on(page), 'EEFF')
+
+
+class InstallerEnds(unittest.TestCase):
+    """install.py's own words for how it ended are the ones the program goes by."""
+
+    def said(self, verdict, address=''):
+        import install
+        with tempfile.TemporaryDirectory() as unit:
+            a = mock.Mock(for_someone_else=False, serial=SERIAL, backups=unit, release='latest', linux_61=False,
+                          ssh_key=None)
+            made = {'state': 'test', 'id': 'ab', 'name': 'Rescue Mode', 'password': MADE_UP['password']}
+            out = io.StringIO()
+            with mock.patch.object(install, 'watch_test', return_value=(verdict, address)), \
+                    mock.patch.object(install, 'Console'), contextlib.redirect_stdout(out):
+                install.finish_without_console(a, None, ('Echo', 'KEY'), 'key', made, unit)
+            incomplete = install.incomplete(made, verdict)
+        return usb.outcome(1 if incomplete else 0, out.getvalue(), False)
+
+    def test_each_end_is_told_apart(self):
+        self.assertEqual(self.said('gone'), {'gone'})
+        self.assertEqual(self.said('stuck'), {'stuck'})
+        self.assertEqual(self.said('unknown'), {'unseen'})
+        self.assertEqual(self.said('unknown', '10.0.0.7'), set())
+        self.assertEqual(self.said('failed', '10.0.0.7'), {'unfinished'})
+
+    def test_a_failed_installer_is_no_end(self):
+        self.assertIsNone(usb.outcome(1, 'FAILED: reading recovery failed', False))
+
+
+class Workflow(unittest.TestCase):
+    def test_the_windows_starter_is_tested_where_it_runs(self):
+        with open(os.path.join(REPO, '.github', 'workflows', 'check.yml'), encoding='utf-8') as f:
+            text = f.read()
+        job = text[text.index('windows-latest'):]
+        self.assertIn('test_reverbox_programm.py CmdStarter', job)
 
 
 if __name__ == '__main__':

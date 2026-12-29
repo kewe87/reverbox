@@ -43,3 +43,11 @@ jobs:
           sudo apt-get install -y -q busybox-static || { sudo apt-get update -q && sudo apt-get install -y -q busybox-static; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           python3 tools/rescue_tests.py --quick
+
+  # Reverbox.cmd runs only on Windows: the job above skips its tests, and would stay green with it broken.
+  starter-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Test the Windows starter
+        run: python tools/test_reverbox_programm.py CmdStarter
