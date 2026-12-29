@@ -37,7 +37,7 @@ system and turns the speaker into a voice satellite and music player for your ow
 | 💡 **The whole Echo** | Light ring, buttons, light sensor and microphones all work, and show up in Home Assistant. The microphones are evened out with the values measured for your Echo at the factory. |
 | 🔄 **Updates that wait for you** | Signed updates that can install themselves once nobody is using the speaker. If a new version does not start properly, the Echo returns to the previous one. |
 | 🛟 **Rescue mode** | A second system for repairs over Wi-Fi, for the day the main one no longer starts. |
-| 🔒 **Private by design** | No telemetry, nothing goes to Amazon. On its own, the device goes online only to look for updates and add-ons, and to set its clock. |
+| 🔒 **Private by design** | No telemetry, nothing goes to Amazon. On its own, the device goes online only to look for updates and add-ons, and to set its clock; without a connection to Home Assistant it also sends a short request to a Google test address, to notice a sign-in page. |
 
 ## Why Reverbox
 
