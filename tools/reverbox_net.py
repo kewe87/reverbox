@@ -7,7 +7,6 @@ other ESPHome device are the announcement's platform=echolocal, and board=radar 
 import collections
 import os
 import select
-import shutil
 import socket
 import subprocess
 import time
@@ -276,8 +275,43 @@ def why_not(code, error, address, port=API_PORT):
     return 'off' if reachable(address, port) else 'unreachable'
 
 
-def find_program(setting, name):
-    return os.environ.get(setting) or shutil.which(name) or ''
+def openssh_folders():
+    """Where ssh is looked for: Windows' own OpenSSH first, then along PATH. An ssh on PATH may belong to another
+    program's bundle (Git for Windows brings one), which need not start outside of it."""
+    out = []
+    if IS_WINDOWS:
+        root = os.environ.get('SystemRoot', r'C:\Windows')
+        # A 32-bit Python is shown the 32-bit System32; Sysnative is the system's own, and only such a one has it.
+        out = [os.path.join(root, 'Sysnative', 'OpenSSH'), os.path.join(root, 'System32', 'OpenSSH')]
+    return out + os.environ.get('PATH', '').split(os.pathsep)
+
+
+def starts(program):
+    try:
+        r = subprocess.run(tool(program) + ['-?'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode in (0, 1, 255)  # their usage text; a missing library ends with a code of the system's
+
+
+def openssh(folders=None):
+    """(ssh, ssh-keygen) of the first folder where both are there and start, or ('', '')."""
+    extension = '.exe' if IS_WINDOWS else ''
+    for folder in openssh_folders() if folders is None else folders:
+        pair = tuple(os.path.join(folder, name + extension) for name in ('ssh', 'ssh-keygen'))
+        if folder and all(os.path.isfile(p) and starts(p) for p in pair):
+            return pair
+    return '', ''
+
+
+def ssh_programs():
+    """(ssh, ssh-keygen) to use. REVERBOX_SSH and REVERBOX_SSH_KEYGEN name others (rehearsals and tests)."""
+    named = os.environ.get('REVERBOX_SSH', ''), os.environ.get('REVERBOX_SSH_KEYGEN', '')
+    if all(named):
+        return named
+    found = openssh()
+    return named[0] or found[0], named[1] or found[1]
 
 
 def own_key(home, keygen):

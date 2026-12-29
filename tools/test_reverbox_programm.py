@@ -480,6 +480,51 @@ class Announced(unittest.TestCase):
             self.assertEqual(net.echos([(net.records(broken), '10.0.0.9')]), [], broken[:20])
 
 
+class Ssh(unittest.TestCase):
+    """Which ssh is used: Windows' own before any on PATH, and none that does not start."""
+
+    def folder(self, top, name, content):
+        folder = os.path.join(top, name)
+        os.makedirs(folder)
+        for program in ('ssh', 'ssh-keygen'):
+            path = os.path.join(folder, program + ('.exe' if os.name == 'nt' else ''))
+            with open(path, 'wb') as f:
+                f.write(content)
+            os.chmod(path, 0o755)
+        return folder
+
+    def test_one_that_does_not_start_is_passed_over(self):
+        with tempfile.TemporaryDirectory() as top:
+            # As an ssh whose libraries are missing: it is there, and ends without doing anything.
+            broken = self.folder(top, 'broken', b'not a program' if os.name == 'nt' else b'#!/bin/sh\nexit 127\n')
+            if os.name == 'nt':
+                good = os.path.join(os.environ['SystemRoot'], 'System32', 'OpenSSH')
+                if not os.path.exists(os.path.join(good, 'ssh.exe')):
+                    self.skipTest('no OpenSSH in Windows here')
+            else:
+                good = self.folder(top, 'good', b'#!/bin/sh\nexit 1\n')
+            empty = os.path.join(top, 'empty')
+            os.makedirs(empty)
+            pair = net.openssh([empty, broken, good])
+            self.assertEqual([os.path.dirname(p) for p in pair], [good, good])
+            self.assertEqual(net.openssh([empty, broken]), ('', ''))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows only')
+    def test_windows_own_comes_first(self):
+        folders = [os.path.normcase(f) for f in net.openssh_folders()]
+        system = os.path.normcase(os.path.join(os.environ['SystemRoot'], 'System32', 'OpenSSH'))
+        self.assertEqual(folders[1], system)
+        self.assertIn('sysnative', folders[0])
+
+    def test_a_program_that_cannot_make_the_key_is_said_as_such(self):
+        with tempfile.TemporaryDirectory() as top:
+            failing = os.path.join(top, 'keygen.py')
+            with open(failing, 'w') as f:
+                f.write('import sys\nsys.exit(1)\n')
+            with self.assertRaises(OSError):
+                net.own_key(os.path.join(top, 'home'), failing)
+
+
 class TheCard(Home):
     """What is found on the Echo, and what the menu offers for it. 0 or no input writes nothing."""
 
@@ -751,6 +796,13 @@ class Access(Home):
         text = self.guided('denied', 'denied', 'denied')
         self.assertIn('kennt den Schlüssel dieses Computers noch nicht', text)
         self.assertEqual(self.clipboard(), MADE_UP['public_key'])
+
+    def test_no_key_can_be_made(self):
+        self.put('keygen.py', 'import sys\nsys.exit(1)\n')
+        code, text = self.run_program()
+        self.assertEqual(code, 1, text)
+        self.assertIn('Dateien angelegt werden dürfen', text)
+        self.assertNotIn('Lass den Echo am Strom', text)
 
     def test_a_key_this_computer_already_has_is_used(self):
         self.echo(ssh=['denied-own'])

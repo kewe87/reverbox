@@ -143,8 +143,7 @@ def pick(ctx, devices):
 def connect(ctx, device):
     """SSH to the Echo, waiting while the user switches it on in Home Assistant: an update.Echo."""
     ui = ctx.ui
-    exe = net.find_program('REVERBOX_SSH', 'ssh')
-    keygen = net.find_program('REVERBOX_SSH_KEYGEN', 'ssh-keygen')
+    exe, keygen = net.ssh_programs()
     if not exe or not keygen:
         raise Stop('no_ssh', 'no_ssh_todo')
     alias = 'echo-' + (device.mac.replace(':', '').lower() or device.address)
@@ -152,7 +151,7 @@ def connect(ctx, device):
     try:
         key, public = net.own_key(ctx.home, keygen)
     except OSError as e:
-        raise Stop('no_key', 'retry_todo', str(e))
+        raise Stop('no_key', 'no_key_todo', str(e), folder=ctx.home)
     shown, waited = None, time.time()
     told = waited
     limit = SSH_WAIT_UNATTENDED if ctx.args.yes else SSH_WAIT
@@ -466,6 +465,12 @@ texts({
                     'On Windows: Settings -> System -> Optional features -> add "OpenSSH Client".'),
     'no_key': ('Der Schlüssel für die Verbindung konnte nicht angelegt werden.',
                'The key for the connection could not be made.'),
+    'no_key_todo': ('Prüfe, ob in %(folder)s Dateien angelegt werden dürfen, und starte das Programm noch einmal.\n'
+                    'Unter Windows hilft auch, den „OpenSSH-Client“ neu hinzuzufügen: Einstellungen -> System ->\n'
+                    'Optionale Features.',
+                    'Check that files can be made in %(folder)s, and start the program again.\n'
+                    'On Windows it also helps to add the "OpenSSH Client" again: Settings -> System ->\n'
+                    'Optional features.'),
     'version_unknown': ('Echo „%(name)s“: Version noch unbekannt. Dafür brauche ich erst den Zugang zum Echo.',
                         'Echo "%(name)s": version not known yet. For that, access to the Echo is needed first.'),
     'ssh_off': ('Der Zugang (SSH) am Echo „%(name)s“ ist noch nicht eingeschaltet. So geht es, in Home Assistant:',
