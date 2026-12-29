@@ -98,7 +98,10 @@ Please report **security problems** privately, as described in [SECURITY.md](SEC
 
 <sub>Reverbox is based on [TECHO5](https://github.com/HuskerMinion/techo5) and
 [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) (MIT) and uses kernel work from
-[LibreEcho](https://github.com/aslater3/LibreEcho-Linux) (GPL-2.0). All of this is only possible thanks to the great
-work of the TECHO5, LibreEcho and Home Assistant teams. Reverbox is an independent project, not affiliated with or
-endorsed by them or Amazon. Amazon, Echo, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates. No
+[LibreEcho](https://github.com/aslater3/LibreEcho-Linux) (GPL-2.0). It connects to Home Assistant the way an
+[ESPHome](https://esphome.io) device does: it speaks ESPHome's native API, through
+[go-esphome-device](https://github.com/ygelfand/go-esphome-device) (MIT), and hears its wake words with
+[microWakeWord](https://github.com/kahrendt/microWakeWord). All of this is only possible thanks to the great work of the
+TECHO5, LibreEcho, ESPHome and Home Assistant teams and communities. Reverbox is an independent project, not affiliated
+with or endorsed by them or Amazon. Amazon, Echo, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates. No
 warranty; you install it at your own risk.</sub>
