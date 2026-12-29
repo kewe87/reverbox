@@ -17,6 +17,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from unittest import mock
 
@@ -136,7 +137,7 @@ class Text(Temp):
         body = ci.release_body(a_repo(self.tmp), VERSION)
         order = ['<a id="english"></a>', '# \U0001F50A Reverbox 2026.12.3', 'English [here]', '<a id="deutsch"></a>',
                  'Deutsch\n', '<details>', 'This release is for the Echo 2nd gen only.', 'LibreEcho-Linux, commit a3a6',
-                 '</details>']
+                 'in the attached `NOTICE` and `reverbox-licenses.zip`', 'CC BY 4.0', '</details>']
         places = [body.index(s, body.index(order[0])) for s in order]
         self.assertEqual(places, sorted(places))
         self.assertIn('flag-gb.svg', body)
@@ -163,7 +164,12 @@ class LikeReleaseScript(unittest.TestCase):
     def test_file_names_and_order(self):
         block = self.script[self.script.index('\n$names = '):self.script.index('\nif ($ThirdPartySources) {\n    Copy')]
         names = [n.replace('$Version', VERSION) for n in re.findall(r'''['"]([^'"]+)['"]''', block)]
-        self.assertEqual(names + ['reverbox-third-party-sources.tar.gz'], ci.release_names(VERSION))
+        self.assertEqual(names + ['reverbox-third-party-sources.tar.gz', 'NOTICE', 'reverbox-licenses.zip'],
+                         ci.release_names(VERSION))
+        # The two the workflow adds are made by ci-build.sh, and are not in the manifest.
+        build = ci.read_text(os.path.join(HERE, 'ci-build.sh'))
+        self.assertIn('sha256sum NOTICE reverbox-licenses.zip >> SHA256SUMS', build)
+        self.assertEqual(set(ci.NOTICES) & set(ci.ASSETS), set())
 
     def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
         self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
@@ -380,6 +386,14 @@ class Compare(Temp):
         self.assertIn('w.gz: compressed differently, same content', out)
         self.assertIn('only in the first: a', out)
         self.assertNotIn('manifest.json', out)
+
+    def test_looks_into_a_zip(self):
+        a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')
+        for folder, text in ((a, 'one'), (b, 'two')):
+            os.makedirs(folder)
+            with zipfile.ZipFile(os.path.join(folder, 'l.zip'), 'w') as z:
+                z.writestr('NOTICE', text)
+        self.assertIn('NOTICE: content differs', self.compare(a, b)[1])
 
     def test_identical_and_missing(self):
         a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')

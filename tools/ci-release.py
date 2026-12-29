@@ -24,6 +24,7 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +39,14 @@ EXPIRES = '4320h'
 # The files the signed manifest names, besides the daemon and the root filesystem (release.ps1).
 ASSETS = ('reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb',
           'reverbox-rescue-apks.tar', 'reverbox-rescue-arm')
+# Attached by the workflow besides what release.ps1 builds (tools/ci-build.sh), not named in the manifest.
+NOTICES = ('NOTICE', 'reverbox-licenses.zip')
+# In the collapsed part of the release text, after the paragraph on the kernels.
+LICENSE_PARAGRAPH = (
+    'Authors and licenses of everything Reverbox carries are in the attached `NOTICE` and `reverbox-licenses.zip`. '
+    'The signal tones are from [Home Assistant Voice](https://github.com/esphome/home-assistant-voice-pe/tree/dev/sounds) '
+    'by Clayton Charles Tapp, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). '
+    '`licenses/DEPENDENCIES.tsv` in the zip says where to get the source of the MPL and LGPL parts.')
 FLAG = '<img src="https://raw.githubusercontent.com/%s/main/images/flag-%%s.svg" alt="%%s" height="18">' % REPO
 
 
@@ -50,7 +59,7 @@ def unsigned_names(version):
     return ['reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version,
             'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
             'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz', 'reverbox-rescue-apks.tar',
-            'reverbox-rescue-arm', 'reverbox-third-party-sources.tar.gz']
+            'reverbox-rescue-arm', 'reverbox-third-party-sources.tar.gz'] + list(NOTICES)
 
 
 def release_names(version):
@@ -158,7 +167,7 @@ def release_body(root, version):
         '<a id="deutsch"></a>\n<a href="#user-content-english">%s</a> &nbsp; %s' % (gb, german),
         heading, de, '---',
         '<details><summary>\U0001F4C4 Sources and licenses / Quellen und Lizenzen</summary>',
-        kernel_paragraph(root), '</details>')) + '\n'
+        kernel_paragraph(root), LICENSE_PARAGRAPH, '</details>')) + '\n'
 
 
 def manifest_notes(root, version):
@@ -372,10 +381,15 @@ def rehearse(mkmanifest, folder, root, version):
 # ------------------------------------------------------------------------------------------ comparison
 
 def archive_members(path):
-    """{name: (what it is, its content's sha256, content when gzip)} of a tar, or None."""
+    """{name: (what it is, its content's sha256, content when gzip)} of a tar or zip, or None."""
+    out = {}
+    if path.endswith('.zip'):
+        with zipfile.ZipFile(path) as z:
+            for i in z.infolist():
+                out[i.filename] = (i.external_attr, hashlib.sha256(z.read(i)).hexdigest(), b'')
+        return out
     if not re.search(r'\.tar(\.gz|\.xz)?$', path):
         return None
-    out = {}
     with tarfile.open(path, 'r:*') as t:
         for m in t:
             data = t.extractfile(m).read() if m.isfile() else b''

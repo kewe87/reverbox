@@ -136,7 +136,10 @@ package() {
 		cp "$release/$name" "$out/$name"
 	done < "$release/SHA256SUMS"
 	cp "$release/SHA256SUMS" "$out/SHA256SUMS"
-	(cd "$out" && sha256sum -c SHA256SUMS)
+	# Beside release.ps1's files, and not in the manifest: who wrote what is inside, and its licenses.
+	cp "$ROOT/NOTICE" "$out/NOTICE"
+	TZ=UTC git -C "$ROOT" archive --format=zip HEAD NOTICE LICENSE licenses > "$out/reverbox-licenses.zip"
+	(cd "$out" && sha256sum NOTICE reverbox-licenses.zip >> SHA256SUMS && sha256sum -c SHA256SUMS)
 }
 
 command=${1:-}
