@@ -1,0 +1,13 @@
+echod/third_party/microwakeword	MIT	https://github.com/zserge/microwakeword
+echod/third_party/brotlidec	MIT	https://github.com/andybalholm/brotli
+echod/internal/lib/mwwfront	MIT, Apache-2.0 and BSD-3-Clause	https://github.com/Gamer92000/echo-dot-assist
+echod/internal/hardware/metrics/lux_tsl2540.go	MIT	https://github.com/Gamer92000/echo-dot-assist
+echod/internal/lib/aec/freq.go	BSD-3-Clause	https://github.com/xiph/speexdsp
+echod/internal/lib/mdi/materialdesignicons.ttf	Apache-2.0	https://pictogrammers.com/library/mdi/
+echod/internal/hardware/speaker/sounds	CC BY 4.0	https://github.com/esphome/home-assistant-voice-pe
+echod/internal/feature/improv/say	public domain	https://github.com/rhasspy/piper
+echod/internal/feature/portal/say	public domain	https://github.com/rhasspy/piper
+echod/internal/feature/detect/assets/stop.tflite	Apache-2.0	https://github.com/kahrendt/microWakeWord
+echod/internal/lib/oww/assets	Apache-2.0	https://github.com/dscripka/openWakeWord
+okay_nabu, hey_jarvis, hey_mycroft and alexa	Apache-2.0	https://github.com/esphome/micro-wake-word-models
+computer, jarvis, hey_friday, glados, hal, marvin and home_assistant	MIT	https://github.com/fwartner/home-assistant-wakewords-collection

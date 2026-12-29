@@ -25,6 +25,7 @@ jobs:
           python3 tools/test_boot_sysctls.py
           python3 tools/test_repack_rootfs.py
           python3 tools/test_rootfs.py
+          python3 tools/test_notice.py
           python3 tools/test_backup.py
           python3 tools/test_update_boot.py
           python3 tools/test_rescue_image.py

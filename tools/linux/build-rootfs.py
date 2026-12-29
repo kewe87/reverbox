@@ -179,6 +179,23 @@ def notice_data():
     return ['--data', '%s=/usr/share/licenses/reverbox/NOTICE' % notice]
 
 
+def licenses_data():
+    """mkrootfs.py's arguments that put licenses/, the full license texts the NOTICE points at, in the image,
+    at /usr/share/licenses/reverbox/licenses/."""
+    top = os.path.join(REPO, 'licenses')
+    if not os.path.isdir(top):
+        sys.exit('no licenses/ at %s: the image carries it' % top)
+    out = []
+    for d, dirs, files in os.walk(top):
+        dirs.sort()
+        for f in sorted(files):
+            if not f.startswith('.'):
+                src = os.path.join(d, f)
+                rel = os.path.relpath(src, top).replace(os.sep, '/')
+                out += ['--data', '%s=/usr/share/licenses/reverbox/licenses/%s' % (src, rel)]
+    return out
+
+
 # The sandboxed Pryon wake-word helper and its launcher, installed root-owned 0755 for echod.
 VENDORWAKE_DESTS = (
     ('pryon_stream', '/usr/local/lib/techo5/pryon_stream'),
@@ -390,6 +407,7 @@ def main(argv=None):
         cmd += ['--data', '%s=/usr/share/techo5/models/%s' % (m, os.path.basename(m))]
     # The NOTICE: the open-source code, fonts, models and programs the image carries and their licenses.
     cmd += notice_data()
+    cmd += licenses_data()
     if subprocess.run(cmd).returncode != 0:
         sys.exit('building the root filesystem failed')
     check_image(a.out, dict({'usr/local/bin/%s' % n: 'usr/local/bin/echod' for n in programs},
