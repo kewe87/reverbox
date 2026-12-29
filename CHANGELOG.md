@@ -3,7 +3,7 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
-## 2026.12.3 (Beta)
+## 2026.12.3
 
 This version is based on TECHO5 Dot v1.0.117 and the changes made there since. Compared with 2026.12.2:
 
@@ -24,6 +24,8 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
   computer that installed the Echo, with this version's `tools/update-boot.py` and SSH switched on (see
   [Updating the boot image](docs/details.md#updating-the-boot-image)). Linux 6.1 stays the way back:
   `tools/update-boot.py ... --linux-61`.
+- Linux 6.18 is a long-term kernel: its developers plan security updates until December 2028, a year longer than for
+  Linux 6.1. They reach the Echo with new Reverbox versions and `tools/update-boot.py`.
 - [Rescue Mode](docs/rescue.md) is now part of every install and of the change to Linux 6.18. `update-boot.py` sets it
   up or brings it up to date first, tests it on the Echo, and writes Linux 6.18 only after the test has passed. If the
   new kernel does not start healthily, Rescue Mode puts the last good one back. The installer's `--no-rescue` is gone.

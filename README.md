@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/kewe87/reverbox/releases"><img alt="Release" src="https://img.shields.io/github/v/release/kewe87/reverbox?include_prereleases&label=release&color=DE8F3C&labelColor=0F2A2C"></a>
-  <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-FFB547?labelColor=0F2A2C">
+  <img alt="Status: stable" src="https://img.shields.io/badge/status-stable-DE8F3C?labelColor=0F2A2C">
   <img alt="Device: Echo 2nd gen" src="https://img.shields.io/badge/device-Echo%202nd%20gen-DE8F3C?labelColor=0F2A2C">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-DE8F3C?labelColor=0F2A2C"></a>
 </p>
@@ -24,9 +24,9 @@ system and turns the speaker into a voice satellite and music player for your ow
 [Home Assistant](https://www.home-assistant.io). No Amazon account, no cloud of ours, no telemetry.
 
 > [!WARNING]
-> **This is a beta, and installing it is not for everyone.** You have to open the Echo and solder three wires to
-> it. The unlock relies on a bootloader exploit and can leave the speaker unusable. Only do this with a device
-> you can afford to lose.
+> **Installing this is not for everyone.** You have to open the Echo and solder three wires to it. The unlock
+> relies on a bootloader exploit and can leave the speaker unusable. Only do this with a device you can afford
+> to lose.
 
 ## What you get
 
