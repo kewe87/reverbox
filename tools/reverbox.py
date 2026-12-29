@@ -4,11 +4,15 @@ menu. Started by double click with Reverbox.cmd (Windows) or with reverbox.sh (m
 
     python3 tools/reverbox.py
     python3 tools/reverbox.py --update --yes --address <address>
+    python3 tools/reverbox.py --setup
 
 With nothing given it asks. The switches take the same ways as the menu: --update (everything that is behind),
 --reinstall (the software again), --reinstall-rescue (Rescue Mode again), --linux-61 (back to Linux 6.1), --backup.
+--setup sets up the Echo on the USB cable (a new one, or one with another system); --for-someone-else without asking
+for Wi-Fi or name.
 
-An Echo that started into Rescue Mode is repaired through the page it serves instead (reverbox_rescue.py).
+An Echo that started into Rescue Mode is repaired through the page it serves instead (reverbox_rescue.py). A new one,
+over the USB cable, is set up by reverbox_usb.py.
 
 The work is done by the tools beside it, with their own checks: update-boot.py, install-rescue.py, backup.py, and
 for the system the signed release's root filesystem through the Echo's own slotctl (reverbox_update.py). On this
@@ -29,6 +33,7 @@ sys.path.insert(0, HERE)
 import reverbox_net as net  # noqa: E402
 import reverbox_rescue as rescue  # noqa: E402
 import reverbox_update as update  # noqa: E402
+import reverbox_usb as usb  # noqa: E402
 import reverbox_wifi as wifi  # noqa: E402
 from reverbox_ui import UI, Log, Stop, texts  # noqa: E402
 from reverboxlib import IS_MACOS, IS_WINDOWS, Fail  # noqa: E402
@@ -77,6 +82,7 @@ class Run:
         self.pending = update.Pending(os.path.join(self.home, 'pending.json'))
         self.ssh = None
         self.writing = False
+        self.cable = None  # usb.Cable, once it has been looked at
         self.running = set()  # the Wi-Fi addresses of the Echos seen running
 
     def backups_of(self, serial):
@@ -96,8 +102,27 @@ class Run:
 
 # ------------------------------------------------------------------------------------------ finding
 
+def wifi_only(args):
+    """A switch that only a running Echo can do."""
+    return bool(args.update or args.reinstall or args.reinstall_rescue or args.backup)
+
+
+def on_the_cable(ctx):
+    """What may be an Echo on the USB cable, as far as this computer can look without fetching anything."""
+    if wifi_only(ctx.args) or ctx.args.linux_61:
+        return []
+    try:
+        if ctx.cable is None:
+            ctx.cable = usb.Cable(ctx)
+        return [f for f in ctx.cable.echos() if f.kind != 'unauthorized']
+    except Exception:  # what looks at the cable never ends the search on the network
+        ctx.log.write(traceback.format_exc())
+        return []
+
+
 def look(ctx):
-    """(the Echos that run, the Echos in Rescue Mode). Other Echo models are named and left alone."""
+    """(the Echos that run, the Echos in Rescue Mode, those on the cable). Other Echo models are named and left
+    alone."""
     rescued = []
 
     def seek():
@@ -107,6 +132,7 @@ def look(ctx):
             ctx.log.write(traceback.format_exc())
     beside = threading.Thread(target=seek, daemon=True)
     beside.start()
+    plugged = on_the_cable(ctx)
     found = net.browse()
     beside.join()
     for other in found:
@@ -114,12 +140,15 @@ def look(ctx):
             ctx.ui.say('other_echo', name=other.name)
     running = [d for d in found if d.board == 'radar' and d.address]
     ctx.running = {d.mac.replace(':', '').upper() for d in running}
-    return running, rescued
+    return running, rescued, plugged
 
 
 def find(ctx):
-    """The Echo to work on (net.Device, or rescue.Found for one in Rescue Mode), or None when the user gives up."""
+    """The Echo to work on (net.Device, rescue.Found for one in Rescue Mode, usb.Plugged for one on the cable), or
+    None when the user gives up."""
     ui, args = ctx.ui, ctx.args
+    if args.setup:
+        return usb.Plugged(None, 'new')
     if args.address:
         ui.say('looking')
         for device in net.browse():
@@ -130,8 +159,8 @@ def find(ctx):
         return net.Device('', '', args.address, net.API_PORT, '', 'radar')
     while True:
         ui.say('looking')
-        running, rescued = look(ctx)
-        found = running + rescued
+        running, rescued, plugged = look(ctx)
+        found = running + rescued + plugged
         if len(found) == 1:
             return found[0]
         if found:
@@ -152,10 +181,13 @@ def find(ctx):
                 return net.Device('', '', address, net.API_PORT, '', 'radar')
         if choice == '3':
             return rescue.Found('hand')
+        if choice == '4':
+            return usb.Plugged(None, 'new')
 
 
 def nothing_menu(ctx):
-    return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}), ('0', 'm_quit', {})]
+    return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}), ('4', 'm_setup', {}),
+            ('0', 'm_quit', {})]
 
 
 def pick(ctx, devices):
@@ -164,7 +196,8 @@ def pick(ctx, devices):
         raise Stop('several', 'several_todo')
     ui.say()
     ui.say('several')
-    entries = [(str(i), 'm_device_rescue' if isinstance(d, rescue.Found) else 'm_device',
+    entries = [(str(i), 'm_device_rescue' if isinstance(d, rescue.Found) else
+                'm_device_usb' if isinstance(d, usb.Plugged) else 'm_device',
                 dict(name=getattr(d, 'name', ''), address=d.address)) for i, d in enumerate(devices, 1)]
     choice = ui.menu(entries + [('0', 'm_quit', {})])
     return None if choice == '0' else devices[int(choice) - 1]
@@ -372,6 +405,10 @@ def run(ctx):
     if device is None:
         ui.say('bye')
         return 0
+    if isinstance(device, usb.Plugged):
+        if wifi_only(ctx.args):
+            raise Stop('needs_running', 'needs_running_todo')
+        return usb.setup(ctx, device.serial)
     if isinstance(device, rescue.Found):
         if ctx.args.reinstall_rescue or ctx.args.linux_61 or ctx.args.backup:
             raise Stop('not_in_rescue', 'not_in_rescue_todo')
@@ -386,7 +423,7 @@ def run(ctx):
     if not echo.serial:
         raise Stop('no_serial', 'retry_todo')
     if not echo.is_reverbox:
-        raise Stop('not_reverbox', 'not_reverbox_todo')
+        return switch_over(ctx, echo)
     ui.say('checking')
     published = update.Published(ui, ctx.release, ctx.work)
     found = echo.assess(published)
@@ -418,6 +455,28 @@ def run(ctx):
     return 0
 
 
+def switch_over(ctx, echo):
+    """An Echo with another system (TECHO5 Dot): each takes only updates signed with its own key, so Reverbox goes on
+    over the cable, once. The Echo restarts itself into the maintenance mode for that."""
+    ui = ctx.ui
+    ui.say()
+    ui.say('other_system')
+    if ctx.args.yes or wifi_only(ctx.args) or ctx.args.dry_run or not ui.yes('switch_ask', default=False):
+        raise Stop('not_reverbox_stop', 'not_reverbox_todo')
+    cable = usb.Cable(ctx)
+    cable.fetch()
+    ui.say()
+    ui.say('u_wire', wiring=usb.WIRING_GUIDE, guide=usb.INSTALL_GUIDE)
+    if ui.read(ui.t('u_enter_wired')) in (None, '0'):
+        raise Stop('cancelled_clean')
+    ui.say('u_to_maintenance')
+    ctx.writing = True
+    echo.on_echo('to-twrp --yes')
+    if not cable.wait(('maintenance',), 'u_plus'):
+        raise Stop('u_not_seen', 'u_not_seen_todo')
+    return usb.setup(ctx, echo.serial)
+
+
 def split_command_line(line):
     """The words of what was typed after Reverbox.cmd, split as Windows splits them."""
     if not IS_WINDOWS:
@@ -443,7 +502,10 @@ def arguments(argv):
     what.add_argument('--reinstall-rescue', action='store_true', help='Rescue Mode again, with its test')
     what.add_argument('--linux-61', action='store_true', help='back to Linux 6.1')
     what.add_argument('--backup', action='store_true', help='only take a backup of the Echo')
-    ap.add_argument('--address', help="the Echo's address on your network, instead of looking for it")
+    what.add_argument('--setup', action='store_true', help='set up the Echo on the USB cable')
+    ap.add_argument('--for-someone-else', action='store_true',
+                    help='with the USB cable: no Wi-Fi or name is asked for; the new owner sets the Echo up')
+    ap.add_argument('--address',help="the Echo's address on your network, instead of looking for it")
     ap.add_argument('--serial', help="go on only when the Echo has this serial number")
     ap.add_argument('--release', default='latest', help='a release tag (vX.Y.Z), or latest')
     ap.add_argument('--yes', action='store_true', help='ask nothing: take what Enter would')
@@ -573,10 +635,16 @@ texts({
                      'This is not the Echo with the serial number given. Nothing was changed.'),
     'wrong_serial_todo': ('Prüfe --address und --serial.', 'Check --address and --serial.'),
     'no_serial': ('Der Echo nennt seine Seriennummer nicht.', 'The Echo does not say its serial number.'),
-    'not_reverbox': ('Auf diesem Echo läuft nicht Reverbox, sondern ein anderes System (zum Beispiel TECHO5 Dot).',
+    'other_system': ('Auf diesem Echo läuft nicht Reverbox, sondern ein anderes System (zum Beispiel TECHO5 Dot).',
                      'This Echo does not run Reverbox but another system (for example TECHO5 Dot).'),
-    'not_reverbox_todo': ('Der Wechsel geht nur einmal über das USB-Kabel, siehe die Anleitung docs/install.md.',
-                          'Changing over takes the USB cable once; see the guide, docs/install.md.'),
+    'switch_ask': ('Soll ich Reverbox darauf einrichten? Dafür braucht es einmal das USB-Kabel.',
+                   'Set up Reverbox on it? That takes the USB cable once.'),
+    'not_reverbox_stop': ('Nichts wurde verändert.', 'Nothing was changed.'),
+    'not_reverbox_todo': ('Zum Wechseln das Programm ohne Schalter starten; die Anleitung steht in docs/install.md.',
+                          'To change over, start the program without switches; the guide is docs/install.md.'),
+    'needs_running': ('Das geht nur bei einem Echo, auf dem Reverbox schon läuft.',
+                      'That works only for an Echo that runs Reverbox already.'),
+    'needs_running_todo': ('Starte das Programm ohne diesen Schalter.', 'Start the program without that switch.'),
     'checking': ('Ich prüfe, was auf dem Echo läuft ...', 'Checking what runs on the Echo ...'),
     'row_echo': ('Echo', 'Echo'),
     'row_software': ('Software', 'Software'),

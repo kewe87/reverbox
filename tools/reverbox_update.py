@@ -98,6 +98,47 @@ def own_group():
     return {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WINDOWS else {'start_new_session': True}
 
 
+def run_tool(ctx, name, argv, progress=PROGRESS):
+    """Runs a tool to its end, out of this window's Ctrl-C: (exit code, what it said). What it says goes to the log;
+    the screen gets the sentence of progress whose words a line has, and now and then that it is still at work."""
+    lines, said = queue.Queue(), []
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            **own_group())
+
+    def read():
+        for raw in proc.stdout:
+            lines.put(raw.decode('utf-8', 'replace').rstrip('\r\n'))
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    started = told = time.time()
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                if time.time() - told >= 60:
+                    told = time.time()
+                    ctx.ui.say('still_working', 2, minutes=int((told - started) / 60))
+                continue
+            if line is None:
+                break
+            said.append(line)
+            ctx.log.write('%s: %s' % (name, line))
+            for needle, key in progress:
+                if needle in line:
+                    ctx.ui.say(key, 2)
+                    told = time.time()
+                    break
+        proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stdout.close()
+    return proc.returncode, '\n'.join(said)
+
+
 class Writing:
     """While something is written to the Echo: one Ctrl-C only warns, a second one stops."""
 
@@ -273,45 +314,10 @@ class Echo:
         for option in self.ctx.ssh.options(for_tools=True):
             argv += ['--ssh-option', option]
         self.ctx.log.write('run: %s %s' % (name, ' '.join(args)))
-        lines, said = queue.Queue(), []
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                **own_group())
-
-        def read():
-            for raw in proc.stdout:
-                lines.put(raw.decode('utf-8', 'replace').rstrip('\r\n'))
-            lines.put(None)
-
-        threading.Thread(target=read, daemon=True).start()
-        started = told = time.time()
-        try:
-            while True:
-                try:
-                    line = lines.get(timeout=1)
-                except queue.Empty:
-                    if time.time() - told >= 60:
-                        told = time.time()
-                        self.ctx.ui.say('still_working', 2, minutes=int((told - started) / 60))
-                    continue
-                if line is None:
-                    break
-                said.append(line)
-                self.ctx.log.write('%s: %s' % (name, line))
-                for needle, key in PROGRESS:
-                    if needle in line:
-                        self.ctx.ui.say(key, 2)
-                        told = time.time()
-                        break
-            proc.wait()
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            proc.stdout.close()
-        if proc.returncode != 0:
-            text = '\n'.join(said)
+        code, text = run_tool(self.ctx, name, argv)
+        if code != 0:
             key = next((key for needle, key in FAILURES if needle in text), 'f_tool')
-            raise Stop(key, 'retry_todo', '%s ended with %d' % (name, proc.returncode))
+            raise Stop(key, 'retry_todo', '%s ended with %d' % (name, code))
 
     def backup(self):
         self.tool('backup.py', '--serial', self.serial)
