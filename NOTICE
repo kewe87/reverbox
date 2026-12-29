@@ -43,8 +43,9 @@ proffalken (@proffalken), https://github.com/proffalken
   fixes (byte-safe partition backups, serial console lookup, forward-slash paths) that
   tools/install.py and TECHO5's docs/getting-started.md are based on.
 
-amonet, kaeru and the biscuit TWRP tree, https://github.com/R0rt1z2
-  The unlock and bootloader payload this project depends on (not redistributed).
+amonet, kaeru and the TWRP trees for biscuit and radar, https://github.com/R0rt1z2
+  The unlock and bootloader payload this project depends on (not redistributed). For the Echo 2nd gen that is
+  amonet-radar v1.0.0 (branch mt8163-radar).
 
 lineageos-echo-show-camera, https://github.com/jxlarrea/lineageos-echo-show-camera
   Echo cancellation and microphone array measurements on the Echo Show family.
