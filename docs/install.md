@@ -1,7 +1,8 @@
 # Putting Reverbox on an Echo 2nd gen
 
-This guide installs Reverbox on an Amazon Echo 2nd gen and connects it to Home Assistant. It describes version
-2026.12.3. The wiki has the same guide in [English](https://github.com/kewe87/reverbox/wiki/Installation) and
+This guide installs Reverbox on an Amazon Echo 2nd gen and connects it to Home Assistant. One program does the work:
+download it, double-click, follow the instructions. The wiki has the same guide in
+[English](https://github.com/kewe87/reverbox/wiki/Installation) and
 [German](https://github.com/kewe87/reverbox/wiki/Installation-Deutsch).
 
 > [!WARNING]
@@ -16,23 +17,45 @@ This guide installs Reverbox on an Amazon Echo 2nd gen and connects it to Home A
 
 - The Echo and its own power adapter. The Echo runs from it the whole time.
 - A USB cable you can cut up, that carries data. A soldering iron.
-- A Windows, Linux or Mac computer with [Python](https://www.python.org/downloads/) 3.8 or newer,
-  [git](https://git-scm.com/downloads), and `adb` and `fastboot` from Android's
-  [platform tools](https://developer.android.com/tools/releases/platform-tools).
-- An SSH client, to log in to the Echo over the network.
+- A Windows, Linux or Mac computer with an internet connection and an SSH client, which current systems include.
+  Windows needs nothing else: the program fetches Python and Android's platform tools when they are missing. macOS and
+  Linux need [Python](https://www.python.org/downloads/) 3.8 or newer.
 - A free XDA account, for the unlock download.
 - Home Assistant with the ESPHome integration. It's built in.
-- Time: the optional full backup takes about 30 minutes. Installation and kernel step include several waits of up to
-  about ten minutes each. Add opening and soldering.
+- Time: about 30 minutes for the installation, plus opening and soldering.
 
-Prepare the computer:
+On Linux, run `sudo usermod -aG dialout $USER`, then log in again. Stop ModemManager while you install:
+`sudo systemctl stop ModemManager`.
 
-1. Run `ssh-keygen -t ed25519`, if you don't have an SSH key yet. If the key has a passphrase, load it with `ssh-add`
-   before [step 6](#step-6-bring-the-kernel-to-618).
-2. On Linux, run `sudo usermod -aG dialout $USER`, then log in again.
-3. On Linux, stop ModemManager while you install: `sudo systemctl stop ModemManager`.
+## Install with the program
 
-On Windows, type `python` wherever this page says `python3`.
+1. Download `Reverbox-<version>.zip` from the [latest release](https://github.com/kewe87/reverbox/releases/latest).
+2. Unpack the whole ZIP. Do not start the program from inside it.
+3. On Windows, double-click `Reverbox.cmd`. If Windows asks whether to run it, confirm.
+4. On macOS or Linux, open a terminal in the folder and run `sh reverbox.sh`.
+5. For a new Echo, the program finds none at first. Choose **4** (set up a new Echo with the USB cable).
+6. Follow the instructions on the screen. They cover the cable, the unlock and, if needed, Fire OS 6.
+   [Step 1](#step-1-wire-up-usb) and [step 2](#step-2-unlock-the-echo) below show the wiring and the unlock in detail.
+7. Enter the name the Echo gets in Home Assistant, and confirm or enter the Wi-Fi network.
+8. When the program has finished, [add the Echo to Home Assistant](#step-5-add-it-to-home-assistant).
+
+**Result:** the program says that the software is on the Echo, and the Home Assistant key is in the clipboard. A new
+installation gets Linux 6.18 in the same run; Rescue Mode runs Linux 6.1.
+
+To check the result, leave the Echo powered for ten minutes, switch **SSH** on in Home Assistant and start the program
+again. It shows whether Rescue Mode is ready.
+
+If something does not work, the program says what to do and where its log is. Also see
+[If something goes wrong](#if-something-goes-wrong). Run the program again after any interruption: it continues from the
+state of the Echo.
+
+The program keeps the Echo's backup and keys in `backups` in its folder. Keep that folder, and keep it private. When you
+download a newer version, move `backups` into the new folder.
+
+The steps below describe the same installation by hand, for advanced users. They use
+[git](https://git-scm.com/downloads), `adb` and `fastboot` from Android's
+[platform tools](https://developer.android.com/tools/releases/platform-tools), and your own SSH key
+(`ssh-keygen -t ed25519`). On Windows, type `python` wherever this page says `python3`.
 
 ## Step 1: Wire up USB
 
@@ -141,7 +164,7 @@ may ask the same questions the real run does.
 3. Enter what to call the Echo in Home Assistant.
 4. Wait until the installer finishes. The first start can take several minutes.
 
-That one run puts Reverbox on the Echo, and Rescue Mode with it. You don't build anything. With Rescue Mode, the Echo
+That one run puts Reverbox on the Echo with Linux 6.18, and Rescue Mode with it. You don't build anything. With Rescue Mode, the Echo
 then restarts once more by itself to test it, and the installer looks for the Echo on your network, for about eight
 minutes.
 
@@ -153,7 +176,7 @@ Reverbox makes it after this start and restarts once more.
 
 **Result:** the installer prints the Home Assistant key, and the Wi-Fi name and password of Rescue Mode.
 
-The Linux 6.1 kernel has no USB console, so the installer can't ask the Echo how the start went. It looks for the Echo
+The release's kernels have no USB console, so the installer can't ask the Echo how the start went. It looks for the Echo
 on your network for a few minutes and says whether it answers. An answer isn't a health check: see that it shows up in
 Home Assistant and reacts to the wake word.
 
@@ -173,7 +196,7 @@ The installer ends with one of these:
 | `Rescue Mode: ready (the one set up before).` or `Rescue Mode: ready. Its test passed.` | Nothing to do. |
 | `INCOMPLETE: Rescue Mode is part of the install and is not set up` | The line says why. Reverbox runs on Linux 6.1. Finish with a command the installer printed. |
 | `INCOMPLETE: the test of Rescue Mode did not pass` | The Echo runs as normal, without Rescue Mode. If it is dark, pull the plug, hold **+** and plug it in again. Then finish with a command the installer printed. |
-| `Rescue Mode: whether its test passed could not be seen` | The usual end: Linux 6.1 has no USB console, so only the Echo can say. Check as below. |
+| `Rescue Mode: whether its test passed could not be seen` | The usual end: there is no USB console, so only the Echo can say. Check as below. |
 
 In the last case, leave the Echo powered for ten minutes, switch SSH on in Home Assistant and run the command the
 installer printed:
@@ -194,17 +217,19 @@ python3 tools/install-rescue.py check --serial <serial> --address <address>
 2. Click **Add** and paste the key the installer printed. It's also in `backups/<serial>/home-assistant.key`.
 3. Open its ESPHome entry, click **Configure**, and turn on **Allow the device to perform Home Assistant actions**.
 4. Pick a wake word on its Assist satellite.
-5. Turn on the **SSH** switch on the Echo's device page. Step 6 needs it.
+5. Turn on the **SSH** switch on the Echo's device page. Checking, step 6 and later updates need it.
 
 **Result:** you say the wake word, ask something and get an answer.
 
 If the Echo does not show up, or something else is unclear, see
 [Setting up in Home Assistant](https://github.com/kewe87/reverbox/wiki/Home-Assistant).
 
-## Step 6: Bring the kernel to 6.18
+## Step 6: Check the kernel
 
-Reverbox runs on Linux 6.18. Version 2026.12.3 installs 6.1 first, so this step completes the installation. Rescue Mode
-stays on 6.1.
+A new installation gets Linux 6.18, on trial: the Echo keeps it once it has started well. Should it not come up,
+Rescue Mode puts Linux 6.1 back. If the Echo stays dark, pull the plug and plug it in again.
+
+Run this step only if the installer printed an `update-boot.py` command at the end:
 
 1. Wait at least ten minutes after the installer has finished, so that Rescue Mode is ready.
 2. Check that SSH is on in Home Assistant.
@@ -230,12 +255,13 @@ case.
 Decide this before you install. A device that already runs Reverbox has to
 [go back to TWRP](details.md#going-back-to-twrp-or-fire-os) first.
 
-1. Add `--for-someone-else` to the install, and leave out `--wifi` and `--ssh-key`.
+1. In the program, choose **4** (more), then set up for someone else. By hand, add `--for-someone-else` to the install,
+   and leave out `--wifi` and `--ssh-key`.
 2. Leave it powered for five minutes after installing, before you pack it.
 3. **Give the new owner the rescue password.** The installer does not print it then; it says which file holds it.
 
 Rescue Mode is set up then too. It is tested at the first start after the new owner has set the Echo up, so it restarts
-once more by itself then. Without an SSH key, step 6 is not part of such an installation.
+once more by itself then. The Echo gets Linux 6.18 in the same run.
 
 See [Giving it to someone else](details.md#giving-it-to-someone-else).
 
@@ -244,6 +270,8 @@ See [Giving it to someone else](details.md#giving-it-to-someone-else).
 An Echo that runs [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) can't change to Reverbox through Home
 Assistant: each only takes updates signed with its own key. You install Reverbox from your computer, and you need the
 USB wires again.
+
+[The program](#install-with-the-program) finds such an Echo on your network and guides you. By hand:
 
 1. Wire up USB ([step 1](#step-1-wire-up-usb)).
 2. Switch SSH on in Home Assistant and log in with `ssh root@<address>`.
@@ -262,7 +290,10 @@ if the new one doesn't start properly.
 > [!IMPORTANT]
 > An update from Home Assistant replaces the system only, never the boot image, which holds the kernel.
 
-When the notes of a release say its kernel changed, update the boot image from your computer with
+To update the software, the kernel and Rescue Mode over Wi-Fi, start the program again and choose **1**
+(update everything). It tells you how to switch SSH on.
+
+By hand: when the notes of a release say its kernel changed, update the boot image from your computer with
 `tools/update-boot.py`, over SSH. It puts Linux 6.18 on the Echo unless you add `--linux-61`. See
 [Updating the boot image](details.md#updating-the-boot-image).
 
@@ -310,6 +341,7 @@ Leave out your Wi-Fi password, the Home Assistant key, the rescue password and t
 ## Known limitations
 
 - A new installation with the current installer has not been tested on a device yet.
+- Setting up a new Echo with the program, over the USB cable, has not been tested on a real device yet.
 - Coming from TECHO5 Dot has not been tested on a device yet.
 - The first setup of a given-away Echo over Bluetooth has not been tested with Linux 6.x yet.
 - Linux 6.1 and 6.18 have no USB console.

@@ -38,37 +38,31 @@ It is for people who run Home Assistant and are ready to open a device and solde
 |---|---|
 | **Echo** | Amazon Echo 2nd gen with its power adapter, on Fire OS 6 (the guide shows how to update from Fire OS 5) |
 | **Tools** | Soldering iron, a USB cable with data wires that you can cut open |
-| **Computer** | Windows, macOS or Linux, with Python 3.8 or newer, git, `adb`, `fastboot` and an SSH client |
+| **Computer** | Windows, macOS or Linux, with internet and an SSH client (part of current systems). macOS and Linux also need Python 3.8 or newer |
 | **Accounts** | A free XDA account for the unlock download |
 | **Smart home** | A running Home Assistant with the ESPHome integration (built in) |
 | **Time** | Several waits of up to about ten minutes each, plus about 30 minutes for the optional full backup, plus opening and soldering |
 
 ## Getting started
 
-Step-by-step guides are in the wiki, in
+One program sets up a new Echo, updates it and reinstalls it. Download, unpack, double-click.
+
+1. Download `Reverbox-<version>.zip` from the [latest release](https://github.com/kewe87/reverbox/releases/latest).
+2. Unpack the whole ZIP.
+3. Start the program:
+   - Windows: double-click `Reverbox.cmd`.
+   - macOS and Linux: open a terminal in the folder and run `sh reverbox.sh`.
+4. Follow the instructions on the screen. For a new Echo, they cover the cable, the unlock and the installation.
+
+The program then shows the key for Home Assistant and how to add the Echo there.
+
+Read the [installation guide](docs/install.md) to the end before you open the case. It is also in the wiki, in
 [English](https://github.com/kewe87/reverbox/wiki/Installation) and
-[German](https://github.com/kewe87/reverbox/wiki/Installation-Deutsch). The same steps are in
-[docs/install.md](docs/install.md). Read the guide to the end before you open the case.
+[German](https://github.com/kewe87/reverbox/wiki/Installation-Deutsch). Commands for advanced users are further down in
+the guide.
 
-1. **Prepare the Echo.** Solder the three USB wires, [unlock it](docs/install.md#step-2-unlock-the-echo) and make sure it
-   runs Fire OS 6.
-2. **Install Reverbox** from your computer:
-
-   ```
-   git clone https://github.com/kewe87/reverbox
-   cd reverbox
-   python3 tools/install.py --ssh-key <file.pub>
-   ```
-
-3. **Add it to Home Assistant.** Home Assistant finds the speaker. Add it with the key the installer printed, choose
-   your voice assistant and a wake word, and switch SSH on.
-4. **Bring the kernel to 6.18.** Version 2026.12.3 installs Linux 6.1 first, so finish with:
-
-   ```
-   python3 tools/update-boot.py --serial <serial> --address <address>
-   ```
-
-Later updates appear in Home Assistant like those of any other device. Kernel updates are run from your computer.
+Later system updates appear in Home Assistant like those of any other device. To update the kernel and Rescue Mode, start
+the program again. Keep the `backups` folder in the program's folder, and keep it private.
 
 ## What you get
 
@@ -95,6 +89,7 @@ Version 2026.12.3. What changed in each version is in the changelog:
 **Known limitations**
 
 - A new installation with the current installer has not been tested on a device yet.
+- Setting up a new Echo with the program, over the USB cable, has not been tested on a real device yet.
 - Rescue Mode's own Wi-Fi network has not been tested on a device yet.
 - Changing the Wi-Fi over Bluetooth has not been tested with Linux 6.18 yet.
 - AirPlay 2 and Bluetooth music have not been tested with Linux 6.x yet.

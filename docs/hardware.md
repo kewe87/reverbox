@@ -117,8 +117,8 @@ it.
 
 ## Linux 6.18 and 6.1
 
-Reverbox runs Linux 6.18; Rescue Mode runs Linux 6.1. In 2026.12.3 a new install starts on 6.1, and
-`tools/update-boot.py` then writes 6.18; `--linux-61` moves it back
+Reverbox runs Linux 6.18; Rescue Mode runs Linux 6.1. A new install gets 6.18, with 6.1 as the way back;
+`tools/update-boot.py --linux-61` moves a unit back
 ([how](details.md#linux-618-and-61-on-the-echo-2nd-gen)). 6.18 is built with
 `tools/linux/build-kernel-61.sh --linux-618`. On 6.18 the Echo cannot open its own sign-in hotspot, there is no USB
 console, and a start counts as healthy without a check of the Wi-Fi connection. It runs on two units in daily use,
@@ -134,7 +134,7 @@ minors so the partition numbers match, eventfd and friends for Go, the firewall'
 `reverbox-kernel-61.zImage-dtb`:
 
 ```
-python3 tools/install.py                                                        # a new install
+python3 tools/install.py --linux-61                                             # a new install that stays on 6.1
 python3 tools/update-boot.py --serial <serial> --address <address> --linux-61   # a unit installed already
 ```
 

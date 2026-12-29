@@ -85,8 +85,8 @@ AirPlay 2 comes from TECHO5's `tools/linux/build-shairport-sync.sh` (Linux or WS
 
 ## 4. The kernel (Linux)
 
-Reverbox has two kernels, both based on LibreEcho's ([hardware.md](hardware.md#linux-618-and-61)): Linux 6.1, which a
-new install and Rescue Mode run, and [Linux 6.18](#linux-618), built with the same script. They need the Arm GNU
+Reverbox has two kernels, both based on LibreEcho's ([hardware.md](hardware.md#linux-618-and-61)): Linux 6.1, which
+Rescue Mode runs, and [Linux 6.18](#linux-618), which a new install runs, built with the same script. They need the Arm GNU
 Toolchain (`arm-none-linux-gnueabihf`) on PATH. Linux 6.1:
 
 ```
@@ -257,6 +257,10 @@ publishes them with the Linux 6.1 kernel, the kernel's source, the rescue packag
 `reverbox-rescue-arm`, which it also builds from the TECHO5 checkout. The daemon has to take its updates from
 this repository, which the script checks in the built file. It needs `-KernelRadar61` and
 `-KernelRadar61Source` (or what step 4 left in `build/kernel-61/`), the Android NDK and the programs in `bin/`.
+
+It also packs the program as `Reverbox-<version>.zip` ([tools/program-zip.py](../tools/program-zip.py)): what it needs
+while it runs, `LICENSE`, `NOTICE` and a short start guide, taken from the committed files. The same commit and
+`SOURCE_DATE_EPOCH` give the same bytes on every computer. The manifest names the ZIP like the other files.
 
 The manifest names every file with its sha256 and size, and is signed with the key in `REVERBOX_SIGN_KEY` (or
 `-SignKey`): that signature is the installer's only check on what it downloads. Sign with the key the daemon

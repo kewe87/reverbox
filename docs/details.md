@@ -1,7 +1,8 @@
 # Installer details
 
 What the [install guide](install.md) leaves out: the installer's flags, power cuts, the way back and boot image
-updates.
+updates. The [program](install.md#install-with-the-program) (`Reverbox.cmd`, `reverbox.sh`) runs the tools described
+here for you. The commands are for advanced users.
 
 - [What the installer does](#what-the-installer-does)
 - [Installer flags](#installer-flags)
@@ -24,15 +25,15 @@ updates.
    own backup. No Amazon file is downloaded or published.
 4. Keeps the unit's Home Assistant name and key if it has them, or makes new ones.
 5. Writes the boot image to the `recovery` partition and reads it back. TWRP was there.
-6. Unpacks the root filesystem into slot `a`, on the cache partition.
-7. Restarts into Reverbox. The release's kernel has no USB console, so it looks for the Echo on the network. With a
+6. Unpacks the root filesystem into slot `a`, on the cache partition, and writes the Linux 6.18 image on trial. The
+   Linux 6.1 image stays as the way back.
+7. Restarts into Reverbox. The release's kernels have no USB console, so it looks for the Echo on the network. With a
    kernel of your own that has one, it waits there for a healthy start.
 
 It also sets up [Rescue Mode](rescue.md) in `boot_b`, which is part of every install, and keeps a copy of your TWRP on
 the unit, so you can get it back. Where Rescue Mode cannot be set up, the installer stops before it writes anything.
 
-In 2026.12.3 the installer writes Linux 6.1. The installation is complete once the Echo runs
-[Linux 6.18](#linux-618-and-61-on-the-echo-2nd-gen).
+A release from before [Linux 6.18](#linux-618-and-61-on-the-echo-2nd-gen) has Linux 6.1 alone.
 
 ## Installer flags
 
@@ -51,6 +52,7 @@ Run it with nothing and it asks what it needs.
 | `--release vX.Y.Z` | A certain release. Use the full tag |
 | `--rootfs <file>` | A root filesystem you built ([building.md](building.md)) |
 | `--kernel <file>` | A kernel you built |
+| `--linux-61` | Stays on the release's Linux 6.1 instead of 6.18 |
 | `--no-bluetooth-kernel` | Keeps the unit's own kernel, without Bluetooth |
 | `--rescue` | Still accepted and changes nothing: [Rescue Mode](rescue.md) is part of every install |
 | `--rescue-kernel <file>`, `--rescue-program <file>` | A Linux 6.1 kernel or a rescue program you built, for Rescue Mode, instead of the release's |
@@ -206,8 +208,7 @@ fastboot:
 3. Unplug it, then plug it in while holding **+** to start TWRP.
 4. [Run the installer](#what-the-installer-does) again, with `--wifi "<network name>"` for the new network.
 
-That puts it back on Linux 6.1; run `update-boot.py` again afterwards. (`back-to-linux.sh` would bring the 6.18 image
-back.)
+The installer puts Linux 6.18 on it again. (`back-to-linux.sh` would bring the old image back.)
 
 A unit without Rescue Mode can still be reached if the new image gets as far as its fallback environment. Log in over
 SSH, or on the USB console where the kernel has one. If that is not possible:
@@ -225,20 +226,20 @@ You're back on the last image that started healthy.
 [LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s kernel and kernel.org's stable trees. Linux 6.1 is also the way
 back.
 
-In 2026.12.3, a new install starts on Linux 6.1. The last step of the installation writes 6.18, from a computer on the
-same network, with SSH switched on. That needs no USB cable:
+A new installation gets Linux 6.18 in the same run, on trial: should it not start well, Rescue Mode puts 6.1 back. An
+Echo installed earlier gets 6.18 over Wi-Fi, with SSH switched on. That needs no USB cable:
 
 ```
-python3 tools/install.py                                                        # a new install: Linux 6.1
-python3 tools/update-boot.py --serial <serial> --address <address>              # to Linux 6.18
+python3 tools/install.py                                                        # a new install: Linux 6.18
+python3 tools/update-boot.py --serial <serial> --address <address>              # an Echo installed earlier: to 6.18
 python3 tools/update-boot.py --serial <serial> --address <address> --linux-61   # back to Linux 6.1
 ```
 
-The second command needs the installation to have been run with `--ssh-key`. It also moves an Echo that is still on Linux
-3.18. An update from Home Assistant never changes the kernel. [Updating the boot image](#updating-the-boot-image) says
-what the command does.
+`update-boot.py` needs a key on the Echo (`--ssh-key` at the installation, or the action in Home Assistant). It also
+moves an Echo that is still on Linux 3.18. An update from Home Assistant never changes the kernel.
+[Updating the boot image](#updating-the-boot-image) says what the command does.
 
-[Rescue Mode](rescue.md) is part of the change to 6.18, and itself stays on Linux 6.1.
+[Rescue Mode](rescue.md) is part of every change to 6.18, and itself stays on Linux 6.1.
 
 ### Tested on devices
 

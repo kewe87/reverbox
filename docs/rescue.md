@@ -74,7 +74,11 @@ A start can also hang without ever ending: the kernel feeds the hardware watchdo
 when only userspace is stuck. With Rescue Mode installed, init therefore leaves a guard running that restarts the
 unit when the start has not reported itself healthy after 15 minutes (`START_MINUTES` on the kernel command line). The
 time starts anew while `/run/techo5/hold` holds the daemon off for maintenance. The guard cannot help when the kernel
-hangs before init has got that far. Then p11 starts once the plug has been pulled.
+hangs before init has got that far. Then pull the plug: p11 starts.
+
+One case differs. On a new installation, Linux 6.18 is on trial before Rescue Mode has been tested. A start lost then
+does not lead into the untested system: the next start is p12 again. After five starts without a healthy one, p11 gets
+its turn.
 
 p12 counts on Rescue Mode only when both are there: the name `TECHO5-RESCUE-1` in the header of the image in p11,
 and the file `/store/techo5/rescue-fixed`. If the store cannot be read, the name alone is enough. Nothing checks at a
