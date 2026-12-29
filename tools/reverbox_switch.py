@@ -259,7 +259,9 @@ def resume(ctx, echo):
     """An Echo with Reverbox on it and the mark of a change that was not finished. Returns the program's exit code, or
     None when only the mark was left and the Echo is an ordinary one."""
     ui = ctx.ui
-    if echo.series == '6.18' and echo.info.get('fixed') == 'y':  # the new kernel is on: nothing of the change is left
+    # The new kernel goes on only after Rescue Mode has passed, so with it nothing of the change is left. Whatever
+    # else such an Echo needs, the program does as for any other.
+    if echo.series == '6.18':
         if not ctx.args.dry_run:
             echo.on_echo(UNMARK)
         return None

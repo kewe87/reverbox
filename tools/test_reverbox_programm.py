@@ -1416,6 +1416,7 @@ class Switching(Home):
             with self.subTest(name):
                 self.dot()
                 self.forget_runs()
+                shutil.rmtree(os.path.join(self.dir, 'home', 'backups'), ignore_errors=True)  # a whole copy is kept
                 with open(self.path(name), 'rb') as f:
                     whole = f.read()
                 if name == 'p12.img':  # what the Echo sums and what it sends are not the same
@@ -1482,11 +1483,14 @@ class Switching(Home):
         self.assertEqual((code, self.changes(), self.tool_runs()), (0, [], ['backup.py']), text)
 
     def test_a_mark_left_over_after_the_new_kernel_is_only_removed(self):
-        self.echo(mark='techo5')
-        code, text = self.run_program(typed='0\n')
-        self.assertEqual((code, self.changes(), self.tool_runs()),
-                         (0, ['rm -f /store/techo5/reverbox-switch'], []), text)
-        self.assertNotIn('noch nicht abgeschlossen', text)
+        for rescue_state in ('current', 'missing'):  # what else it lacks is the ordinary program's to offer
+            with self.subTest(rescue=rescue_state):
+                self.echo(mark='techo5', rescue=rescue_state)
+                self.forget_runs()
+                code, text = self.run_program(typed='0\n')
+                self.assertEqual((code, self.changes(), self.tool_runs()),
+                                 (0, ['rm -f /store/techo5/reverbox-switch'], []), text)
+                self.assertNotIn('noch nicht abgeschlossen', text)
 
 
 class Access(Home):
