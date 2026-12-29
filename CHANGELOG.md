@@ -20,6 +20,9 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. T
 - 🛟 It recognizes an Echo in [Rescue Mode](docs/rescue.md) and **repairs it**.
 - 🔌 **First setup over the USB cable.** You have to open the Echo and solder. ⚠️ Not yet tested on a real device.
   See [Installing](docs/install.md).
+- 📶 **From TECHO5 Dot to Reverbox over Wi-Fi**, with no USB cable. The program backs the Echo up first; name, Wi-Fi,
+  Home Assistant key and settings stay. ⚠️ Not yet tested on a real device.
+  See [Coming from TECHO5 Dot](docs/install.md#coming-from-techo5-dot).
 
 ### 🔧 Changed
 

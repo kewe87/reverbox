@@ -220,6 +220,25 @@ SSH, or on the USB console where the kernel has one. If that is not possible:
 
 You're back on the last image that started healthy.
 
+## Changing from TECHO5 Dot over Wi-Fi
+
+What the program does ([Coming from TECHO5 Dot](install.md#coming-from-techo5-dot) is the guide; not yet tested on a
+real device). The signature check on updates does not apply to what root does over SSH, so no cable is needed.
+
+1. It reads only: the TECHO5 Dot release (1.0.19 to 1.0.119), the partitions, the loader's slot (`_b`), and whether the
+   image in p12 is TECHO5 Dot's own build for this board and the one its store keeps as `linux.img`.
+2. It saves to your computer: the partitions (as `backup.py` does), p12 itself, the settings and the spare slot.
+3. The Reverbox root filesystem goes into the spare slot with TECHO5 Dot's own `slotctl`, on trial. TECHO5 Dot's kernel
+   starts it, and goes back to TECHO5 Dot when it does not become healthy.
+4. Rescue Mode goes into boot_b (p11) and is tested.
+5. Linux 6.18 goes into p12 with `update-boot.py`. When it does not come up, or the power goes while it is written,
+   Rescue Mode puts TECHO5 Dot's kernel back.
+
+A mark in the store (`/store/techo5/reverbox-switch`) says that the change has begun, so the next run carries on where
+one was cut short. An older TECHO5 Dot boot image leaves a short moment at each start, before it has written the message
+for the loader, in which a power cut leads to what is in boot_b. Volume up at power-on leads out, as it does on TECHO5
+Dot without any of this.
+
 ## Linux 6.18 and 6.1 on the Echo 2nd gen
 
 **Reverbox: Linux 6.18; Rescue Mode: Linux 6.1.** Both are Reverbox's own builds, based on

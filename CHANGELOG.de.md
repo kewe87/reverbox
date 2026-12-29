@@ -21,6 +21,9 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
 - 🛟 Es erkennt einen Echo im [Rettungsmodus](docs/rescue.md) und **repariert ihn**.
 - 🔌 **Ersteinrichtung über das USB-Kabel.** Dafür musst du den Echo öffnen und löten. ⚠️ Noch nicht am echten Gerät
   getestet. Siehe [Installationsanleitung](docs/install.md) (englisch).
+- 📶 **Von TECHO5 Dot zu Reverbox über WLAN**, ganz ohne USB-Kabel. Das Programm sichert den Echo vorher; Name, WLAN,
+  Home-Assistant-Schlüssel und Einstellungen bleiben. ⚠️ Noch nicht am echten Gerät getestet.
+  Siehe [Von TECHO5 Dot kommen](docs/install.md#coming-from-techo5-dot) (englisch).
 
 ### 🔧 Geändert
 

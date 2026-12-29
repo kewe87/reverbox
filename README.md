@@ -26,14 +26,16 @@ It replaces Fire OS and Alexa with a small Linux system that turns the speaker i
 It looks after this one device: the Echo 2nd gen from 2017, model **XC56PY**, codename `radar`. No other Echo is
 supported.
 
-It is for people who run Home Assistant and are ready to open a device and solder.
+It is for people who run Home Assistant. A new Echo has to be opened and soldered; one that runs TECHO5 Dot does
+not.
 
 > [!WARNING]
 > **Setting up a new Echo takes soldering, and it is not yet tested on a real device.** The Echo 2nd gen has no USB
-> socket outside. An Echo that already runs Reverbox needs no cable: it updates over Wi-Fi. An Echo with TECHO5 Dot
-> needs the cable once to change over.
+> socket outside. An Echo that already runs Reverbox needs no cable: it updates over Wi-Fi. An Echo with
+> [TECHO5 Dot](docs/install.md#coming-from-techo5-dot) changes to Reverbox over Wi-Fi too, without a cable; that way
+> is not yet tested on a real device either.
 >
-> You have to open the Echo and solder three wires to it. The unlock uses a bootloader exploit and can leave the
+> For a new Echo you have to open it and solder three wires to it. The unlock uses a bootloader exploit and can leave the
 > speaker permanently unusable. Only use a device you can afford to lose.
 
 ## Requirements
@@ -41,7 +43,7 @@ It is for people who run Home Assistant and are ready to open a device and solde
 | | |
 |---|---|
 | **Echo** | Amazon Echo 2nd gen with its power adapter, on Fire OS 6 (the guide shows how to update from Fire OS 5) |
-| **Tools** | Soldering iron, a USB cable with data wires that you can cut open |
+| **Tools** | For a new Echo: soldering iron, a USB cable with data wires that you can cut open |
 | **Computer** | Windows, macOS or Linux, with internet and an SSH client (part of current systems). macOS and Linux also need Python 3.8 or newer |
 | **Accounts** | A free XDA account for the unlock download |
 | **Smart home** | A running Home Assistant with the ESPHome integration (built in) |
@@ -56,7 +58,8 @@ One program sets up a new Echo, updates it and reinstalls it. Download, unpack, 
 3. Start the program:
    - Windows: double-click `Reverbox.cmd`.
    - macOS and Linux: open a terminal in the folder and run `sh reverbox.sh`.
-4. Follow the instructions on the screen. For a new Echo, they cover the cable, the unlock and the installation.
+4. Follow the instructions on the screen. For a new Echo, they cover the cable, the unlock and the installation. An
+   Echo with TECHO5 Dot needs neither cable nor unlock: the program changes it over Wi-Fi.
 
 The program then shows the key for Home Assistant and how to add the Echo there.
 
@@ -94,6 +97,7 @@ Version 2026.12.4. What changed in each version is in the changelog:
 
 - A new installation with the current installer has not been tested on a device yet.
 - Setting up a new Echo with the program, over the USB cable, has not been tested on a real device yet.
+- Changing from TECHO5 Dot over Wi-Fi has not been tested on a real device yet.
 - Rescue Mode's own Wi-Fi network has not been tested on a device yet.
 - Changing the Wi-Fi over Bluetooth has not been tested with Linux 6.18 yet.
 - AirPlay 2 and Bluetooth music have not been tested with Linux 6.x yet.
