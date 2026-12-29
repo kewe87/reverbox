@@ -13,8 +13,9 @@
 #   1. host tools the Ubuntu 24.04 host may lack (autoconf, automake, libtool, pkgconf,
 #      docutils for rst2man): pinned .debs from archive.ubuntu.com, checked against the SHA512
 #      apt publishes, unpacked with dpkg-deb into WORK/host and relocated there;
-#   2. cross compiler: musl.cc armv7l-linux-musleabihf-cross (GCC 11.2.1), checked against the
-#      SHA512 musl.cc publishes;
+#   2. cross compiler: musl.cc armv7l-linux-musleabihf-cross (GCC 11.2.1), from the
+#      musl-cc/musl.cc release on GitHub, or from musl.cc itself if that fails; either download is
+#      checked against the SHA512 musl.cc publishes;
 #   3. sysroot: Alpine v3.24 armv7 -dev packages from makedepends in Alpine's APKBUILD and their
 #      library dependencies, resolved against the APKINDEX files in APKINDEX_DIR, each .apk
 #      verified against its index entry (C: = Q1 + base64 sha1 of the control gzip member) and its
@@ -54,7 +55,9 @@ done
 PKGVER=4.3.1
 SRC_URL=https://github.com/Arkq/bluez-alsa/archive/v$PKGVER.tar.gz
 SRC_SHA512=db9ac0ce58c03062d65eab2a0ccaed3ddd23de6eda3572ac0d038557c6bb7f243a3551eebae70593c519bc4db070923b9997a6cc4e6546000a2279c56fe1f2e5
-TC_URL=https://musl.cc/armv7l-linux-musleabihf-cross.tgz
+# The same file from two places: GitHub first, musl.cc (not always reachable) if that fails.
+TC_URL=https://github.com/musl-cc/musl.cc/releases/download/v0.0.1/armv7l-linux-musleabihf-cross.tgz
+TC_URL_FALLBACK=https://musl.cc/armv7l-linux-musleabihf-cross.tgz
 TC_SHA512=1bb399a61da425faac521df9b8d303e60ad101f6c7827469e0b4bc685ce1f3dedc606ac7b1e8e34d79f762a3bfe3e8ab479a97e97d9f36fbd9fc5dc9d7ed6fd1
 UBU=http://archive.ubuntu.com/ubuntu/pool/main
 HOST_DEBS="
@@ -78,10 +81,18 @@ SYSROOT_PKGS="musl-dev fortify-headers alsa-lib-dev bluez-dev dbus-dev fdk-aac-d
 CHOST=armv7-alpine-linux-musleabihf
 CROSS=armv7l-linux-musleabihf
 
-fetch() { # url sha512 [name]
-	local f=$DL/${3:-${1##*/}}
+fetch() { # url sha512 [name [fallback-url]]
+	local f=$DL/${3:-${1##*/}} url ok=
 	if [ ! -f "$f" ]; then
-		curl -fsSL --retry 3 -o "$f.part" "$1"
+		for url in "$1" ${4:+"$4"}; do
+			# Give up on a server that does not answer, or goes silent, so the next one gets a turn.
+			if curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 -o "$f.part" "$url"; then
+				ok=1
+				break
+			fi
+			echo "download failed: $url" >&2
+		done
+		[ -n "$ok" ] || exit 1
 		mv "$f.part" "$f"
 	fi
 	echo "$2  $f" | sha512sum -c --quiet - || { echo "checksum mismatch: $f" >&2; exit 1; }
@@ -131,7 +142,7 @@ chmod +x "$HOST/wrap/pkg-config" "$HOST/wrap/rst2man"
 export PATH="$HOST/wrap:$HOST/usr/bin:$PATH"
 
 # 2. Cross compiler.
-fetch "$TC_URL" "$TC_SHA512"
+fetch "$TC_URL" "$TC_SHA512" "" "$TC_URL_FALLBACK"
 mkdir -p "$TC"
 tar -xzf "$DL/${TC_URL##*/}" -C "$TC" --strip-components=1
 export PATH="$TC/bin:$PATH"

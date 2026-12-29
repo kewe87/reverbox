@@ -7,7 +7,8 @@
 #
 # The releases' root filesystem and rescue image carry this build in place of Alpine's.
 #
-# The toolchain and sysroot steps are build-bluealsa.sh's (musl.cc cross GCC,
+# The toolchain and sysroot steps are build-bluealsa.sh's (musl.cc cross GCC, from the
+# musl-cc/musl.cc release on GitHub or else from musl.cc, SHA512 checked;
 # Alpine -dev packages verified against APKINDEX and their datahash).
 #
 # Environment: WORK (default ~/wpa-build), DL (WORK/dl), OUTDIR (default build/wpa_supplicant-radar in
@@ -57,17 +58,27 @@ PKGVER=2.11
 SRC_URL=https://w1.fi/releases/wpa_supplicant-$PKGVER.tar.gz
 # The sha512 in Alpine's APKBUILD (3.24-stable, main/wpa_supplicant).
 SRC_SHA512=9a0a3a9d6fa2235903c40aa57b5955f0c9dd1dccfd0e3825a3b6f92b3e32db8d464b3ea0aef3285ba3ee109e7b190560cedd744902e954f0003cdba543e277b2
-TC_URL=https://musl.cc/armv7l-linux-musleabihf-cross.tgz
+# The same file from two places: GitHub first, musl.cc (not always reachable) if that fails.
+TC_URL=https://github.com/musl-cc/musl.cc/releases/download/v0.0.1/armv7l-linux-musleabihf-cross.tgz
+TC_URL_FALLBACK=https://musl.cc/armv7l-linux-musleabihf-cross.tgz
 TC_SHA512=1bb399a61da425faac521df9b8d303e60ad101f6c7827469e0b4bc685ce1f3dedc606ac7b1e8e34d79f762a3bfe3e8ab479a97e97d9f36fbd9fc5dc9d7ed6fd1
 ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine/v3.24
 # Alpine's makedepends, plus musl-dev and fortify-headers from build-base.
 SYSROOT_PKGS="musl-dev fortify-headers linux-headers openssl-dev dbus-dev libnl3-dev pcsc-lite-dev"
 CROSS=armv7l-linux-musleabihf
 
-fetch() { # url sha512 [name]
-	local f=$DL/${3:-${1##*/}}
+fetch() { # url sha512 [name [fallback-url]]
+	local f=$DL/${3:-${1##*/}} url ok=
 	if [ ! -f "$f" ]; then
-		curl -fsSL --retry 3 -o "$f.part" "$1"
+		for url in "$1" ${4:+"$4"}; do
+			# Give up on a server that does not answer, or goes silent, so the next one gets a turn.
+			if curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 -o "$f.part" "$url"; then
+				ok=1
+				break
+			fi
+			echo "download failed: $url" >&2
+		done
+		[ -n "$ok" ] || exit 1
 		mv "$f.part" "$f"
 	fi
 	echo "$2  $f" | sha512sum -c --quiet - || { echo "checksum mismatch: $f" >&2; exit 1; }
@@ -95,7 +106,7 @@ chmod +x "$HOST/wrap/pkg-config"
 export PATH="$HOST/wrap:$PATH"
 
 # 2. Cross compiler.
-fetch "$TC_URL" "$TC_SHA512"
+fetch "$TC_URL" "$TC_SHA512" "" "$TC_URL_FALLBACK"
 mkdir -p "$TC"
 tar -xzf "$DL/${TC_URL##*/}" -C "$TC" --strip-components=1
 export PATH="$TC/bin:$PATH"
