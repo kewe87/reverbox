@@ -9,6 +9,7 @@ tools/testdata/** text eol=lf
 # NOTICE and LICENSE are copied into the images (usr/share/licenses/reverbox).
 NOTICE text eol=lf
 LICENSE text eol=lf
+*.cmd text eol=crlf
 *.ps1 text eol=crlf
 *.png binary
 *.tflite binary

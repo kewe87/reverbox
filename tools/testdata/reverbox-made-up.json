@@ -1,0 +1,10 @@
+{
+  "about": "Made-up values for tools/test_reverbox_programm.py. None of them opens anything.",
+  "password": "rescue-pass-4711",
+  "psk": "0123456789abcdef0123456789abcdef",
+  "api_key": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq=",
+  "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyOfTheProgramForTheTests000000000 reverbox",
+  "private_key_file": "a stand-in, not a key\n",
+  "log_line": "Password:   abc123 psk=deadbeef hunter22 G090LF1180123456 androidboot.serialno=XYZ1 ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA me@pc bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=",
+  "log_secrets": ["abc123", "deadbeef", "hunter22", "G090LF1180123456", "XYZ1", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="]
+}
