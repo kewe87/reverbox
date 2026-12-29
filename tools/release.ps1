@@ -25,6 +25,10 @@
 
   The release is tagged with its version, vYEAR.MONTH.COUNT, which the manifest carries too.
 
+  -Unsigned builds the files alone, without manifest.json and its signature, and needs no key: the GitHub
+  build (.github/workflows/build.yml). With SOURCE_DATE_EPOCH set, the daemon's build date and the times
+  in the archives are that one, so the same sources give the same files again.
+
   Nothing unit-specific is in any of them: no firmware, keys, Wi-Fi or Home Assistant identity, and no
   boot image (those are built per unit by the installer from the unit's own backup).
 
@@ -82,9 +86,12 @@ param(
     # their licenses want the source beside the binaries. Published as reverbox-third-party-sources.tar.gz.
     [string]$ThirdPartySources = '',
     # Build and sign everything into bin\release\<version>, publish nothing.
-    [switch]$DryRun
+    [switch]$DryRun,
+    # Build everything into bin\release\<version> without the signed manifest: no key, nothing published.
+    [switch]$Unsigned
 )
 $ErrorActionPreference = 'Stop'
+if ($Unsigned) { $DryRun = $true }
 if (-not $DryRun -and (-not $ThirdPartySources -or -not (Test-Path $ThirdPartySources))) {
     throw "no -ThirdPartySources archive: build it with tools/linux/reverbox-sources.py"
 }
@@ -107,7 +114,7 @@ $tag = $Version
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $out = Join-Path (Join-Path (Join-Path $root 'bin') 'release') $Version
 New-Item -ItemType Directory -Force $out | Out-Null
-if (-not $SignKey -or -not (Test-Path $SignKey)) { throw "no release signing key: set REVERBOX_SIGN_KEY or pass -SignKey" }
+if (-not $Unsigned -and (-not $SignKey -or -not (Test-Path $SignKey))) { throw "no release signing key: set REVERBOX_SIGN_KEY or pass -SignKey" }
 if (-not (Test-Path $KernelRadar61)) { throw "no Linux 6.1 kernel at ${KernelRadar61}: build it (tools/linux/build-kernel-61.sh) or pass -KernelRadar61" }
 # The kernel is GPL-2.0 (LibreEcho-Linux): it ships only with its complete source beside it.
 if (-not (Test-Path $KernelRadar61Source)) { throw "no Linux 6.1 kernel source at ${KernelRadar61Source}: build-kernel-61.sh --source-tarball writes it, or pass -KernelRadar61Source" }
@@ -171,7 +178,8 @@ if ($Techo5Commit) {
 if (git -C $Techo5 status --porcelain -- echod cmd tools/vendorwake) { throw "$Techo5 has uncommitted daemon or vendor-wake helper changes; commit them first" }
 if (git -C $root status --porcelain -- tools) { throw "this repository has uncommitted tool changes; commit them first" }
 $commit = (git -C $Techo5 rev-parse --short HEAD).Trim()
-$date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+$date = if ($env:SOURCE_DATE_EPOCH) { [DateTimeOffset]::FromUnixTimeSeconds([long]$env:SOURCE_DATE_EPOCH).UtcDateTime } else { (Get-Date).ToUniversalTime() }
+$date = $date.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
 $pkg = 'github.com/HuskerMinion/techo5/echod/internal/layout'
 $ldflags = "-s -w -X '$pkg.Version=$Version' -X '$pkg.GitCommit=$commit' -X '$pkg.BuildDate=$date'"
 # -X says nothing about a name the package does not have: every add-on would then be refused, and what a
@@ -304,7 +312,7 @@ if ($LASTEXITCODE -ne 0) { throw 'building the root filesystem failed' }
 # boots. Home Assistant compares it against what the manifest offers and shows an update whenever the
 # two differ, so a disagreement here becomes a card no install clears. Proved on the tarball that was
 # just built rather than on somebody's unit.
-$release = (& tar -xzOf $rootfs ./etc/techo5-release) -join ''
+$release = (& tar -xzOf $rootfs etc/techo5-release) -join ''
 if ($release -notmatch "reverbox $([regex]::Escape($Version)) ") { throw "the root filesystem says '$release', not $Version" }
 # AirPlay 2: build-rootfs.py adds its receiver and nqptp only when bin/ has both, so a worktree without them
 # copied in would ship the classic receiver alone.
@@ -326,25 +334,32 @@ Copy-Item -Force $KernelRadar618Config (Join-Path $out 'reverbox-kernel-618.conf
 $apks =Get-ChildItem (Join-Path (Join-Path $Inputs 'apks-dot') '*.apk')
 if (-not $apks) { throw "no rescue packages in $(Join-Path $Inputs 'apks-dot')" }
 Push-Location (Join-Path $Inputs 'apks-dot')
-tar -cf (Join-Path $out 'reverbox-rescue-apks.tar') ($apks | ForEach-Object { $_.Name })
+# With SOURCE_DATE_EPOCH (GNU tar, so not on Windows), no time, owner or order of this machine goes in.
+$fixed = @()
+if ($env:SOURCE_DATE_EPOCH -and $IsLinux) {
+    $fixed = '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mode=0644', "--mtime=@$env:SOURCE_DATE_EPOCH"
+}
+tar @fixed -cf (Join-Path $out 'reverbox-rescue-apks.tar') ($apks | ForEach-Object { $_.Name })
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'packing the rescue packages failed' }
 Pop-Location
 
-Write-Host "== signed manifest"
-Push-Location (Join-Path $Techo5 'echod')
-$from = "https://github.com/$repo/releases/download/$tag"
-& $Go run ./cmd/mkmanifest -version $Version -title $title -notes $Notes `
-    -release-url "https://github.com/$repo/releases/tag/$tag" -from $from `
-    -arm-dot (Join-Path $out 'reverbox-echod-arm') -rootfs-arm-dot $rootfs `
-    -expires $ManifestExpires `
-    -asset (Join-Path $out 'reverbox-kernel-618.zImage-dtb') `
-    -asset (Join-Path $out 'reverbox-kernel-61.zImage-dtb') `
-    -asset (Join-Path $out 'reverbox-rescue-apks.tar') `
-    -asset (Join-Path $out 'reverbox-rescue-arm') `
-    -out (Join-Path $out 'manifest.json') -sign-key $SignKey
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'mkmanifest failed' }
-Pop-Location
-Get-Content (Join-Path $out 'manifest.json')
+if (-not $Unsigned) {
+    Write-Host "== signed manifest"
+    Push-Location (Join-Path $Techo5 'echod')
+    $from = "https://github.com/$repo/releases/download/$tag"
+    & $Go run ./cmd/mkmanifest -version $Version -title $title -notes $Notes `
+        -release-url "https://github.com/$repo/releases/tag/$tag" -from $from `
+        -arm-dot (Join-Path $out 'reverbox-echod-arm') -rootfs-arm-dot $rootfs `
+        -expires $ManifestExpires `
+        -asset (Join-Path $out 'reverbox-kernel-618.zImage-dtb') `
+        -asset (Join-Path $out 'reverbox-kernel-61.zImage-dtb') `
+        -asset (Join-Path $out 'reverbox-rescue-apks.tar') `
+        -asset (Join-Path $out 'reverbox-rescue-arm') `
+        -out (Join-Path $out 'manifest.json') -sign-key $SignKey
+    if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'mkmanifest failed' }
+    Pop-Location
+    Get-Content (Join-Path $out 'manifest.json')
+}
 
 $names = 'reverbox-echod-arm', "reverbox-rootfs-$Version.tar.gz", 'manifest.json', 'manifest.json.sig', 'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
     'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz', 'reverbox-rescue-apks.tar',
@@ -353,6 +368,7 @@ if ($ThirdPartySources) {
     Copy-Item $ThirdPartySources (Join-Path $out 'reverbox-third-party-sources.tar.gz') -Force
     $names += 'reverbox-third-party-sources.tar.gz'
 }
+if ($Unsigned) { $names = $names | Where-Object { $_ -notlike 'manifest.json*' } }
 # SHA256SUMS: for checking a download by hand. The installer checks the kernel and the rescue packages
 # against the signed manifest instead, which names them all: nothing signs this file, so it is no
 # check against whoever served the files it describes.
