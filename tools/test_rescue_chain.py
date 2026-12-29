@@ -14,6 +14,7 @@ write to p12). TECHO5_SIM_JOBS is how many starts run at once. tools/rescue_test
 """
 import concurrent.futures
 import hashlib
+import importlib.util
 import os
 import re
 import shutil
@@ -563,6 +564,176 @@ class RescueNow(Case):
                 self.assertEqual(r.outcome, 'ended')
                 self.assertIn('nothing was changed', r.said)
                 self.assertEqual((f.digest(), r.writes), (before, 0))
+
+
+class FreshInstallWithLinux618(Case):
+    """A first install that puts Linux 6.18 on in the same run (tools/install.py): the rescue system is written but not
+    tested yet, and 6.18 goes into p12 on trial over the 6.1 image. init counts on the rescue system for as long as
+    that trial lasts and its test is still to come, so a 6.18 that does not come up gives way to 6.1 again."""
+    PATHS = {'misc': '/dev/mmcblk0p8', 'store': '/store/techo5'}
+    OLD, TWRP = sim.image(b'OK'), sim.image(b'TWRP')
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('install', os.path.join(sim.HERE, 'install.py'))
+        cls.tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.tool)
+
+    def twrp(self, new):
+        """A unit in TWRP before its first install, with both boot images pushed."""
+        return self.flash(p11=FIREOS, p12=self.TWRP, fixed=False, message=b'',
+                          store={'linux.img': self.OLD, 'linux-next.img': new})
+
+    def rescue(self, kernel=b'RESCUE'):
+        return self.tool.install_rescue.tagged(sim.image(kernel, sim.MARK))
+
+    def step_5(self):
+        where = '/dev/mmcblk0p8', '/dev/mmcblk0p11', '/store/techo5'
+        return '\n'.join(('said=$(%s); echo "$said"' % self.tool.rescue_clear(*where),
+                          'rm -f /store/techo5/boot-trial',
+                          'dd if=/store/techo5/linux.img of=/dev/mmcblk0p12 bs=1048576 2>/dev/null; sync',
+                          self.tool.rescue_hold(*where)))
+
+    def rest(self, f, new, rescue):
+        """Everything the installer writes after step 5, each step fed as it is over adb."""
+        with open(os.path.join(f.path, 'p11'), 'rb') as p11:
+            was = hashlib.sha256(p11.read()).hexdigest()
+        steps, feed = self.tool.rescue_steps(len(rescue), hashlib.sha256(rescue).hexdigest(), was,
+                                             rescue[576:608].hex(), p11='/dev/mmcblk0p11', **self.PATHS)
+        feed.update(image=rescue, password=b'made-up-password\n')
+        steps += self.tool.trial_steps(hashlib.sha256(new).hexdigest(), len(new), len(self.OLD),
+                                       p12='/dev/mmcblk0p12', **self.PATHS)
+        lines = []
+        for _, command, fed in steps:
+            if fed:
+                sim.write(os.path.join(f.path, 'fs15', fed), feed[fed])
+            lines.append('( %s\n) < %s || exit 1' % (command, '/store/' + fed if fed else '/dev/null'))
+        lines.append("printf 'TECHO5-TRIES 0 installed\\n' | dd of=/dev/mmcblk0p8 bs=512 seek=14 count=1 2>/dev/null; sync")
+        return '\n'.join(lines)
+
+    def installed(self, new, rescue=None):
+        rescue = rescue or self.rescue()
+        f = self.twrp(new)
+        self.machine().run(f, 'init', command=self.step_5())
+        run = self.machine().run(f, 'init', command=self.rest(f, new, rescue))
+        self.assertIn('p11 holds', run.said)
+        self.assertEqual((self.p12(f), f.message()), (new, 'boot-recovery'), run.said)
+        self.assertEqual(f.store('boot-trial'), hashlib.sha256(new).hexdigest() + '\n')
+        self.assertEqual(f.store('rescue-probe').split()[0], 'pending')
+        return f
+
+    def p12(self, f):
+        with open(os.path.join(f.path, 'p12'), 'rb') as p:
+            return p.read()
+
+    def old_init(self):
+        """init as it was before a trial counted like a passed test."""
+        with open(os.path.join(sim.LINUX, 'init'), encoding='utf-8') as s:
+            init = s.read()
+        old, n = re.subn(r'\[ -e /store/techo5/rescue-fixed \] \|\|\n\t\t\{ [^\n]*\n\t(?=fixed=)',
+                         '[ -e /store/techo5/rescue-fixed ]\n\t', init)
+        self.assertEqual(n, 1)
+        return {'init': old}
+
+    def test_a_6_18_that_comes_up_is_kept_and_the_rescue_system_tested(self):
+        new = sim.image(b'OK new')
+        f = self.installed(new)
+        # 6.18, the test restart, the rescue system going back, 6.18 again.
+        self.assertEqual(self.settle(f, 'up', 3), ['reboot', 'reboot', 'up'])
+        self.assertEqual(self.p12(f), new)
+        self.assertIsNotNone(f.store('rescue-fixed'))
+        self.assertEqual((f.store('boot-trial'), f.store('rescue-probe'), f.message()), (None, None, 'boot-recovery'))
+
+    def test_a_6_18_that_does_not_come_up_gives_6_1_back(self):
+        for kernel in (b'HANG', b'PANIC', b'NOWIFI', b'DIE 8', b'DIE 70', b'STALL 70', b'NOSTORE'):
+            with self.subTest(kernel=kernel):
+                f = self.installed(sim.image(kernel))
+                path = self.settle(f, 'up', 14)
+                self.assertEqual(self.p12(f), self.OLD, path)
+                self.assertIsNone(f.store('boot-trial'), path)
+                self.assertIsNotNone(f.store('rescue-fixed'), path)
+
+    def test_counter_check_without_the_change_in_init_it_stays_on_6_18(self):
+        old = self.old_init()
+        for kernel in (b'NOWIFI', b'DIE 70'):
+            with self.subTest(kernel=kernel):
+                new = sim.image(kernel)
+                f = self.installed(new)
+                sim.Machine(self.tmp, scripts=old).settle(f)
+                self.assertEqual(self.p12(f), new)
+
+    def test_the_power_goes_while_it_is_installed(self):
+        # Between any two writes, so also between the rescue system's test being asked for and the trial being named,
+        # and in the middle of p11 and p12.
+        for kernel in (b'OK new', b'NOWIFI'):
+            with self.subTest(kernel=kernel):
+                new, rescue = sim.image(kernel), self.rescue()
+                f = self.twrp(new)
+                self.machine().run(f, 'init', command=self.step_5())
+                between = halves = 0
+                for what, left in self.machine().command_cuts(f, self.rest(f, new, rescue), self.pool):
+                    if not isinstance(what, str):
+                        continue
+                    halves += self.p12(left) not in (self.OLD, new)
+                    between += left.store('rescue-probe') is not None and left.store('boot-trial') is None
+                    # Before the message is first asked for it is empty, as TWRP left it: Fire OS, still whole in
+                    # boot_b then, as before this change.
+                    wanted = 'fireos' if left.message() == '' else 'up'
+                    if wanted == 'fireos':
+                        self.assertRegex(what, '^(before|after) write 1:|^before write 2:')
+                    end, path = sim.Machine(self.tmp).settle(left)
+                    self.assertEqual(end, wanted, (what, path))
+                    self.assertLessEqual(len(path), 14, (what, path))
+                    self.assertIn(self.p12(left), (self.OLD, new) if kernel == b'OK new' else (self.OLD,), (what, path))
+                self.assertGreater(between, 0, 'never cut between the test being asked for and the trial being named')
+                self.assertGreater(halves, 0, 'the power never went while p12 was written')
+
+    def test_a_rescue_system_that_does_not_start_makes_no_endless_restarts(self):
+        broken = self.rescue(b'HANG')
+        for kernel in (b'NOWIFI', b'DIE 70'):
+            with self.subTest(kernel=kernel):
+                f = self.installed(sim.image(kernel), rescue=broken)
+                m = self.machine()
+                ends = [m.power_on(f)[0] for _ in range(3)]
+                # It stays dark there until the plug is pulled; nothing restarts by itself after that.
+                self.assertEqual(ends[-2:], ['hang', 'hang'], ends)
+                # The button leads to p12 again. A system that runs ends in p12's own rescue, which stays.
+                if kernel == b'NOWIFI':
+                    button = []
+                    while len(button) < 8 and 'p12 rescue' not in button:
+                        button.append(m.power_on(f, vol_up=True)[0])
+                    self.assertEqual(button[-1], 'p12 rescue', (ends, button))
+                    self.assertEqual([m.power_on(f)[0], m.power_on(f)[0]], ['p12 rescue', 'p12 rescue'], button)
+                else:
+                    # A kernel that always dies on the way reaches no rescue of its own; the bootloader's fastboot is
+                    # what is left, as it was before this change, where it restarted by itself for ever.
+                    again = self.installed(sim.image(b'DIE 70'), rescue=broken)
+                    self.assertEqual(sim.Machine(self.tmp, scripts=self.old_init()).settle(again)[0], 'loop')
+
+    def test_a_good_6_18_over_a_rescue_system_that_does_not_start(self):
+        new = sim.image(b'OK new')
+        f = self.installed(new, rescue=self.rescue(b'HANG'))
+        m = self.machine()
+        self.assertEqual([m.power_on(f)[0], m.power_on(f)[0]], ['reboot', 'hang'])
+        # One start with the button, and from there on it starts by itself and does not count on boot_b.
+        self.assertEqual(m.power_on(f, vol_up=True)[0], 'up')
+        self.assertEqual(m.power_on(f)[0], 'up')
+        self.assertEqual(self.p12(f), new)
+        self.assertIsNone(f.store('rescue-fixed'))
+        self.assertEqual(f.store('rescue-probe').split()[0], 'failed')
+
+    def test_what_init_writes_on_an_updated_unit_is_unchanged(self):
+        # A unit that counts on its rescue system, as update-boot.py and reinstalls leave it, and one without one:
+        # with no trial, with a trial, and with the test still to come.
+        old = self.old_init()
+        stores = {'none': {}, 'trial': trial(b'OK'), 'test to come': {'rescue-probe': 'pending 00\n'}}
+        for fixed in (True, False):
+            for what, store in stores.items():
+                with self.subTest(fixed=fixed, store=what):
+                    kw = {'fixed': fixed, 'store': store, 'p11': None if fixed else FIREOS}
+                    before = self.machine(scripts=old).run(self.flash(**kw), 'init')
+                    after = self.machine().run(self.flash(**kw), 'init')
+                    self.assertEqual((after.outcome, after.log), (before.outcome, before.log))
 
 
 class CounterCheck(Case):

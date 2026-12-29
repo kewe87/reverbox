@@ -267,6 +267,7 @@ class FirstStart(unittest.TestCase):
             release.return_value.rootfs = made(os.path.join(d, 'rootfs'))
             release.return_value.kernel_for.side_effect = \
                 lambda board: made(os.path.join(d, 'kernel-61'))
+            release.return_value.kernel_618_for.return_value = None
             over_network = mock.Mock()
             argv = ['install.py', '--backups', os.path.join(d, 'backups'), '--work', os.path.join(d, 'work')]
             flags = ['--kernel', made(os.path.join(d, 'own-kernel'))] if own_kernel else []
@@ -404,6 +405,7 @@ class Radar:
         self.pushed, self.steps, self.commands, self.rebooted = {}, [], [], False
         self.staged = b''  # the image on its way into boot_b
         self.mode, self.free = mode, free
+        self.half = False  # True: the recovery partition holds no whole image after a write that failed
 
     def state(self):
         return self.mode
@@ -474,6 +476,8 @@ class Radar:
             return '4'
         if 'TECHO5-RESCUE-1)' in command:  # rescue_clear
             return 'rescue system' if self.p11[48:63] == MARK and self.armed else ''
+        if 'busybox head -c ' in command and command.endswith('sha256sum') and '/by-name/recovery' in command:  # p12
+            return hashlib.sha256(b'half' if self.half else self.pushed['/cache/techo5/linux.img']).hexdigest() + '  -'
         if 'of=/dev/block/platform/bootdevice/by-name/recovery' in command:
             return md5_of(self.pushed['/cache/techo5/linux.img']) + '  -'
         if command.startswith('sh ') and 'slot.sh' in command:
@@ -566,7 +570,7 @@ class Flow(unittest.TestCase):
             f.write(data)
         return path
 
-    def release(self, rescue_files=True):
+    def release(self, rescue_files=True, linux618=False):
         rootfs = os.path.join(self.d, 'rootfs.tar.gz')
         boot = b'rescue_probe() { [ -e $S/rescue-probe ]; }\n'
         with tarfile.open(rootfs, 'w:gz') as t:
@@ -578,6 +582,8 @@ class Flow(unittest.TestCase):
         r.version, r.rootfs, r.wpa_supplicant = 'v0.1.0', rootfs, None
         r.busybox = self.made('busybox.static', b'busybox')
         r.kernel_for.side_effect = lambda board: self.made('kernel-61', b'k')
+        r.kernel_618_for.side_effect = lambda board: self.made('kernel-618', b'k') if linux618 else None
+        r.rel.signed.return_value = linux618
         r.rescue_files.return_value = (self.made('rescue-kernel', b'k'), self.made('rescue-program', b'p')) \
             if rescue_files else None
         return rel
@@ -603,7 +609,7 @@ class Flow(unittest.TestCase):
         return ('--kernel', self.made('own-kernel', b'k'))
 
     def run_install(self, unit, *flags, answers=ANSWERS, person=True, story=PASSES, rel=None, kernel_check=None,
-                    folders=True):
+                    folders=True, is_618=None):
         """Runs main(). Returns what it printed, the questions and their answers among it. self.built gets the header
         image and the kernel each rescue image was built from. kernel_check: in place of the stand-in for
         build_rescue.check_kernel. folders: False leaves --backups and --work to the environment."""
@@ -648,8 +654,11 @@ class Flow(unittest.TestCase):
             mock.patch.object(install, 'kernel_board', return_value='radar'),
             mock.patch.object(install, 'kernel_is_61',
                               lambda kernel, board: '-61' in os.path.basename(kernel)),
+            mock.patch.object(install, 'kernel_is_618',
+                              is_618 or (lambda kernel, board: os.path.basename(kernel) == 'kernel-618')),
             mock.patch.object(install, 'build_boot_image',
-                              lambda donor, image, *_, **kw: self.made(image, b'ANDROID!linux')),
+                              lambda donor, image, *_, **kw: self.made(
+                                  image, b'ANDROID!linux' + (b' 6.18' if image.endswith('-618.img') else b''))),
             mock.patch.object(install, 'check_serial_access'),
             mock.patch.object(install, 'Console', self.console(story)),
             mock.patch.object(install, 'api_port_open', story.port),
@@ -853,10 +862,76 @@ class Flow(unittest.TestCase):
                 self.assertIn(why, said)
                 self.assert_nothing_written(unit, said)
 
-    def test_linux_6_18_is_not_installed_here(self):
+    def step_at(self, unit, part):
+        return next(i for i, s in enumerate(unit.steps) if part in s)
+
+    def test_linux_6_18_goes_on_in_the_same_run(self):
+        for flags in ((), ('--for-someone-else',)):
+            with self.subTest(flags):
+                unit = Radar()
+                said = self.run_install(unit, *flags, rel=self.release(linux618=True))
+                self.assertNotIn('exit ', said)
+                self.assertEqual(unit.pushed['/cache/techo5/linux.img'], b'ANDROID!linux')
+                self.assertEqual(unit.pushed['/cache/techo5/linux-next.img'], b'ANDROID!linux 6.18')
+                # Rescue Mode first; then the way back is kept, the trial named, and only then the partition written.
+                order = [self.step_at(unit, part) for part in (
+                    'of=/dev/block/mmcblk0p11', 'cat $S/linux.img > $S/linux-prev.img.new', 'boot-trial.new',
+                    'dd if=$S/linux-next.img of=/dev/block/platform/bootdevice/by-name/recovery')]
+                self.assertEqual(order, sorted(order))
+                self.assertIn('echo %s > ' % hashlib.sha256(b'ANDROID!linux 6.18').hexdigest(),
+                              unit.steps[order[2]])
+                self.assertIn('Linux 6.18, on trial', said)
+                self.assertNotIn('The Echo runs Linux 6.1 now', said)
+                self.assertTrue(unit.rebooted)
+
+    def test_linux_61_stays_6_1(self):
         unit = Radar()
-        with mock.patch.object(install, 'kernel_is_618', return_value=True):
-            said = self.run_install(unit, *self.own_kernel())
+        said = self.run_install(unit, '--linux-61', rel=self.release(linux618=True))
+        self.assertNotIn('/cache/techo5/linux-next.img', unit.pushed)
+        self.assertFalse([s for s in unit.steps if 'boot-trial' in s])
+        self.assertIn('The Echo runs Linux 6.1 now. For Linux 6.18', said)
+
+    def test_no_6_18_without_rescue_mode(self):
+        unit = Radar(broken='of=/dev/block/mmcblk0p11')
+        said = self.run_install(unit, rel=self.release(linux618=True))
+        self.assertNotIn('/cache/techo5/linux-next.img', unit.pushed)
+        self.assertIn('is installed and runs on Linux 6.1', said)
+        self.assertNotIn('on trial', said)
+
+    def test_a_6_18_write_that_fails_leaves_6_1(self):
+        unit = Radar(broken='of=/dev/block/platform/bootdevice/by-name/recovery')
+        said = self.run_install(unit, rel=self.release(linux618=True))
+        self.assertIn('Linux 6.18 was not written', said)
+        self.assertIn('The Echo runs Linux 6.1 now', said)
+        self.assertTrue(unit.rebooted)
+        self.assertTrue([c for c in unit.commands if c.startswith('rm -f ') and 'boot-trial' in c
+                         and 'linux-next.img' in c])
+
+    def test_and_one_that_leaves_no_whole_image_stops_before_the_restart(self):
+        unit = Radar(broken='of=/dev/block/platform/bootdevice/by-name/recovery')
+        unit.half = True
+        said = self.run_install(unit, rel=self.release(linux618=True))
+        self.assertIn('holds no whole image', said)
+        self.assertIn('exit ', said)
+        self.assertFalse(unit.rebooted)
+
+    def test_a_6_18_kernel_that_is_none_writes_nothing(self):
+        unit = Radar()
+        said = self.run_install(unit, rel=self.release(linux618=True), is_618=lambda kernel, board: False)
+        self.assertIn('is not a Linux 6.18 kernel', said)
+        self.assertEqual((unit.steps, unit.rebooted), ([], False))
+        self.assertNotIn('/cache/techo5/linux.img', unit.pushed)
+
+    def test_dry_run_names_6_18_and_writes_nothing(self):
+        unit = Radar()
+        said = self.run_install(unit, '--dry-run', rel=self.release(linux618=True))
+        self.assertIn('6.18 would be written on trial', said)
+        self.assertEqual((unit.steps, unit.rebooted), ([], False))
+        self.assertNotIn('/cache/techo5/linux-next.img', unit.pushed)
+
+    def test_linux_6_18_of_ones_own_is_not_installed_here(self):
+        unit = Radar()
+        said = self.run_install(unit, *self.own_kernel(), is_618=lambda kernel, board: True)
         self.assertIn('tools/update-boot.py', said)
         self.assertIn('exit ', said)
         self.assertEqual((unit.steps, unit.rebooted), ([], False))
@@ -867,7 +942,7 @@ class Flow(unittest.TestCase):
         self.assertIn('--serial %s --release v0.1.0 --for-someone-else --backups ' % SERIAL, said)
 
     def test_the_end_says_how_to_get_linux_6_18(self):
-        said = self.run_install(Radar())
+        said = self.run_install(Radar(), '--linux-61', rel=self.release(linux618=True))
         self.assertIn('The Echo runs Linux 6.1 now. For Linux 6.18', said)
         self.assertRegex(said, r'update-boot\.py"? --serial %s --address 10\.0\.0\.7|update-boot\.py"? --serial %s --address'
                          % (SERIAL, SERIAL))

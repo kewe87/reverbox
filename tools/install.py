@@ -23,8 +23,9 @@ built from it and the unit's own recovery backup. What it does, stopping at the 
   3. gets the release and builds this unit's boot image
   4. keeps the unit's Home Assistant identity if it has one (EchoLocal's name and key), or makes one
   5. writes the boot image to the recovery partition and reads it back
-  6. unpacks the root filesystem into slot a of the store on the cache partition
-  7. arms the Linux boot, reboots, and looks for the unit on the network (the Linux 6.1 kernel has no USB
+  6. unpacks the root filesystem into slot a of the store on the cache partition, sets Rescue Mode up, and
+     writes the Linux 6.18 image on trial (the Linux 6.1 one stays as the way back)
+  7. arms the Linux boot, reboots, and looks for the unit on the network (the release's kernels have no USB
      console; with a kernel of your own that has one, it waits there for a healthy boot)
 
 Rescue Mode (docs/rescue.md) is part of every install, set up without asking: a second small system in boot_b that
@@ -33,7 +34,8 @@ by itself after its first good start and counts on it only when that passed. Whe
 says why and stops before anything is written; where it fails after that, the install is finished and reported as
 incomplete, with the command that finishes it. Fire OS no longer starts while it is there.
 
-This installs Linux 6.1. tools/update-boot.py then moves a unit to the release's Linux 6.18.
+The Echo gets the release's Linux 6.18; Rescue Mode runs Linux 6.1. --linux-61 puts Linux 6.1 on the Echo too. A
+release from before Linux 6.18 has 6.1 alone.
 
 Prerequisites on the unit: unlocked (amonet), Fire OS 6 in its system slots, and in TWRP (from Fire OS with adb
 as root: adb reboot recovery). Step by step from a stock Echo:
@@ -476,13 +478,14 @@ def rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store):
     return plan
 
 
-def room_for_rescue(adb, stage, store, image, recovery):
+def room_for_rescue(adb, stage, store, image, recovery, more=()):
     """Stops when the store would not have the 40 MB rescue_install needs once the boot image and the TWRP copy are in
-    it; what an earlier install left there is written over, so it counts as free."""
+    it, and whatever more names (the images of a Linux 6.18 trial); what an earlier install left there is written
+    over, so it counts as free."""
     free = adb.sh('df -k %s | %s/busybox awk \'END { print $(NF-2) }\'' % (os.path.dirname(store), stage))
-    old = adb.sh('cd %s 2>/dev/null && %s/busybox du -k linux.img twrp.img 2>/dev/null | %s/busybox awk '
+    old = adb.sh('cd %s 2>/dev/null && %s/busybox du -k linux.img linux-prev.img linux-next.img twrp.img 2>/dev/null | %s/busybox awk '
                  '\'{ s += $1 } END { print s + 0 }\'' % (store, stage, stage))
-    need = 40 * 1024 + (os.path.getsize(image) + os.path.getsize(recovery)) // 1024
+    need = 40 * 1024 + sum(os.path.getsize(f) for f in (image, recovery) + tuple(more)) // 1024
     if not free.isdigit() or int(free) + (int(old) if old.isdigit() else 0) < need:
         fail('the Echo has %s KB free, and this needs %d KB' % (free or 'an unknown number of', need))
 
@@ -506,6 +509,62 @@ def password_step():
     return ("keep the rescue network's password on the Echo, for root alone",
             'umask 077; mkdir -p %s && f=%s && cat > $f.new && mv -f $f.new $f && sync' % (os.path.dirname(f), f),
             'password')
+
+
+def trial_steps(want, size, old_size, p12, misc=P_MISC, store=STORE):
+    """Every write that puts Linux 6.18 into p12 on trial in TWRP, once Rescue Mode is written, in order, as
+    rescue_steps gives them. p12 holds the Linux 6.1 image, which linux.img in the store is too; linux-next.img there
+    is the 6.18 one (want: its sha256). 6.1 is kept as the last good image (linux-prev.img) and 6.18 named as on trial
+    before p12 is touched: where it does not come up, the rescue system puts 6.1 back. A write that does not read back
+    is undone here."""
+    v = {'w': want, 'n': size, 'o': old_size, 'p': p12, 'm': misc, 's': store}
+    back = ('keep the Linux 6.1 image as the way back',
+            'S=%(s)s; cat $S/linux.img > $S/linux-prev.img.new && sync && '
+            '[ "$(sha256sum < $S/linux-prev.img.new)" = "$(sha256sum < $S/linux.img)" ] && '
+            'mv -f $S/linux-prev.img.new $S/linux-prev.img && sync || '
+            '{ rm -f $S/linux-prev.img.new; echo "the way back could not be kept; p12 was not touched"; exit 1; }' % v,
+            None)
+    arrived = ('check the Linux 6.18 image on the Echo',
+               '[ "$(sha256sum < %(s)s/linux-next.img | cut -d" " -f1)" = %(w)s ] || '
+               '{ echo "it did not arrive whole; p12 was not touched"; exit 1; }' % v, None)
+    named = ('name the new image as on trial',
+             'echo %(w)s > %(s)s/boot-trial.new && mv -f %(s)s/boot-trial.new %(s)s/boot-trial && sync && '
+             "printf 'TECHO5-RETURN 0 on trial\\n' | dd of=%(m)s bs=512 seek=15 count=1 2>/dev/null; sync" % v, None)
+    write = ('write Linux 6.18 into the recovery partition',
+             'S=%(s)s; dd if=$S/linux-next.img of=%(p)s bs=1048576 2>/dev/null; sync; '
+             'echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; '
+             'got=$(head -c %(n)d %(p)s | sha256sum | cut -d" " -f1); [ "$got" = %(w)s ] || { '
+             'dd if=$S/linux-prev.img of=%(p)s bs=1048576 2>/dev/null; sync; '
+             '[ "$(head -c %(o)d %(p)s | sha256sum)" = "$(sha256sum < $S/linux-prev.img)" ] || '
+             '{ echo "read back wrong, and Linux 6.1 could not be put back"; exit 1; }; '
+             'rm -f $S/boot-trial; sync; echo "read back wrong; Linux 6.1 is back"; exit 1; }' % v, None)
+    tidy = ('tidy the store up', 'rm -f %(s)s/linux-next.img; sync' % v, None)
+    return [back, arrived, named, write, tidy]
+
+
+def put_on_trial(a, adb, new, old, stage, store, p12):
+    """Writes the Linux 6.18 image new where the 6.1 image old is, on trial (trial_steps). True once it is in p12;
+    False when it could not be written and p12 holds 6.1 as before. Stops the run when p12 holds neither."""
+    note('writing Linux 6.18 and checking it; Linux 6.1 stays on the Echo as the way back')
+    with open(new, 'rb') as f:
+        data = f.read()
+    with open(old, 'rb') as f:
+        before = f.read()
+    try:
+        adb.push(new, store + '/linux-next.img')
+        with tempfile.TemporaryDirectory(dir=a.work) as work:
+            steps = trial_steps(hashlib.sha256(data).hexdigest(), len(data), len(before), p12, store=store)
+            run_in_twrp(adb, stage, work, steps, {})
+    except (Fail, OSError) as e:
+        why = str(e).rstrip('.')
+        holds = adb.sh('%s/busybox head -c %d %s | %s/busybox sha256sum' % (stage, len(before), p12, stage))
+        if holds.split(' ')[0] != hashlib.sha256(before).hexdigest():
+            fail('Linux 6.18 could not be written (%s), and the recovery partition holds no whole image now. Keep the '
+                 'power and the cable connected and run the installer again.' % why)
+        adb.sh('rm -f %s/linux-next.img %s/boot-trial' % (store, store))
+        note('Linux 6.18 was not written (%s); Reverbox starts on Linux 6.1' % why)
+        return False
+    return True
 
 
 def run_in_twrp(adb, stage, work, steps, feed):
@@ -700,6 +759,8 @@ def try_again(a):
         args += ['--release', typed(a.release)]
     if a.for_someone_else:
         args.append('--for-someone-else')
+    if a.linux_61:
+        args.append('--linux-61')
     return ('To try again, get back to TWRP (docs/details.md, "Going back") and run the installer again:\n    %s'
             % tool_command(a, 'install.py', args))
 
@@ -718,7 +779,8 @@ def how_to_finish(a, address):
             '    %s\n(the second sets Rescue Mode up, tests it, and then moves the Echo to Linux 6.18).'
             % (tool_command(a, 'install.py', ['--serial', a.serial] + (
                 ['--release', typed(a.release)] if a.release != 'latest' else []) + (
-                ['--for-someone-else'] if a.for_someone_else else [])), update_command(a, address)))
+                ['--for-someone-else'] if a.for_someone_else else []) + (['--linux-61'] if a.linux_61 else [])),
+               update_command(a, address)))
 
 
 def rescue_report(a, rescue, unit, address, seen=None, host=''):
@@ -792,7 +854,8 @@ def how_to_add(a, shown, key_file):
         print("Home Assistant will discover '%s' as an ESPHome device. When it asks for the encryption key, paste:\n\n    %s\n\n(also saved in %s)\n" % (shown + (key_file,)))
 
 
-# How long an install on the Linux 6.1 kernel looks for the unit on the network, after giving it time to go down.
+# How long an install on a kernel without USB console looks for the unit on the network, after giving it time to go
+# down.
 NET_SETTLE, NET_WAIT = 20, 4 * 60
 
 
@@ -815,10 +878,10 @@ def wait_on_network(ip, shown):
 
 
 def finish_without_console(a, ip, shown, key_file, rescue=None, unit=None):
-    """The end of an install on the Linux 6.1 kernel, which has no USB console to ask how the start went: all that
+    """The end of an install on a release kernel, which has no USB console to ask how the start went: all that
     can be seen from here is whether the unit answers on the network, and, with Rescue Mode to be tested, the rescue
     system on USB while it runs (watch_test)."""
-    note('Linux 6.1 has no USB console, so the start cannot be watched over USB: the unit now comes up on Wi-Fi')
+    note('this kernel has no USB console, so the start cannot be watched over USB: the unit now comes up on Wi-Fi')
     seen = None
     if rescue and rescue['state'] == 'test' and not a.for_someone_else:
         seen, address = watch_test(Console(a.serial, CONSOLE_DOT), rescue['id'], ip, shown)
@@ -974,8 +1037,8 @@ def main():
     ap.add_argument('--release', default='latest', help="a release tag (vX.Y.Z), or latest")
     ap.add_argument('--kernel', help="a kernel you built (tools/linux/build-kernel-61.sh) instead of the release's")
     ap.add_argument('--no-bluetooth-kernel', action='store_true', help="keep the unit's own kernel, which has no Bluetooth")
-    ap.add_argument('--linux-61', action='store_true', help="the release's Linux 6.1 kernel, which every unit "
-                    "gets anyway")
+    ap.add_argument('--linux-61', action='store_true', help="stay on the release's Linux 6.1 kernel instead of "
+                    "Linux 6.18")
     ap.add_argument('--rootfs', help="a root filesystem you built (tools/linux/build-rootfs.py) instead of the release's")
     ap.add_argument('--wake-words', default='okay_nabu,hey_jarvis,hey_mycroft,alexa,' + ','.join(EXTRA_MODELS), help='models for a unit that has none')
     ap.add_argument('--ssh-key', help='an SSH public key allowed to log in as root once SSH is switched on')
@@ -1193,8 +1256,15 @@ def main():
         if f and not os.path.exists(f):
             fail('no file at %s' % f)
     if kernel and kernel_is_618(kernel, board):
-        fail('this installs Linux 6.1; Linux 6.18 goes on afterwards with tools/update-boot.py, once the Echo counts '
-             'on its Rescue Mode. Nothing was written')
+        fail('Linux 6.18 is installed from the release only; one of your own goes on afterwards with '
+             'tools/update-boot.py, once the Echo counts on its Rescue Mode. Nothing was written')
+    # Linux 6.18 goes on in the same run, on trial. 6.1 is built all the same: Rescue Mode runs it, and it is the
+    # way back should 6.18 not come up. A release from before Linux 6.18 has 6.1 alone.
+    kernel618 = None
+    if not (a.linux_61 or a.kernel or a.no_bluetooth_kernel):
+        kernel618 = rel.kernel_618_for(board)
+        if kernel618 and not (kernel_board(kernel618) == board and kernel_is_618(kernel618, board)):
+            fail('%s is not a Linux 6.18 kernel for this %s; nothing was written' % (kernel618, board))
     # The release's 6.1 kernel or one of one's own: it decides how the first start is looked at (step 7).
     on_61 = bool(kernel) and kernel_is_61(kernel, board)
     note('kernel: %s' % ('%s (%s)' % (os.path.basename(kernel), 'Linux 6.1' if on_61 else 'not 6.1')
@@ -1202,12 +1272,18 @@ def main():
     image = os.path.join(unit, 'reverbox-linux.img')
     build_boot_image(recovery, image, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel,
                      wpa_supplicant=rel.wpa_supplicant)
+    image618 = None
+    if kernel618:
+        image618 = os.path.join(unit, 'reverbox-linux-618.img')
+        build_boot_image(recovery, image618, rel.alpine, rel.busybox, rel.wmtup, rel.apks, kernel618,
+                         wpa_supplicant=rel.wpa_supplicant)
+        note('with Linux 6.18: %d bytes' % os.path.getsize(image618))
     note('boot image %d bytes, root filesystem %d bytes' % (os.path.getsize(image), os.path.getsize(rootfs)))
     # Everything Rescue Mode needs is made and checked here, before the first write: without it nothing is installed.
     try:
         rescue = rescue_prepare(a, adb, offer, rel, rootfs, unit, stage, store)
         if rescue['action'] == 'write':
-            room_for_rescue(adb, stage, store, image, recovery)
+            room_for_rescue(adb, stage, store, image, recovery, (image, image618) if image618 else ())
     except (Fail, OSError) as e:
         fail('Rescue Mode is part of every install, and it cannot be set up: %s. Nothing was written to the Echo.'
              % str(e).rstrip('.'))
@@ -1290,6 +1366,8 @@ def main():
     if a.dry_run:
         print('\nDry run: checks, backups and builds done; nothing written to %s.\n  boot image:      %s\n  root filesystem: %s' % (a.serial, image, rootfs))
         print('  Rescue Mode:     %s' % {'write': 'would be written to boot_b', 'keep': 'would be kept'}[rescue['action']])
+        print('  Linux:           %s' % ('6.18 would be written on trial, with 6.1 as the way back' if image618
+                                         else '6.1' if on_61 else "your own kernel"))
         return
     if not on_61:
         check_serial_access(must=False)
@@ -1301,6 +1379,7 @@ def main():
     # TWRP's umask is 0 and adb push preserves world-writable modes unless tightened (#75).
     adb.sh('umask 022; mkdir -p %s %s; chmod 700 %s; chmod go-w /cache' % (stage, store, store))
     adb.push(image, store + '/linux.img')
+    adb.sh('rm -f %s/boot-trial' % store)  # one of an earlier run would name another image
     adb.push(rel.busybox, stage + '/busybox')
     rescue_system = 'rescue system' in adb.sh(rescue_clear(bn + '/misc', bn + '/boot_b', store))
     if rescue_system:
@@ -1387,6 +1466,12 @@ def main():
     step('Rescue Mode')
     rescue = rescue_install(a, adb, rescue, unit, stage, store)
 
+    # Only with Rescue Mode there: it is what brings 6.1 back.
+    on_618 = False
+    if image618 and rescue and rescue['state'] != 'failed':
+        step('Linux 6.18')
+        on_618 = put_on_trial(a, adb, image618, image, stage, store, bn + '/' + target)
+
     # ---------------------------------------------------------------------------------------- 7
     step('arming the Linux boot and rebooting')
     # No conv=notrunc: some Fire OS builds' dd refuse every conv option ("conv option disabled"), and a
@@ -1421,10 +1506,13 @@ def main():
              'plug it back in), or run the installer again.' % (r.stderr or b'').decode('utf-8', 'replace').strip())
 
     # Linux 6.18 is offered once, after everything else; not for a gift, whose owner has nothing set up yet.
-    later = not a.for_someone_else and bool(rel.rel.signed(KERNEL_618_ASSETS[board]))
+    later = not on_618 and not a.for_someone_else and bool(rel.rel.signed(KERNEL_618_ASSETS[board]))
 
     if on_61:
         seen_test = finish_without_console(a, ip, shown, key_file, rescue, unit)
+        if on_618:
+            print('\nThe Echo got Linux 6.18, on trial: it keeps it once it has started well. Should it not come up,')
+            print('Rescue Mode puts Linux 6.1 back (unplug it and plug it in again if it stays dark).')
         if incomplete(rescue, seen_test):
             sys.exit(1)
         if later:

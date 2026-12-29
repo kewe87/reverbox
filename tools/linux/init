@@ -124,7 +124,10 @@ rescue_system() {
 	[ "$($BB dd if=$p11 bs=1 skip=48 count=16 2>/dev/null | $BB tr -d '\000')" = TECHO5-RESCUE-1 ] || return 1
 	$BB mkdir -p /store
 	mount_store ro,noatime 5 || return 0
-	[ -e /store/techo5/rescue-fixed ]
+	# Also for a first install's Linux 6.18: its image is on trial before the rescue system's test has been made, and
+	# that system is what brings 6.1 back should these starts not become healthy. Only while the test is still to come.
+	[ -e /store/techo5/rescue-fixed ] ||
+		{ [ -e /store/techo5/boot-trial ] && $BB grep -q '^pending ' /store/techo5/rescue-probe 2>/dev/null; }
 	fixed=$?
 	$BB umount /store
 	return $fixed
