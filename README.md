@@ -29,6 +29,10 @@ supported.
 It is for people who run Home Assistant and are ready to open a device and solder.
 
 > [!WARNING]
+> **Setting up a new Echo takes soldering, and it is not yet tested on a real device.** The Echo 2nd gen has no USB
+> socket outside. An Echo that already runs Reverbox needs no cable: it updates over Wi-Fi. An Echo with TECHO5 Dot
+> needs the cable once to change over.
+>
 > You have to open the Echo and solder three wires to it. The unlock uses a bootloader exploit and can leave the
 > speaker permanently unusable. Only use a device you can afford to lose.
 
@@ -78,7 +82,7 @@ the program again. Keep the `backups` folder in the program's folder, and keep i
 
 ## Status
 
-Version 2026.12.3. What changed in each version is in the changelog:
+Version 2026.12.4. What changed in each version is in the changelog:
 <a href="CHANGELOG.md"><img src="images/flag-gb.svg" alt="English" height="18"></a> &nbsp; <a href="CHANGELOG.de.md"><img src="images/flag-de.svg" alt="Deutsch" height="18"></a>
 
 **Tested on devices**

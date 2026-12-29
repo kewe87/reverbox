@@ -6,6 +6,11 @@ download it, double-click, follow the instructions. The wiki has the same guide 
 [German](https://github.com/kewe87/reverbox/wiki/Installation-Deutsch).
 
 > [!WARNING]
+> **Setting up a new Echo takes soldering, and it is not yet tested on a real device.** The Echo 2nd gen has no USB
+> socket outside: you open it and solder three wires. An Echo that already runs Reverbox needs no cable; it
+> [updates over Wi-Fi](#updates). An Echo with TECHO5 Dot needs the cable once to
+> [change over](#coming-from-techo5-dot).
+>
 > Unlocking uses a bootloader exploit and can make the Echo permanently unusable. Opening and soldering can damage it
 > too. Use one you can live without, and don't pull the power or the USB cable while anything is being written.
 

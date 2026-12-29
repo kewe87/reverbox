@@ -2680,6 +2680,16 @@ class Words(unittest.TestCase):
             for text in pair:
                 self.assertNotRegex(text, JARGON, key)
 
+    def test_the_cable_step_warns_before_it_begins(self):
+        for said, words in zip(reverbox_ui.TEXTS['u_wire'],
+                               ((('gelötet', 'noch nicht am echten Gerät getestet', 'braucht kein Kabel', 'über WLAN'),
+                                 'Schritt 1'),
+                                (('soldering', 'not yet tested on a real device', 'needs no cable', 'over Wi-Fi'),
+                                 'Step 1'))):
+            before = said.split(words[1])[0]
+            for word in words[0]:
+                self.assertIn(word, before)
+
     def test_the_log_takes_secrets_out(self):
         log = reverbox_ui.Log()
         log.hide('hunter22')

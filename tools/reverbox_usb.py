@@ -1216,12 +1216,18 @@ texts({
                       'Install the "Android platform-tools" and start the program again.'),
     'u_stranger': ('Am USB-Kabel hängt ein anderes Gerät (%(what)s). Das fasse ich nicht an.',
                    'Another device is on the USB cable (%(what)s). It is left alone.'),
-    'u_wire': ('Schritt 1: Das USB-Kabel.\n'
+    'u_wire': ('ACHTUNG: Hier wird gelötet. Die Ersteinrichtung ist noch nicht am echten Gerät getestet.\n'
+               'Ein Echo, auf dem Reverbox schon läuft, braucht kein Kabel: Er wird über WLAN aktualisiert.\n'
+               '\n'
+               'Schritt 1: Das USB-Kabel.\n'
                'Der Echo hat keinen USB-Anschluss außen: Er wird geöffnet, und drei Drähte werden angelötet.\n'
                'D+ an TP15, D- an TP14, Masse an TP13. Den roten Draht (5 V) NICHT anschließen.\n'
                'Aufschrauben mit Bildern: %(wiring)s\n'
                'Ganze Anleitung: %(guide)s\n'
                'Der Echo bekommt dabei Strom aus seinem eigenen Netzteil.',
+               'WARNING: this takes soldering. The first setup is not yet tested on a real device.\n'
+               'An Echo that already runs Reverbox needs no cable: it updates over Wi-Fi.\n'
+               '\n'
                'Step 1: the USB cable.\n'
                'The Echo has no USB socket outside: it is opened and three wires are soldered on.\n'
                'D+ to TP15, D- to TP14, ground to TP13. Do NOT connect the red wire (5 V).\n'
