@@ -8,11 +8,13 @@ aufbaut.
 
 ## 2026.12.3
 
+Veröffentlicht am 29. Dezember 2026 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2026.12.3)
+
 Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf. Neu gegenüber 2026.12.2:
 
 ### ✨ Neu
 
-- 🩺 **Hängerschutz.** Antwortet das Programm auf dem Echo etwa 90 Sekunden lang nicht mehr, wird es neu gestartet.
+- 🩺 **Selbstneustart bei Hängern.** Antwortet das Programm auf dem Echo etwa 90 Sekunden lang nicht mehr, wird es neu gestartet.
   Hilft das nicht, startet der Echo neu, allerdings nur begrenzt oft.
 - 📊 **Neue Sensoren** für WLAN-Abbrüche, Tonaussetzer und abgelehnte Weckwörter.
 - 📢 **Er sagt, wenn Home Assistant weg ist.** Nach zwei Minuten ohne Verbindung meldet der Echo das nach dem Weckwort
@@ -22,12 +24,12 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
 
 ### 🔧 Geändert
 
-- 🔒 **Sicherheits- und Stabilitätsupdates.** Unter Linux 6.18 sind Add-ons strenger von den Diensten des Echos
-  getrennt.
+- 🔒 **Sicherheits- und Stabilitätsupdates.**
 - 🐧 **Linux 6.18** für den Echo der 2. Generation. Es kommt nicht mit dem Update in Home Assistant: Du spielst es
-  einmal von einem Computer auf, **über WLAN, ohne USB-Kabel und ohne den Echo zu öffnen**. Dafür brauchst du nur
-  eingeschaltetes SSH und `tools/update-boot.py` aus dieser Version (siehe
-  [Updating the boot image](docs/details.md#updating-the-boot-image), englisch). Der Rückweg auf Linux 6.1 bleibt offen:
+  einmal von einem Computer auf, **über WLAN, ohne USB-Kabel und ohne den Echo zu öffnen**. Du brauchst eingeschaltetes
+  SSH, `tools/update-boot.py` aus dieser Version und den Ordner `backups/<serial>/` aus deiner Installation. Fehlt der
+  Ordner, holt `tools/backup.py` zuerst eine neue Sicherung über SSH. Siehe
+  [Updating the boot image](docs/details.md#updating-the-boot-image) (englisch). Der Rückweg auf Linux 6.1 bleibt offen:
   `tools/update-boot.py ... --linux-61`.
 - 📅 **Länger gepflegt.** Linux 6.18 ist ein Kernel mit langer Pflege: Seine Entwickler planen Sicherheitsupdates bis
   Dezember 2028, ein Jahr länger als für Linux 6.1. Auf den Echo kommen sie mit neuen Reverbox-Versionen und
@@ -38,9 +40,11 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
   letzte funktionierende zurück, nicht nur den Kernel. Auf seiner Seite kannst du außerdem zum anderen System wechseln,
   das auf dem Echo liegt, oder eine signierte Reverbox-Version neu einspielen. Die Option `--no-rescue` des
   Installationsprogramms entfällt.
-- 🔑 **Sicherere Einrichtung.** Wenn du einen Browser für die Einrichtungsseite freigibst, erscheint dort und auf der
-  Seite des Echos derselbe vierstellige Code zum Vergleichen. Ein erstes Home Assistant kann einen Echo ohne Schlüssel
-  nur noch in den ersten 30 Minuten nach dem Start hinzufügen, oder wenn du es freigibst.
+- 🔑 **Sicherere Einrichtung.**
+  - Gibst du einen Browser für die Einrichtungsseite frei, zeigen der Browser und der Echo denselben vierstelligen Code.
+    Prüfe, ob beide gleich sind.
+  - Ein neuer Echo hat noch keinen Schlüssel. Das erste Home Assistant kann ihn nur in den ersten 30 Minuten nach einem
+    Start hinzufügen. Danach musst du es selbst freigeben.
 - 💡 **Schnelleres Licht.** Es geht an, sobald das Weckwort erkannt ist. Der Ton wartet weiter auf die Prüfung durch
   Home Assistant.
 - 📦 **Neue Installationen** starten mit Linux 6.1. Wechsle danach mit `update-boot.py` auf 6.18.
@@ -52,11 +56,13 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
   englisch). Unter Linux 6.18 haben wir das noch nicht ausprobiert.
 - 🏨 **WLANs mit Anmeldeseite**, zum Beispiel im Hotel: Unter Linux 6.18 kann der Echo den eigenen Hotspot nicht öffnen,
   über den er diese Seite sonst an dein Handy weiterreicht.
-- 🛟 **Der Rettungsmodus springt ein, wenn ein neues Boot-Image nicht startet.** Startet er und nur das WLAN geht nicht,
-  wechselt der Echo nicht von selbst zurück: siehe
+- 🛟 **Der Rettungsmodus springt ein, wenn ein neues Boot-Image nicht startet.** Startet das neue Boot-Image, aber das WLAN
+  nicht, wechselt der Echo nicht von selbst zurück: siehe
   [Updating the boot image](docs/details.md#updating-the-boot-image) (englisch).
 
 ## 2026.12.2 (Beta)
+
+Veröffentlicht am 26. Dezember 2026 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2026.12.2)
 
 Diese Version baut auf TECHO5 Dot v1.0.116 und den Änderungen dort seither auf. Neu gegenüber 2026.12.1:
 
@@ -83,13 +89,14 @@ Diese Version baut auf TECHO5 Dot v1.0.116 und den Änderungen dort seither auf.
 
 ## 2026.12.1 (Beta)
 
+Veröffentlicht am 25. Dezember 2026 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2026.12.1)
+
 Die erste öffentliche Version, nur für den Echo der 2. Generation. Sie baut auf TECHO5 Dot v1.0.115 auf. Neu gegenüber
 dieser Version:
 
 ### 🔒 Sicherheit
 
-- Verbesserungen bei Sicherheit und Stabilität.
-- Strengere Einstellungen für Netzwerk und Leistungszähler vom ersten Moment des Starts an.
+- Sicherheits- und Stabilitätsupdates.
 - Updates werden nur mit dem Signaturschlüssel von Reverbox angenommen.
 
 ### ✨ Neu

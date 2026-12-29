@@ -7,6 +7,8 @@ second release of December 2026. Each version's section names the TECHO5 version
 
 ## 2026.12.3
 
+Released 29 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.3)
+
 This version is based on TECHO5 Dot v1.0.117 and the changes made there since. Compared with 2026.12.2:
 
 ### ✨ Added
@@ -21,11 +23,13 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
 
 ### 🔧 Changed
 
-- 🔒 **Security and stability updates.** Add-ons are kept further apart from the Echo's own services on Linux 6.18.
+- 🔒 **Security and stability updates.**
 - 🐧 **Linux 6.18** for the Echo 2nd gen. It does not arrive with the update in Home Assistant: you write it once from
-  a computer, **over Wi-Fi, with no USB cable and without opening the Echo**. All it takes is SSH switched on and this
-  version's `tools/update-boot.py` (see [Updating the boot image](docs/details.md#updating-the-boot-image)). Linux 6.1
-  stays the way back: `tools/update-boot.py ... --linux-61`.
+  a computer, **over Wi-Fi, with no USB cable and without opening the Echo**. You need SSH switched on, this version's
+  `tools/update-boot.py` and the `backups/<serial>/` folder from your install. If that folder is gone,
+  `tools/backup.py` takes a new backup over SSH first. See
+  [Updating the boot image](docs/details.md#updating-the-boot-image). Linux 6.1 stays the way back:
+  `tools/update-boot.py ... --linux-61`.
 - 📅 **Maintained for longer.** Linux 6.18 is a long-term kernel: its developers plan security updates until December
   2028, a year longer than for Linux 6.1. They reach the Echo with new Reverbox versions and `tools/update-boot.py`.
 - 🛟 **[Rescue Mode](docs/rescue.md) is always included**, in every install and in the change to Linux 6.18.
@@ -33,9 +37,11 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
   test has passed. If the new boot image does not start healthily, Rescue Mode puts the whole last good one back, not
   only its kernel. On its page you can also switch to the other system kept on the Echo, or install a signed Reverbox
   version again. The installer's `--no-rescue` is gone.
-- 🔑 **Safer setup.** Letting a browser into the setup page shows the same four-digit code there and on the Echo's side
-  to compare, and a first Home Assistant can add an Echo without a key only for 30 minutes after a start, or when you
-  open it.
+- 🔑 **Safer setup.**
+  - When you let a browser into the setup page, the browser and the Echo's side show the same four-digit code.
+    Check that both match.
+  - A new Echo has no key yet. The first Home Assistant can add it only in the first 30 minutes after a start.
+    Later, you have to allow it yourself.
 - 💡 **Quicker light.** It comes on as soon as the wake word is heard; the tone still waits for Home Assistant's check.
 - 📦 **New installs** start on Linux 6.1; move them to 6.18 with `update-boot.py` afterwards.
 
@@ -46,10 +52,12 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
   this on Linux 6.18 yet.
 - 🏨 **Networks with a sign-in page**, as in hotels: on Linux 6.18 the Echo cannot open the hotspot of its own that it
   uses to pass that page on to your phone.
-- 🛟 **Rescue Mode steps in when a new boot image does not start.** If it starts and only the Wi-Fi does not work, the Echo
-  does not go back by itself: see [Updating the boot image](docs/details.md#updating-the-boot-image).
+- 🛟 **Rescue Mode steps in when a new boot image does not start.** If the new boot image starts but the Wi-Fi does not
+  work, the Echo does not go back by itself: see [Updating the boot image](docs/details.md#updating-the-boot-image).
 
 ## 2026.12.2 (Beta)
+
+Released 26 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.2)
 
 This version is based on TECHO5 Dot v1.0.116 and the changes made there since. Compared with 2026.12.1:
 
@@ -75,13 +83,14 @@ This version is based on TECHO5 Dot v1.0.116 and the changes made there since. C
 
 ## 2026.12.1 (Beta)
 
+Released 25 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.1)
+
 The first public version, for the Echo 2nd gen only. This version is based on TECHO5 Dot v1.0.115. Compared with that
 version:
 
 ### 🔒 Security
 
-- Security and stability improvements.
-- Tighter network and performance counter settings from the first moment of the start.
+- Security and stability updates.
 - Updates are accepted only with the Reverbox signing key.
 
 ### ✨ Added
@@ -90,7 +99,7 @@ version:
 - Coming from TECHO5 Dot, you install once again from a computer: see
   [Coming from TECHO5 Dot](docs/install.md#coming-from-techo5-dot).
 - The Linux 6.1 kernel supports a Wi-Fi hotspot of the speaker's own.
-- **Rescue mode**: a small second system with its own protected Wi-Fi network and a repair page. It installs
+- **Rescue Mode**: a small second system with its own protected Wi-Fi network and a repair page. It installs
   firmware from this repository, from a link or from a file. It runs on the same 6.1 kernel. The installer sets
   it up in the same run, and the speaker tests it before counting on it
   ([docs/rescue.md](docs/rescue.md)). While it is there, Fire OS no longer starts until you remove it.
@@ -116,6 +125,6 @@ version:
 ### ⚠️ Known limits
 
 - Tested on two devices so far. The installer has only run in simulations, not on a device yet.
-- On Linux 6.1, the Wi-Fi hotspot (the one of Rescue mode too), AirPlay 2 and Bluetooth have not been tried yet.
+- On Linux 6.1, the Wi-Fi hotspot (the one of Rescue Mode too), AirPlay 2 and Bluetooth have not been tried yet.
 - Linux 6.1 has no USB console.
-- Rescue mode is new and has not repaired a broken speaker yet. Keep the wires on until you have tried it.
+- Rescue Mode is new and has not repaired a broken speaker yet. Keep the wires on until you have tried it.
