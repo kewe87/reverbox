@@ -499,7 +499,8 @@ class ProgramZip(Temp):
                 elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                     if re.fullmatch(r'[\w-]+(\.py|\.sh)?', node.value):
                         used.add(node.value)
-            for other in used:
+            # image.py's release_618 reads the kernel's build script: release.ps1's check, not the program's.
+            for other in used - {'build-kernel-61.sh'}:
                 for folder in ('tools', 'tools/linux'):
                     if os.path.isfile(os.path.join(ROOT, folder, other)):
                         self.assertIn('%s/%s' % (folder, other), names, '%s loads %s' % (name, other))
