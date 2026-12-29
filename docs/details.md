@@ -157,7 +157,8 @@ recovery. Then hold **+** at power-on for TWRP, or power on normally for Fire OS
 ## Updating the boot image
 
 Home Assistant updates carry the root filesystem only. The boot image holds the kernel and the boot image's
-rescue environment, and it's built from your unit's own backup. You update it from a computer, over SSH.
+rescue environment, and it's built from your unit's own backup. You update it from a computer, over SSH and your
+Wi-Fi: no USB cable, and the Echo stays closed.
 
 Switch SSH on in Home Assistant, with a key set. Then:
 
@@ -203,8 +204,8 @@ On a unit without Rescue Mode, if a new image doesn't come up:
 ## Linux 6.18 and 6.1 on the Echo 2nd gen
 
 A new install starts on Linux 6.1, Reverbox's own build, based on
-[LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s. Then you move it to Linux 6.18, once, from the computer
-that installed the Echo, with SSH switched on:
+[LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s. Then you move it to Linux 6.18, once, from a computer on
+the same network, with SSH switched on. That needs no USB cable:
 
 ```
 python3 tools/install.py                                                        # a new install: Linux 6.1

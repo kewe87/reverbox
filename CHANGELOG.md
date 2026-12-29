@@ -22,10 +22,10 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
 ### 🔧 Changed
 
 - 🔒 **Security and stability updates.** Add-ons are kept further apart from the Echo's own services on Linux 6.18.
-- 🐧 **Linux 6.18** for the Echo 2nd gen. It does not arrive with the update in Home Assistant: you write it once, from
-  the computer that installed the Echo, with this version's `tools/update-boot.py` and SSH switched on (see
-  [Updating the boot image](docs/details.md#updating-the-boot-image)). Linux 6.1 stays the way back:
-  `tools/update-boot.py ... --linux-61`.
+- 🐧 **Linux 6.18** for the Echo 2nd gen. It does not arrive with the update in Home Assistant: you write it once from
+  a computer, **over Wi-Fi, with no USB cable and without opening the Echo**. All it takes is SSH switched on and this
+  version's `tools/update-boot.py` (see [Updating the boot image](docs/details.md#updating-the-boot-image)). Linux 6.1
+  stays the way back: `tools/update-boot.py ... --linux-61`.
 - 📅 **Maintained for longer.** Linux 6.18 is a long-term kernel: its developers plan security updates until December
   2028, a year longer than for Linux 6.1. They reach the Echo with new Reverbox versions and `tools/update-boot.py`.
 - 🛟 **[Rescue Mode](docs/rescue.md) is always included**, in every install and in the change to Linux 6.18.

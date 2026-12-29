@@ -25,9 +25,10 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
 - 🔒 **Sicherheits- und Stabilitätsupdates.** Unter Linux 6.18 sind Add-ons strenger von den Diensten des Echos
   getrennt.
 - 🐧 **Linux 6.18** für den Echo der 2. Generation. Es kommt nicht mit dem Update in Home Assistant: Du spielst es
-  einmal von dem Computer auf, mit dem du den Echo eingerichtet hast, mit `tools/update-boot.py` aus dieser Version und
-  eingeschaltetem SSH (siehe [Updating the boot image](docs/details.md#updating-the-boot-image), englisch). Der Rückweg
-  auf Linux 6.1 bleibt offen: `tools/update-boot.py ... --linux-61`.
+  einmal von einem Computer auf, **über WLAN, ohne USB-Kabel und ohne den Echo zu öffnen**. Dafür brauchst du nur
+  eingeschaltetes SSH und `tools/update-boot.py` aus dieser Version (siehe
+  [Updating the boot image](docs/details.md#updating-the-boot-image), englisch). Der Rückweg auf Linux 6.1 bleibt offen:
+  `tools/update-boot.py ... --linux-61`.
 - 📅 **Länger gepflegt.** Linux 6.18 ist ein Kernel mit langer Pflege: Seine Entwickler planen Sicherheitsupdates bis
   Dezember 2028, ein Jahr länger als für Linux 6.1. Auf den Echo kommen sie mit neuen Reverbox-Versionen und
   `tools/update-boot.py`.
