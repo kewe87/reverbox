@@ -1,0 +1,29 @@
+name: "Idea / Wunsch"
+description: "Something you would like Reverbox to do. / Etwas, das Reverbox können sollte."
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If your idea helps other devices too, please suggest it at [TECHO5](https://github.com/HuskerMinion/techo5). Security problems go to the [private report form](https://github.com/kewe87/reverbox/security/advisories/new), not here.
+
+        Hilft deine Idee auch anderen Geräten, schlage sie bitte bei [TECHO5](https://github.com/HuskerMinion/techo5) vor. Sicherheitsprobleme gehören ins [vertrauliche Meldeformular](https://github.com/kewe87/reverbox/security/advisories/new), nicht hierher.
+
+        **Leave out / Bitte weglassen:** passwords, keys, addresses, serial numbers, names of people or rooms. / Passwörter, Schlüssel, Adressen, Seriennummern, Namen von Personen oder Räumen.
+
+        English or German is fine. / Deutsch oder Englisch, beides geht.
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What do you want to do? / Was möchtest du tun?"
+      description: "The problem or the wish. / Das Problem oder der Wunsch."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: "How could it work? / Wie könnte es gehen?"
+  - type: textarea
+    id: more
+    attributes:
+      label: "Anything else / Sonst noch etwas"

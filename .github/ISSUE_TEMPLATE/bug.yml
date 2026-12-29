@@ -1,0 +1,63 @@
+name: "Bug / Fehler"
+description: "Something does not work. / Etwas funktioniert nicht."
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problem? Do not write it here.** Use the [private report form](https://github.com/kewe87/reverbox/security/advisories/new), see [SECURITY.md](https://github.com/kewe87/reverbox/blob/main/SECURITY.md).
+
+        **Sicherheitsproblem? Nicht hier eintragen.** Nutze das [vertrauliche Meldeformular](https://github.com/kewe87/reverbox/security/advisories/new), siehe [SECURITY.md](https://github.com/kewe87/reverbox/blob/main/SECURITY.md).
+
+        **Leave out / Bitte weglassen:** passwords, keys, tokens, Wi-Fi names, IP and MAC addresses, serial numbers, names of people or rooms, files from `backups/`. Check logs and pictures too.
+        Passwörter, Schlüssel, Tokens, WLAN-Namen, IP- und MAC-Adressen, Seriennummern, Namen von Personen oder Räumen, Dateien aus `backups/`. Prüfe auch Protokolle und Bilder.
+
+        English or German is fine. / Deutsch oder Englisch, beides geht.
+  - type: input
+    id: version
+    attributes:
+      label: "Reverbox version / Version"
+      placeholder: "2026.12.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: kernel
+    attributes:
+      label: "Linux kernel"
+      options:
+        - "6.18"
+        - "6.1"
+        - "I don't know / Weiß ich nicht"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "What did you do? / Was hast du getan?"
+      description: "Step by step. / Schritt für Schritt."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "What did you expect? / Was hast du erwartet?"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "What happened instead? / Was ist stattdessen passiert?"
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: "Logs, pictures, more / Protokolle, Bilder, Weiteres"
+      description: "Without private data. / Ohne private Daten."
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: "Check / Prüfung"
+      options:
+        - label: "I removed private data. / Ich habe private Daten entfernt."
+          required: true
