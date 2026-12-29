@@ -147,6 +147,17 @@ class UI:
             print(flush=True)
         return line.strip()
 
+    def secret(self, prompt):
+        """A password typed, not shown while it is typed: as it was typed, or None. Input that is not a keyboard
+        (a pipe, a test) has nothing to show and is read as usual."""
+        if not sys.stdin.isatty():
+            return self.read(prompt)
+        import getpass
+        try:
+            return getpass.getpass('  ' + prompt)
+        except (EOFError, OSError):
+            return None
+
     def menu(self, entries, default='0'):
         """entries: [(key to type, text key, values)]. Returns the key typed; Enter gives the default, and no input
         at all gives '0', which in every menu changes nothing."""

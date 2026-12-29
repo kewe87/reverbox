@@ -303,21 +303,27 @@ def files_while_here(ctx):
 
 # ------------------------------------------------------------------------------------------ signing in
 
-def saved_passwords(ctx):
-    """The rescue passwords of the backups on this computer, the newest first."""
+def password_files(ctx):
+    """[(file, password)] of the backups on this computer, the newest first, each password once."""
     found = []
     for folder in (ctx.backups, os.path.join(ctx.starter, 'backups'), os.path.join(ctx.home, 'backups')):
         for path in glob.glob(os.path.join(glob.escape(folder), '*', 'rescue-password.txt')):
             try:
                 with open(path, encoding='utf-8') as f:
-                    found.append((os.path.getmtime(path), f.read().strip()))
+                    found.append((os.path.getmtime(path), path, f.read().strip()))
             except OSError:
                 pass
-    out = []
-    for _, password in sorted(found, reverse=True):
-        if password and password not in out:
-            out.append(password)
+    out, seen = [], set()
+    for _, path, password in sorted(found, reverse=True):
+        if password and password not in seen:
+            seen.add(password)
+            out.append((path, password))
     return out
+
+
+def saved_passwords(ctx):
+    """The rescue passwords of the backups on this computer, the newest first."""
+    return [password for _, password in password_files(ctx)]
 
 
 def passwords(ctx):
@@ -329,7 +335,7 @@ def passwords(ctx):
         return
     ctx.ui.say('password_where')
     for _ in range(3):
-        typed = ctx.ui.read(ctx.ui.t('type_password'))
+        typed = (ctx.ui.secret(ctx.ui.t('type_password')) or '').strip()
         if not typed:
             return
         ctx.log.hide(typed)
@@ -440,24 +446,41 @@ def restart(ctx, page):
         raise Stop('page_said_no', 'retry_todo', answer.said_no)
 
 
-def came_back(ctx, before, suffix):
-    """The Echo, once it runs again and is on the network: a Device; 'rescue' when it is back in Rescue Mode; None
-    when nothing of it is seen. before: the Echos that ran already. suffix: the end of its Wi-Fi address, if known."""
+def came_back(ctx, before, suffix, ip=''):
+    """The Echo, once it runs again and is on the network: (Device, whether it is surely the one repaired);
+    ('rescue', True) when it is back in Rescue Mode; (None, False) when nothing of it is seen. before: the Echos that
+    ran already. suffix: the end of its Wi-Fi address, if known. ip: the address its page had on this network, which
+    the same Echo usually gets again. An Echo that is only new on the network may be another one."""
     ctx.ui.say('waiting_back', 2)
     started = told = time.time()
+    maybe = since = None
     while time.time() - started < BACK_WAIT:
         time.sleep(EVERY)
         for d in net.browse():
+            if d.board != 'radar' or not d.address or not net.reachable(d.address, d.port):
+                continue
             mac = d.mac.replace(':', '').upper()
-            mine = mac.endswith(suffix) if suffix else mac not in before
-            if d.board == 'radar' and d.address and mine and net.reachable(d.address, d.port):
-                return d
+            if mac.endswith(suffix) if suffix else d.address == ip:
+                return d, True
+            if not suffix and mac not in before:
+                maybe, since = d, since or time.time()
+        if maybe and (not ip or time.time() - since > 60):
+            return maybe, False
         if time.time() - started > 90 and home_address():
-            return 'rescue'
+            return 'rescue', True
         if time.time() - told >= 60:
             told = time.time()
             ctx.ui.say('still_waiting', 2)
-    return None
+    return maybe, False
+
+
+def suffix_on(view):
+    """The end of the Echo's Wi-Fi address, where its page names its own network, or ''."""
+    for _, value in view.rows:
+        m = PASSWORD_SSID.search(value)
+        if m:
+            return m.group()[-4:]
+    return ''
 
 
 # ------------------------------------------------------------------------------------------ one repair
@@ -479,7 +502,7 @@ def ask_wifi(ctx):
     name = ctx.ui.read(ctx.ui.t('type_wifi'))
     if not name:
         return None
-    key = ctx.ui.read(ctx.ui.t('type_wifi_key'))
+    key = ctx.ui.secret(ctx.ui.t('type_wifi_key'))
     if key is None or key and len(key) < 8:
         ctx.ui.say('wifi_short')
         return None
@@ -487,16 +510,36 @@ def ask_wifi(ctx):
     return name, key
 
 
+def tell_password(ctx, found):
+    """Its Wi-Fi asks for the password of Rescue Mode: says where that is, and shows it when asked to, on the screen
+    only, never in the log. The network with the button's name is open."""
+    if found.ssid and BUTTON_SSID.fullmatch(found.ssid):
+        return
+    saved = password_files(ctx)
+    if not saved:
+        ctx.ui.say('hand_password_unknown')
+        return
+    ctx.ui.say('hand_password')
+    for path, password in saved:
+        ctx.log.hide(password)
+        ctx.ui.put(path, 3)
+    if not ctx.args.yes and ctx.ui.yes('hand_password_show', default=False):
+        for _, password in saved:
+            print('     ' + password, flush=True)
+
+
 def connect_by_hand(ctx, found):
     """The user joins the Echo's Wi-Fi: waits until its page answers."""
     ctx.ui.say('join_by_hand')
+    tell_password(ctx, found)
+    ctx.ui.say('join_waiting')
     deadline = time.time() + BUTTON_WAIT
     while time.time() < deadline:
         time.sleep(EVERY)
         page = rescue_page(found.address)
         if page:
             return page
-    raise Stop('not_joined', 'not_joined_todo')
+    raise Stop('not_joined', 'not_joined_hand_todo')
 
 
 def visit(ctx, computer, found):
@@ -520,20 +563,22 @@ def visit(ctx, computer, found):
 
 
 def do(ctx, page, action, network, files):
-    """action on the signed-in page."""
+    """action on the signed-in page. Returns what the page tells of the end of the Echo's Wi-Fi address, or ''."""
     view = sign_in(ctx, page)
+    suffix = suffix_on(view)
     ctx.writing = True
     with update.Writing(ctx.ui):
         if action == 'wifi':
             view = page.post('/wifi', {'token': view.token, 'ssid': '', 'other': network[0], 'key': network[1]})
             if view.said_no:
                 raise Stop('page_said_no', 'retry_todo', view.said_no)
-            return
+            return suffix
         if action == 'auto':
             automatic(ctx, page, view, files)
         elif action == 'reinstall':
             send_system(ctx, page, view, files)
         restart(ctx, page)
+    return suffix
 
 
 def repair(ctx, found, before=()):
@@ -578,7 +623,8 @@ def repair(ctx, found, before=()):
             page = connect_by_hand(ctx, found)
         else:
             page = Page(found.address)
-        do(ctx, page, action, network, files)
+        told = do(ctx, page, action, network, files)
+        suffix = suffix or told
     except (OSError, http.client.HTTPException) as e:
         raise Stop('page_lost', 'retry_todo', str(e))
     finally:
@@ -586,20 +632,21 @@ def repair(ctx, found, before=()):
             name, back = computer.leave()
             if name:
                 ui.say('wifi_back' if back else 'wifi_not_back', name=name)
-    if found.via == 'hand':
-        ui.say('join_home_again')
+        elif found.via == 'hand':  # however it ended: this computer may still be on the Echo's Wi-Fi
+            ui.say('join_home_again')
 
     ui.say()
     if action == 'wifi':
         ui.say('wifi_sent', name=network[0])
         return 0
-    back = came_back(ctx, set(before), suffix)
+    ip = found.address.rsplit(':', 1)[0] if found.via == 'home' else ''
+    back, sure = came_back(ctx, set(before), suffix, ip)
     ui.say()
     if back == 'rescue':
         raise Stop('still_rescue', 'still_rescue_todo')
     if back is None:
         raise Stop('not_seen', 'not_seen_todo')
-    ui.say('repaired', name=back.name)
+    ui.say('repaired' if sure else 'repaired_maybe', name=back.name)
     return 0
 
 
@@ -626,7 +673,7 @@ texts({
     'm_wifi': ('Anderes WLAN eintragen', 'Enter another Wi-Fi'),
     'm_restart': ('Nur neu starten', 'Just restart'),
     'type_wifi': ('Name deines WLANs: ', 'Name of your Wi-Fi: '),
-    'type_wifi_key': ('Passwort deines WLANs: ', 'Password of your Wi-Fi: '),
+    'type_wifi_key': ('Passwort deines WLANs (bleibt unsichtbar): ', 'Password of your Wi-Fi (stays invisible): '),
     'wifi_short': ('Ein WLAN-Passwort hat mindestens 8 Zeichen.', 'A Wi-Fi password has at least 8 characters.'),
     'wifi_sent': ('Der Echo verbindet sich jetzt mit „%(name)s“. Er bleibt im Rettungsmodus:\n'
                   'Starte das Programm in etwa einer Minute noch einmal, um ihn zu reparieren.',
@@ -636,7 +683,8 @@ texts({
                        'Sicherung in der Datei rescue-password.txt.',
                        'The password of Rescue Mode was shown at the end of the installation, and is in the\n'
                        'backup, in the file rescue-password.txt.'),
-    'type_password': ('Passwort des Rettungsmodus (leer lassen bricht ab): ', 'Password of Rescue Mode (empty cancels): '),
+    'type_password': ('Passwort des Rettungsmodus (bleibt unsichtbar; leer lassen bricht ab): ',
+                      'Password of Rescue Mode (stays invisible; empty cancels): '),
     'password_wrong': ('Damit ging es nicht.', 'That did not work.'),
     'no_login': ('Ohne das Passwort komme ich nicht in den Rettungsmodus.',
                  'Without the password there is no way into Rescue Mode.'),
@@ -652,10 +700,21 @@ texts({
                    'Your computer did not get onto the Echo\'s Wi-Fi.'),
     'not_joined_todo': ('Stell den Computer näher an den Echo und starte das Programm noch einmal.',
                         'Move the computer closer to the Echo and start the program again.'),
-    'join_by_hand': ('Verbinde deinen Computer jetzt mit dem WLAN des Echos (Name wie „Rescue-Mode-1A2B“).\n'
-                     'Ich warte und mache dann selbst weiter. Strg+C beendet.',
-                     'Now connect your computer to the Echo\'s Wi-Fi (a name like "Rescue-Mode-1A2B").\n'
+    'join_by_hand': ('Verbinde deinen Computer jetzt mit dem WLAN des Echos (Name wie „Rescue-Mode-1A2B“).',
+                     'Now connect your computer to the Echo\'s Wi-Fi (a name like "Rescue-Mode-1A2B").'),
+    'join_waiting': ('Ich warte und mache dann selbst weiter. Strg+C beendet.',
                      'I wait and then carry on by myself. Ctrl+C quits.'),
+    'hand_password': ('Das WLAN fragt nach einem Passwort: Es ist das Passwort des Rettungsmodus. Es steht in:',
+                      'The Wi-Fi asks for a password: it is the password of Rescue Mode. It is in:'),
+    'hand_password_show': ('Soll ich es hier anzeigen?', 'Show it here?'),
+    'hand_password_unknown': ('Fragt das WLAN nach einem Passwort: Es ist das Passwort des Rettungsmodus. Es wurde am\n'
+                              'Ende der Installation angezeigt und steht in deiner Sicherung in rescue-password.txt.',
+                              'If the Wi-Fi asks for a password: it is the password of Rescue Mode. It was shown at\n'
+                              'the end of the installation, and is in your backup, in rescue-password.txt.'),
+    'not_joined_hand_todo': ('Prüfe, ob dein Computer wirklich im WLAN des Echos ist und das Passwort stimmt\n'
+                             '(Datei rescue-password.txt in deiner Sicherung), und starte das Programm noch einmal.',
+                             'Check that your computer really is on the Echo\'s Wi-Fi and the password is right\n'
+                             '(file rescue-password.txt in your backup), and start the program again.'),
     'join_home_again': ('Verbinde deinen Computer jetzt wieder mit deinem WLAN.',
                         'Now connect your computer to your own Wi-Fi again.'),
     'wifi_back': ('Dein Computer ist wieder im WLAN „%(name)s“.', 'Your computer is back on "%(name)s".'),
@@ -679,6 +738,10 @@ texts({
     'waiting_back': ('Der Echo startet neu. Ich warte, bis er wieder da ist ...',
                      'The Echo restarts. Waiting for it to be back ...'),
     'repaired': ('Fertig. Der Echo „%(name)s“ läuft wieder.', 'Done. The Echo "%(name)s" is running again.'),
+    'repaired_maybe': ('Im WLAN ist jetzt der Echo „%(name)s“ zu sehen. Ob das der reparierte ist, kann ich von hier\n'
+                       'nicht sicher sagen: Leuchtet dein Echo nicht mehr rot oder gelb, läuft er wieder.',
+                       'The Echo "%(name)s" is on the network now. Whether it is the repaired one cannot be told\n'
+                       'from here: if your Echo is no longer red or yellow, it is running again.'),
     'still_rescue': ('Der Echo ist wieder im Rettungsmodus gestartet.', 'The Echo started into Rescue Mode again.'),
     'still_rescue_todo': ('Starte das Programm noch einmal und wähle „Reverbox neu aufspielen“.',
                           'Start the program again and choose "Install Reverbox again".'),

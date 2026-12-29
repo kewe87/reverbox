@@ -15,7 +15,7 @@ import subprocess
 import time
 from xml.sax.saxutils import escape
 
-from reverboxlib import IS_MACOS, IS_WINDOWS, tool
+from reverboxlib import IS_MACOS, IS_WINDOWS, tool, write_private
 
 JOIN_WAIT = 40  # seconds until a network is joined
 
@@ -189,8 +189,20 @@ class Nmcli(Wifi):
     def join(self, ssid, password, interface, had):
         if had:
             return self.run('connection', 'up', 'id', ssid)[0] == 0
-        args = ['device', 'wifi', 'connect', ssid] + (['password', password] if password else [])
-        return self.run(*(args + ['ifname', interface, 'name', ssid]))[0] == 0
+        # Added by hand, not by "device wifi connect": only so it is never joined by itself, and the password is
+        # read from a file instead of standing in the arguments, where every program on this computer sees them.
+        add = ['connection', 'add', 'type', 'wifi', 'con-name', ssid, 'ifname', interface, 'ssid', ssid,
+               'autoconnect', 'no'] + (['wifi-sec.key-mgmt', 'wpa-psk'] if password else [])
+        if self.run(*add)[0] != 0:
+            return False
+        if not password:
+            return self.run('connection', 'up', 'id', ssid)[0] == 0
+        path = os.path.join(self.home, 'wifi-secret')
+        write_private(path, '802-11-wireless-security.psk:%s\n' % password)
+        try:
+            return self.run('connection', 'up', 'id', ssid, 'passwd-file', path)[0] == 0
+        finally:
+            os.remove(path)
 
     def forget(self, ssid):
         self.run('connection', 'delete', 'id', ssid)
