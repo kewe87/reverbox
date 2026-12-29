@@ -488,7 +488,7 @@ class Release(unittest.TestCase):
             'reverbox-echod-arm', 'reverbox-rootfs-$Version.tar.gz', 'manifest.json', 'manifest.json.sig',
             'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
             'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz',
-            'reverbox-rescue-apks.tar', 'reverbox-rescue-arm'])
+            'reverbox-rescue-apks.tar', 'reverbox-rescue-arm', 'Reverbox-$Version.zip'])
 
     def test_it_carries_rescue_mode(self):
         # The names install.py asks the signed manifest for.
@@ -606,9 +606,9 @@ class Release(unittest.TestCase):
     def test_its_manifest(self):
         manifest = self.src[self.src.index('& $Go run ./cmd/mkmanifest'):self.src.index('mkmanifest failed')]
         self.assertEqual(re.findall(r'(?<= )-(?:rootfs-)?arm[\w-]*', manifest), ['-arm-dot', '-rootfs-arm-dot'])
-        self.assertEqual(re.findall(r"-asset \(Join-Path \$out '([^']+)'\)", manifest), [
+        self.assertEqual(re.findall(r'''-asset \(Join-Path \$out ['"]([^'"]+)['"]\)''', manifest), [
             'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb', 'reverbox-rescue-apks.tar',
-            'reverbox-rescue-arm'])
+            'reverbox-rescue-arm', 'Reverbox-$Version.zip'])
         self.assertIn('-expires $ManifestExpires', manifest)
         self.assertIn('-sign-key $SignKey', manifest)
 
