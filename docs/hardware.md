@@ -1,7 +1,5 @@
 # Echo 2nd gen (2017) — `radar`
 
-<img src="../images/radar.png" alt="RADAR" width="90" align="right">
-
 The Echo (2nd generation) has the SoC, partition table and boot chain of the Echo Dot 2nd gen, in a bigger
 cabinet: a woofer and tweeter behind an external amp, and no USB port on the outside. **Status: supported, tested
 on two units so far.** Install steps are in [the install guide](install.md). This page collects what has been
