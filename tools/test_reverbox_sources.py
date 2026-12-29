@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import os
+import pathlib
 import tarfile
 import tempfile
 import unittest
@@ -51,6 +52,42 @@ class Apk(unittest.TestCase):
             with open(path, 'wb') as f:
                 f.write(part('.SIGN.RSA', b'sig') + part('.PKGINFO', pkginfo) + part('bin/tool', b'x'))
             self.assertEqual(rs.apk_info(path), PACKAGES[0])
+
+
+class Aports(unittest.TestCase):
+    """Local repositories stand in for the two servers."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.cache = os.path.join(tmp.name, 'cache')
+        server = os.path.join(tmp.name, 'server')
+        os.makedirs(os.path.join(server, 'main', 'tool'))
+        with open(os.path.join(server, 'main', 'tool', 'APKBUILD'), 'wb') as f:
+            f.write(APKBUILD)
+        for args in (('init', '-q'), ('add', 'main'),
+                     ('-c', 'user.name=t', '-c', 'user.email=t@invalid', '-c', 'commit.gpgsign=false',
+                      'commit', '-q', '-m', 't'),
+                     ('config', 'uploadpack.allowFilter', 'true'),
+                     ('config', 'uploadpack.allowAnySHA1InWant', 'true')):
+            rs.git(server, *args)
+        self.commit = rs.git(server, 'rev-parse', 'HEAD').decode().strip()
+        self.server = pathlib.Path(server).as_uri()
+        self.dead = pathlib.Path(tmp.name, 'nothing').as_uri()
+        self.addCleanup(setattr, rs, 'APORTS_REMOTES', rs.APORTS_REMOTES)
+
+    def files(self, first, second):
+        rs.APORTS_REMOTES = (('mirror', first), ('origin', second))
+        return rs.aports_files(self.cache, 'tool', self.commit)
+
+    def test_second_server_when_the_first_is_dead(self):
+        self.assertEqual(self.files(self.dead, self.server), {'APKBUILD': APKBUILD})
+
+    def test_both_dead_names_both(self):
+        with self.assertRaises(rs.Problem) as caught:
+            self.files(self.dead + '-a', self.dead + '-b')
+        self.assertIn(self.dead + '-a', str(caught.exception))
+        self.assertIn(self.dead + '-b', str(caught.exception))
 
 
 class Check(unittest.TestCase):
