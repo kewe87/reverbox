@@ -27,7 +27,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from reverboxlib import default_dir, fail, head_is_android, md5, need, note, run_main, step  # noqa: E402
+from reverboxlib import default_dir, fail, head_is_android, md5, need, note, run_main, ssh_command, step  # noqa: E402
 from image import BOARD_NAMES, BOARD_TYPE_IDS, PARTS, is_linux_image  # noqa: E402
 
 PROBE_SCRIPT = r'''
@@ -103,6 +103,8 @@ def main():
                     help="copy only what update-boot.py reads (recovery.img)")
     ap.add_argument('--backups', default=default_dir('BACKUPS', 'backups'))
     ap.add_argument('--ssh', default='ssh')
+    ap.add_argument('--ssh-option', action='append', default=[], metavar='KEY=VALUE',
+                    help="a further ssh setting, as in ssh's own configuration; may be given more than once")
     a = ap.parse_args()
     need(a.ssh, 'an OpenSSH client (built into Windows 10 and later, Linux and macOS)')
 
@@ -110,7 +112,7 @@ def main():
         fail("invalid serial '%s'" % a.serial)
 
     target_host = 'root@' + a.address
-    ssh = [a.ssh, '-o', 'ConnectTimeout=10', target_host]
+    ssh = ssh_command(a.ssh, a.ssh_option) + ['-o', 'ConnectTimeout=10', target_host]
 
     def remote(command):
         r = subprocess.run(ssh + [command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

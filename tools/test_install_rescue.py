@@ -290,7 +290,7 @@ class Ensure(unittest.TestCase):
         self.put('recovery.img', b'ANDROID!' + bytes(1000))
         self.built = IMAGE
 
-    def ensure(self, unit):
+    def ensure(self, unit, force=False):
         def build(header, kernel, program, firmware, rel, out, password, password_file, name=None):
             self.password = password
             with open(out, 'wb') as f:
@@ -310,7 +310,7 @@ class Ensure(unittest.TestCase):
                 mock.patch.object(br, 'build_unit_image', build), mock.patch.object(br, 'read_image', read), \
                 mock.patch.object(ir.os, 'urandom', return_value=TAG), mock.patch.object(ir, 'time', stood_in), \
                 contextlib.redirect_stdout(said):
-            wrote = ir.ensure(unit, SERIAL, self.folder, rel, os.path.join(self.backups, 'work'))
+            wrote = ir.ensure(unit, SERIAL, self.folder, rel, os.path.join(self.backups, 'work'), force)
         self.assertNotIn(FILES['etc/techo5/rescue-password'][1].decode().strip(), said.getvalue())
         return wrote
 
@@ -322,6 +322,14 @@ class Ensure(unittest.TestCase):
         self.built = IMAGE.ljust(FULL, b'\0')
         self.assertFalse(self.ensure(unit))
         self.assertEqual(unit.did, [])
+
+    def test_force_writes_a_current_one_again_and_tests_it(self):
+        unit = Booting(IMAGE.ljust(FULL, b'\0'), fixed='y')
+        self.built = IMAGE.ljust(FULL, b'\0')
+        self.assertTrue(self.ensure(unit, force=True))
+        self.assertEqual(len(self.writes(unit)), 1)
+        self.assertEqual(unit.fed['probe'], ('pending %s\n' % HERE_ID).encode())
+        self.assertIn('reboot', unit.did[-1][0])
 
     def test_a_missing_one_is_written_and_tested_before_it_is_counted_on(self):
         unit = Booting()

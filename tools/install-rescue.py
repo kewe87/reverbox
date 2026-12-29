@@ -7,7 +7,10 @@ the same run as the rest; this is for adding it later, and for taking it out.
     python3 tools/install-rescue.py check  --serial <serial> --address <address>
     python3 tools/install-rescue.py arm    --serial <serial> --address <address> [--dry-run]
     python3 tools/install-rescue.py remove --serial <serial> --address <address> [--dry-run]
+    python3 tools/install-rescue.py ensure --serial <serial> --address <address> [--force]
 
+ensure  brings the unit's rescue system up to the release's: built here, written, tested on the unit (about 8
+        minutes) and only then counted on. A current one is left alone; --force writes and tests it again.
 write   saves p11 to backups/<serial>/, writes the image to p11 and reads it back; if that is not the image, what was
         there before goes back. The unit does not count on it yet: it starts as it always did.
 check   whether that image has run on this unit since, and gone back to Reverbox. It leaves a mark for each, which only a
@@ -39,8 +42,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from image import BOARD_NAMES, BOARD_TYPE_IDS  # noqa: E402
-from reverboxlib import (Fail, default_dir, fail, hash_file, kept_file, need, note, run_main, step,  # noqa: E402
-                         write_private)
+from reverboxlib import (Fail, default_dir, fail, hash_file, kept_file, need, note, run_main, ssh_command,  # noqa: E402
+                         step, write_private)
 
 _spec = importlib.util.spec_from_file_location('build_rescue', os.path.join(HERE, 'build-rescue.py'))
 build_rescue = importlib.util.module_from_spec(_spec)
@@ -183,8 +186,8 @@ def cleanup_steps():
 class Unit:
     """The unit, over SSH."""
 
-    def __init__(self, ssh, address):
-        self.ssh = [ssh, '-o', 'ConnectTimeout=10', 'root@' + address]
+    def __init__(self, ssh, address, options=()):
+        self.ssh = ssh_command(ssh, options) + ['-o', 'ConnectTimeout=10', 'root@' + address]
 
     def run(self, command, stdin=b''):
         r = subprocess.run(self.ssh + [command], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -425,10 +428,11 @@ def wait_for_test(unit, image_id):
     fail('the unit did not report the test of the rescue system as passed within %d minutes' % (TEST_WAIT // 60))
 
 
-def ensure(unit, serial, folder, rel, work):
+def ensure(unit, serial, folder, rel, work, force=False):
     """Makes sure the unit counts on the release's rescue system (rel: image.ReverboxRelease) before anything is
-    written that relies on it. One that is current is left alone; a missing or older one is written, tested on the unit
-    and only then counted on. folder: the unit's backup folder. Returns whether it wrote one."""
+    written that relies on it. One that is current is left alone, unless force says to write it again; a missing or
+    older one is written, tested on the unit and only then counted on. folder: the unit's backup folder. Returns
+    whether it wrote one."""
     kv = probe(unit, serial)
     check_healthy(kv)
     files = rel.rescue_files(build_rescue.BOARD)
@@ -459,11 +463,13 @@ def ensure(unit, serial, folder, rel, work):
                 if old_files and build_rescue.NAME_FILE in old_files else None)
         new = os.path.join(tmp, 'rescue.img')
         build_rescue.build_unit_image(header, kernel, program, firmware, rel, new, password, None, name)
-        if old_files and kv['fixed'] and build_rescue.same_system(old, new):
+        current = bool(old_files and kv['fixed'] and build_rescue.same_system(old, new))
+        if current and not force:
             note('Rescue Mode: the one on this unit is current')
             return False
         note('Rescue Mode: %s; it is written and tested before anything else' % (
-            'the one on this unit is older than the release\'s' if old_files else 'not on this unit yet'))
+            'the one on this unit is current, and is written again as asked' if current
+            else 'the one on this unit is older than the release\'s' if old_files else 'not on this unit yet'))
         rc, _ = unit.run('grep -q rescue-probe /etc/techo5/boot.sh')
         if rc != 0:
             fail("the unit's system is too old to test a rescue system: update it in Home Assistant first")
@@ -488,9 +494,22 @@ def ensure(unit, serial, folder, rel, work):
     return True
 
 
+def ensure_from_release(unit, a):
+    """ensure() as a command: brings the unit's Rescue Mode up to the release's, with --force even one that is."""
+    header = os.path.join(a.folder, 'recovery.img')
+    if not os.path.exists(header):
+        fail('no TWRP backup at %s: take one with tools/backup.py first' % header)
+    os.makedirs(a.work, exist_ok=True)
+    rel = build_rescue.ReverboxRelease(a.work, a.release, build_rescue.BOARD)
+    note('Reverbox %s: rescue packages checked' % rel.version)
+    step('Rescue Mode')
+    wrote = ensure(unit, a.serial, a.folder, rel, a.work, a.force)
+    print('Done: the unit counts on the rescue system of Reverbox %s%s.' % (rel.version, '' if wrote else ' already'))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('action', choices=('write', 'check', 'arm', 'remove'))
+    ap.add_argument('action', choices=('write', 'check', 'arm', 'remove', 'ensure'))
     ap.add_argument('--serial', required=True, help="the unit's serial number, compared with the unit's own")
     ap.add_argument('--address', required=True, help="the unit's address on your network")
     ap.add_argument('--backups', default=default_dir('BACKUPS', 'backups'))
@@ -498,11 +517,21 @@ def main():
     ap.add_argument('--boot-b', help='for remove: what goes back into boot_b (default: the backup in <backups>/<serial>)')
     ap.add_argument('--dry-run', action='store_true', help='check everything and name each write, without making one')
     ap.add_argument('--ssh', default='ssh')
+    ap.add_argument('--ssh-option', action='append', default=[], metavar='KEY=VALUE',
+                    help="a further ssh setting, as in ssh's own configuration; may be given more than once")
+    ap.add_argument('--force', action='store_true', help='for ensure: write it again even when the one there is current')
+    ap.add_argument('--release', default='latest', help='for ensure: a release tag (vX.Y.Z), or latest')
+    ap.add_argument('--work', default=default_dir('WORK', 'build'), help='for ensure: where downloads go')
     a = ap.parse_args()
     a.folder = os.path.join(a.backups, a.serial)
     a.image = a.image or kept_file(a.folder, 'reverbox-rescue.img', 'techo5-rescue.img')
     need(a.ssh, 'an OpenSSH client (built into Windows 10 and later, Linux and macOS)')
-    {'write': write, 'check': check, 'arm': arm, 'remove': remove}[a.action](Unit(a.ssh, a.address), a)
+    if a.force and a.action != 'ensure':
+        fail('--force goes with ensure')
+    if a.action == 'ensure' and a.dry_run:
+        fail('ensure has no --dry-run')
+    {'write': write, 'check': check, 'arm': arm, 'remove': remove, 'ensure': ensure_from_release}[a.action](
+        Unit(a.ssh, a.address, a.ssh_option), a)
 
 
 if __name__ == '__main__':

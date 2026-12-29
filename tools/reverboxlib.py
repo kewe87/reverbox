@@ -120,6 +120,14 @@ def tool(exe):
     return [exe]
 
 
+def ssh_command(exe, options=None):
+    """ssh with further -o settings, each as ssh's own configuration writes it (Key=Value)."""
+    out = tool(exe)
+    for option in options or ():
+        out += ['-o', option]
+    return out
+
+
 def need(exe, hint):
     if exe.endswith('.py') and os.path.exists(exe):
         return

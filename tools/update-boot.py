@@ -45,7 +45,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from reverboxlib import Fail, default_dir, fail, head_is_android, md5, need, note, run_main, step  # noqa: E402
+from reverboxlib import (Fail, default_dir, fail, head_is_android, md5, need, note, run_main, ssh_command,  # noqa: E402
+                         step)
 from image import (BOARD_TYPE_IDS, KERNEL_61_VERSIONS, ReverboxRelease, build_boot_image,  # noqa: E402
                    is_linux_image, kernel_board, kernel_is_61, kernel_is_618, kernel_is_probe)
 
@@ -159,6 +160,8 @@ def main():
     ap.add_argument('--backups', default=default_dir('BACKUPS', 'backups'))
     ap.add_argument('--work', default=default_dir('WORK', 'build'))
     ap.add_argument('--ssh', default='ssh')
+    ap.add_argument('--ssh-option', action='append', default=[], metavar='KEY=VALUE',
+                    help="a further ssh setting, as in ssh's own configuration; may be given more than once")
     a = ap.parse_args()
     need(a.ssh, 'an OpenSSH client (built into Windows 10 and later, Linux and macOS)')
 
@@ -167,7 +170,7 @@ def main():
     image = os.path.join(unit, 'reverbox-linux-next.img')
 
     target = 'root@' + a.address
-    ssh = [a.ssh, '-o', 'ConnectTimeout=10', target]
+    ssh = ssh_command(a.ssh, a.ssh_option) + ['-o', 'ConnectTimeout=10', target]
 
     def remote(command):
         r = subprocess.run(ssh + [command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -258,7 +261,7 @@ def main():
         # Before anything of 6.18 is written: the way back the unit takes by itself. It may restart the unit.
         step('Rescue Mode')
         try:
-            install_rescue.ensure(install_rescue.Unit(a.ssh, a.address), a.serial, unit, rel, a.work)
+            install_rescue.ensure(install_rescue.Unit(a.ssh, a.address, a.ssh_option), a.serial, unit, rel, a.work)
         except Fail as e:
             fail('%s.\n   Linux 6.18 was not written, and the unit keeps the kernel it had.' % str(e).rstrip('.'))
 
@@ -287,7 +290,8 @@ def main():
     healthy = False
     deadline = time.time() + 6 * 60
     while time.time() < deadline:
-        r = subprocess.run([a.ssh, '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes', target,
+        r = subprocess.run(ssh_command(a.ssh, a.ssh_option) + [
+                            '-o', 'ConnectTimeout=4', '-o', 'BatchMode=yes', target,
                             'cat /proc/sys/kernel/random/boot_id; dd if=/dev/mmcblk0p8 bs=512 skip=14 count=1 2>/dev/null | tr -d "\\000"'],
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         text = r.stdout.decode('utf-8', 'replace')
