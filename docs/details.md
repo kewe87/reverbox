@@ -185,8 +185,8 @@ healthy start. It has no `--dry-run`.
 If the new image doesn't come up, a unit with Rescue Mode puts the last good image back by itself. A start counts as
 healthy without a check of the Wi-Fi connection, though: a later problem is not undone by itself.
 
-On Linux 6.18 the Echo cannot open its own setup hotspot. **Go back to Linux 6.1 before you change your router or its
-password.** An Echo on 6.18 that has already lost its network needs fastboot: hold volume down while powering on, run
+An Echo that has lost its network gets the new one [over Bluetooth](#changing-wi-fi), which has not been tried on Linux
+6.18 yet. If that does not work, use fastboot: hold volume down while powering on, run
 `fastboot flash recovery backups/<serial>/recovery.img`, unplug it, plug it in while holding **+** to start TWRP, and
 [run the installer](#what-the-installer-does) again, with `--wifi "<network name>"` for the new network. That puts it
 back on Linux 6.1. (`back-to-linux.sh` would bring the 6.18 image back.)
@@ -219,8 +219,8 @@ kernel. [Updating the boot image](#updating-the-boot-image) says what the comman
 
 Known limits of Linux 6.18:
 
-- The Echo cannot open its own setup hotspot. Go back to 6.1 before you change your router or its password. One that
-  has already lost its network needs [the fastboot steps](#updating-the-boot-image).
+- The Echo cannot open its own hotspot, which it uses on networks with a sign-in page, as in hotels. A network at home
+  is changed [over Bluetooth](#changing-wi-fi); that has not been tried on 6.18 yet.
 - A start counts as healthy without a check of the Wi-Fi connection. After that, a later problem is not undone by
   itself.
 - There is no USB console, as on Linux 6.1.

@@ -1,5 +1,7 @@
 # Changelog
 
+**English** · [Deutsch](CHANGELOG.de.md)
+
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
@@ -7,56 +9,59 @@ second release of December 2026. Each version's section names the TECHO5 version
 
 This version is based on TECHO5 Dot v1.0.117 and the changes made there since. Compared with 2026.12.2:
 
-### Added
+### ✨ Added
 
-- Hang watch: when the daemon stops answering for about 90 seconds, it is started again; if that does not help, the
-  Echo restarts, a limited number of times.
-- Sensors for dropped Wi-Fi connections, audio dropouts and wake words that were turned down.
-- With Home Assistant gone for two minutes, the Echo says so after the wake word (English and German; a tone in other
-  languages). It can be turned off on the setup page.
-- Optional: alarms and timers, and system entities, under two devices of their own in Home Assistant. Off by default;
+- 🩺 **Hang watch.** When the daemon stops answering for about 90 seconds, it is started again; if that does not help,
+  the Echo restarts, a limited number of times.
+- 📊 **New sensors** for dropped Wi-Fi connections, audio dropouts and wake words that were turned down.
+- 📢 **It tells you when Home Assistant is gone.** After two minutes without it, the Echo says so after the wake word
+  (English and German; a tone in other languages). It can be turned off on the setup page.
+- ⏰ **Optional: separate devices** in Home Assistant for alarms and timers, and for system entities. Off by default;
   turn it off again before you go back to an older version.
 
-### Changed
+### 🔧 Changed
 
-- Security and stability updates. Add-ons are kept further apart from the Echo's own services on Linux 6.18.
-- Linux 6.18 for the Echo 2nd gen. It does not arrive with the update in Home Assistant: you write it once, from the
-  computer that installed the Echo, with this version's `tools/update-boot.py` and SSH switched on (see
+- 🔒 **Security and stability updates.** Add-ons are kept further apart from the Echo's own services on Linux 6.18.
+- 🐧 **Linux 6.18** for the Echo 2nd gen. It does not arrive with the update in Home Assistant: you write it once, from
+  the computer that installed the Echo, with this version's `tools/update-boot.py` and SSH switched on (see
   [Updating the boot image](docs/details.md#updating-the-boot-image)). Linux 6.1 stays the way back:
   `tools/update-boot.py ... --linux-61`.
-- Linux 6.18 is a long-term kernel: its developers plan security updates until December 2028, a year longer than for
-  Linux 6.1. They reach the Echo with new Reverbox versions and `tools/update-boot.py`.
-- [Rescue Mode](docs/rescue.md) is now part of every install and of the change to Linux 6.18. `update-boot.py` sets it
-  up or brings it up to date first, tests it on the Echo, and writes Linux 6.18 only after the test has passed. If the
-  new kernel does not start healthily, Rescue Mode puts the last good one back. The installer's `--no-rescue` is gone.
-- Letting a browser into the setup page shows the same four-digit code there and on the Echo's side to compare, and a
-  first Home Assistant can add an Echo without a key only for 30 minutes after a start, or when you open it.
-- The light comes on as soon as the wake word is heard; the tone still waits for Home Assistant's check.
-- New installs start on Linux 6.1; move them to 6.18 with `update-boot.py` afterwards.
+- 📅 **Maintained for longer.** Linux 6.18 is a long-term kernel: its developers plan security updates until December
+  2028, a year longer than for Linux 6.1. They reach the Echo with new Reverbox versions and `tools/update-boot.py`.
+- 🛟 **[Rescue Mode](docs/rescue.md) is always included**, in every install and in the change to Linux 6.18.
+  `update-boot.py` sets it up or brings it up to date first, tests it on the Echo, and writes Linux 6.18 only after the
+  test has passed. If the new kernel does not start healthily, Rescue Mode puts the last good one back. The installer's
+  `--no-rescue` is gone.
+- 🔑 **Safer setup.** Letting a browser into the setup page shows the same four-digit code there and on the Echo's side
+  to compare, and a first Home Assistant can add an Echo without a key only for 30 minutes after a start, or when you
+  open it.
+- 💡 **Quicker light.** It comes on as soon as the wake word is heard; the tone still waits for Home Assistant's check.
+- 📦 **New installs** start on Linux 6.1; move them to 6.18 with `update-boot.py` afterwards.
 
-### Known limits of Linux 6.18
+### ⚠️ Good to know about Linux 6.18
 
-- The Echo cannot open its own setup hotspot. Go back to Linux 6.1 before you change your router or its password: one
-  that has already lost its network needs the fastboot steps under
-  [Updating the boot image](docs/details.md#updating-the-boot-image).
-- A start counts as healthy without a check of the Wi-Fi connection. After that, a later problem is not undone by
-  itself.
-- There is no USB console, as on Linux 6.1.
+- 📶 **Changing your Wi-Fi:** hold the mute button for five seconds and send the new network over Bluetooth, from Home
+  Assistant or [improv-wifi.com](https://www.improv-wifi.com) ([how](docs/details.md#changing-wi-fi)). We have not tried
+  this on Linux 6.18 yet.
+- 🏨 **Networks with a sign-in page**, as in hotels: on Linux 6.18 the Echo cannot open the hotspot of its own that it
+  uses to pass that page on to your phone.
+- 🛟 **Rescue Mode steps in when a new kernel does not start.** If it starts and only the Wi-Fi does not work, the Echo
+  does not go back by itself: see [Updating the boot image](docs/details.md#updating-the-boot-image).
 
 ## 2026.12.2 (Beta)
 
 This version is based on TECHO5 Dot v1.0.116 and the changes made there since. Compared with 2026.12.1:
 
-### Added
+### ✨ Added
 
 - A switch in Home Assistant for each installed add-on, to stop and start it. Thanks to gitze.
 
-### Improved
+### 🚀 Improved
 
 - "Stop" is heard far better over the speaker's own voice.
 - The helper for Amazon's wake words is smaller.
 
-### Fixed
+### 🐞 Fixed
 
 - With Home Assistant's wake word check on, the light ring no longer flashes at a wake word that the check turns
   down. It comes on once Home Assistant accepts the wake word.
@@ -72,13 +77,13 @@ This version is based on TECHO5 Dot v1.0.116 and the changes made there since. C
 The first public version, for the Echo 2nd gen only. This version is based on TECHO5 Dot v1.0.115. Compared with that
 version:
 
-### Security
+### 🔒 Security
 
 - Security and stability improvements.
 - Tighter network and performance counter settings from the first moment of the start.
 - Updates are accepted only with the Reverbox signing key.
 
-### Added
+### ✨ Added
 
 - **Its own Linux 6.1 kernel**, up to date (6.1.196).
 - Coming from TECHO5 Dot, you install once again from a computer: see
@@ -94,7 +99,7 @@ version:
   these values from the device and evens out the microphones with them.
 - A sharper microphone mix to try out (*Superdirective beam*).
 
-### Improved
+### 🚀 Improved
 
 - A spoken wake sound of your own is cut out of the recording before speech-to-text.
 - Music from Music Assistant takes less work to keep in step, and Wi-Fi checks no longer interrupt it.
@@ -102,12 +107,12 @@ version:
   the moment you call until the conversation ends, while the music runs on. A room playing in a group is only
   turned down.
 
-### Removed
+### 🗑️ Removed
 
 - Spotify Connect on the device. Spotify plays through Music Assistant instead.
 - Files for other Echo models are not part of the releases.
 
-### Known limits
+### ⚠️ Known limits
 
 - Tested on two devices so far. The installer has only run in simulations, not on a device yet.
 - On Linux 6.1, the Wi-Fi hotspot (the one of Rescue mode too), AirPlay 2 and Bluetooth have not been tried yet.

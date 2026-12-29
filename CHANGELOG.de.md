@@ -1,0 +1,127 @@
+# Änderungen
+
+[English](CHANGELOG.md) · **Deutsch**
+
+Alle wichtigen Änderungen an Reverbox. Eine Version besteht aus Jahr, Monat und laufender Nummer im Monat:
+`2026.12.2` ist die zweite Veröffentlichung im Dezember 2026. Jeder Abschnitt nennt die TECHO5-Version, auf der er
+aufbaut.
+
+## 2026.12.3
+
+Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf. Neu gegenüber 2026.12.2:
+
+### ✨ Neu
+
+- 🩺 **Hängerschutz.** Antwortet das Programm auf dem Echo etwa 90 Sekunden lang nicht mehr, wird es neu gestartet.
+  Hilft das nicht, startet der Echo neu, allerdings nur begrenzt oft.
+- 📊 **Neue Sensoren** für WLAN-Abbrüche, Tonaussetzer und abgelehnte Weckwörter.
+- 📢 **Er sagt, wenn Home Assistant weg ist.** Nach zwei Minuten ohne Verbindung meldet der Echo das nach dem Weckwort
+  (auf Deutsch und Englisch, in anderen Sprachen mit einem Ton). Das lässt sich auf der Einrichtungsseite abschalten.
+- ⏰ **Auf Wunsch: eigene Geräte** in Home Assistant für Wecker und Timer sowie für die Systemwerte. Ab Werk aus.
+  Schalte es wieder aus, bevor du zu einer älteren Version zurückgehst.
+
+### 🔧 Geändert
+
+- 🔒 **Sicherheits- und Stabilitätsupdates.** Unter Linux 6.18 sind Add-ons strenger von den Diensten des Echos
+  getrennt.
+- 🐧 **Linux 6.18** für den Echo der 2. Generation. Es kommt nicht mit dem Update in Home Assistant: Du spielst es
+  einmal von dem Computer auf, mit dem du den Echo eingerichtet hast, mit `tools/update-boot.py` aus dieser Version und
+  eingeschaltetem SSH (siehe [Updating the boot image](docs/details.md#updating-the-boot-image), englisch). Der Rückweg
+  auf Linux 6.1 bleibt offen: `tools/update-boot.py ... --linux-61`.
+- 📅 **Länger gepflegt.** Linux 6.18 ist ein Kernel mit langer Pflege: Seine Entwickler planen Sicherheitsupdates bis
+  Dezember 2028, ein Jahr länger als für Linux 6.1. Auf den Echo kommen sie mit neuen Reverbox-Versionen und
+  `tools/update-boot.py`.
+- 🛟 **Der [Rettungsmodus](docs/rescue.md) ist immer dabei**, bei jeder Installation und beim Wechsel auf Linux 6.18.
+  `update-boot.py` richtet ihn zuerst ein oder bringt ihn auf den neuesten Stand, testet ihn auf dem Echo und schreibt
+  Linux 6.18 erst nach bestandenem Test. Startet der neue Kernel nicht sauber, stellt der Rettungsmodus den letzten
+  funktionierenden wieder her. Die Option `--no-rescue` des Installationsprogramms entfällt.
+- 🔑 **Sicherere Einrichtung.** Wenn du einen Browser für die Einrichtungsseite freigibst, erscheint dort und auf der
+  Seite des Echos derselbe vierstellige Code zum Vergleichen. Ein erstes Home Assistant kann einen Echo ohne Schlüssel
+  nur noch in den ersten 30 Minuten nach dem Start hinzufügen, oder wenn du es freigibst.
+- 💡 **Schnelleres Licht.** Es geht an, sobald das Weckwort erkannt ist. Der Ton wartet weiter auf die Prüfung durch
+  Home Assistant.
+- 📦 **Neue Installationen** starten mit Linux 6.1. Wechsle danach mit `update-boot.py` auf 6.18.
+
+### ⚠️ Gut zu wissen bei Linux 6.18
+
+- 📶 **WLAN wechseln:** Halte die Stummtaste fünf Sekunden lang und schicke das neue WLAN über Bluetooth, aus Home
+  Assistant oder von [improv-wifi.com](https://www.improv-wifi.com) ([Anleitung](docs/details.md#changing-wi-fi),
+  englisch). Unter Linux 6.18 haben wir das noch nicht ausprobiert.
+- 🏨 **WLANs mit Anmeldeseite**, zum Beispiel im Hotel: Unter Linux 6.18 kann der Echo den eigenen Hotspot nicht öffnen,
+  über den er diese Seite sonst an dein Handy weiterreicht.
+- 🛟 **Der Rettungsmodus springt ein, wenn ein neuer Kernel nicht startet.** Startet er und nur das WLAN geht nicht,
+  wechselt der Echo nicht von selbst zurück: siehe
+  [Updating the boot image](docs/details.md#updating-the-boot-image) (englisch).
+
+## 2026.12.2 (Beta)
+
+Diese Version baut auf TECHO5 Dot v1.0.116 und den Änderungen dort seither auf. Neu gegenüber 2026.12.1:
+
+### ✨ Neu
+
+- Ein Schalter in Home Assistant für jedes installierte Add-on, um es anzuhalten und zu starten. Danke an gitze.
+
+### 🚀 Verbessert
+
+- „Stop“ wird deutlich besser verstanden, während der Lautsprecher selbst spricht.
+- Das Hilfsprogramm für Amazons Weckwörter ist kleiner.
+
+### 🐞 Behoben
+
+- Prüft Home Assistant das Weckwort, blitzt der Lichtring bei einem abgelehnten Weckwort nicht mehr auf. Er geht erst
+  an, wenn Home Assistant das Weckwort annimmt.
+- Musik aus Music Assistant bleibt nicht mehr stumm, wenn die Uhr erst gestellt wird, nachdem die Musik schon
+  eingereiht war. Snapcast richtet sich jetzt nach derselben Zeit.
+- Nach dem Aus- und Einschalten des Sendspin-Schalters findet Music Assistant den Lautsprecher wieder.
+- Startet der AirPlay-Empfänger neu, bleibt der Ton im Takt und wird nicht mehr zu lautem Rauschen.
+- Ein Add-on, das beim Starten noch am Anhalten ist, startet jetzt wieder.
+- Auf der Einrichtungsseite bleiben geöffnete Einstellungen offen, während ein Add-on installiert oder der Lautsprecher
+  aktualisiert wird.
+
+## 2026.12.1 (Beta)
+
+Die erste öffentliche Version, nur für den Echo der 2. Generation. Sie baut auf TECHO5 Dot v1.0.115 auf. Neu gegenüber
+dieser Version:
+
+### 🔒 Sicherheit
+
+- Verbesserungen bei Sicherheit und Stabilität.
+- Strengere Einstellungen für Netzwerk und Leistungszähler vom ersten Moment des Starts an.
+- Updates werden nur mit dem Signaturschlüssel von Reverbox angenommen.
+
+### ✨ Neu
+
+- **Ein eigener Kernel mit Linux 6.1** auf aktuellem Stand (6.1.196).
+- Wer von TECHO5 Dot kommt, installiert einmal neu von einem Computer aus: siehe
+  [Coming from TECHO5 Dot](docs/install.md#coming-from-techo5-dot) (englisch).
+- Der Kernel mit Linux 6.1 unterstützt ein eigenes WLAN des Lautsprechers.
+- **Rettungsmodus**: ein kleines zweites System mit eigenem geschütztem WLAN und einer Reparaturseite. Es installiert
+  Firmware aus diesem Repository, von einem Link oder aus einer Datei und läuft auf demselben Kernel 6.1. Das
+  Installationsprogramm richtet es im selben Durchgang ein, und der Lautsprecher testet es, bevor er sich darauf
+  verlässt ([docs/rescue.md](docs/rescue.md), englisch). Solange es da ist, startet Fire OS nicht mehr, bis du es
+  entfernst.
+- **Automatische Updates im Leerlauf**: Der Lautsprecher kann stündlich nach Updates suchen und sie installieren, wenn
+  ihn niemand benutzt. Er wartet auf Musik, Gespräche und das Babyfon.
+- **Mikrofonabgleich ab Werk**: Die sieben Mikrofone jedes Echos wurden in der Fabrik vermessen. Reverbox liest diese
+  Werte aus dem Gerät und gleicht die Mikrofone damit ab.
+- Eine schärfere Mikrofonmischung zum Ausprobieren (*Superdirective beam*).
+
+### 🚀 Verbessert
+
+- Ein eigener gesprochener Weckton wird vor der Spracherkennung aus der Aufnahme herausgeschnitten.
+- Musik aus Music Assistant im Takt zu halten kostet weniger Rechenzeit, und WLAN-Prüfungen unterbrechen sie nicht mehr.
+- *Music during a turn: Pause* gilt jetzt auch für Musik aus Music Assistant (Sendspin): Vom Rufen bis zum Ende des
+  Gesprächs ist es im Raum still, während die Musik weiterläuft. Spielt der Raum in einer Gruppe, wird er nur leiser.
+
+### 🗑️ Entfernt
+
+- Spotify Connect auf dem Gerät. Spotify läuft stattdessen über Music Assistant.
+- Dateien für andere Echo-Modelle gehören nicht zu den Veröffentlichungen.
+
+### ⚠️ Bekannte Grenzen
+
+- Bisher auf zwei Geräten getestet. Das Installationsprogramm lief nur in Simulationen, noch nicht auf einem Gerät.
+- Unter Linux 6.1 sind das eigene WLAN (auch das des Rettungsmodus), AirPlay 2 und Bluetooth noch nicht ausprobiert.
+- Linux 6.1 hat keine USB-Konsole.
+- Der Rettungsmodus ist neu und hat noch keinen defekten Lautsprecher repariert. Lass die Drähte dran, bis du ihn
+  ausprobiert hast.

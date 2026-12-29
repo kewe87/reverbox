@@ -165,8 +165,7 @@ move the Echo to Linux 6.18:
 python3 tools/update-boot.py --serial <serial> --address <address>
 ```
 
-Read [Linux 6.18 and 6.1 on the Echo 2nd gen](details.md#linux-618-and-61-on-the-echo-2nd-gen) first: on 6.18 the Echo
-cannot open its own setup hotspot.
+Read [Linux 6.18 and 6.1 on the Echo 2nd gen](details.md#linux-618-and-61-on-the-echo-2nd-gen) first.
 
 ## Step 5: Add it to Home Assistant
 

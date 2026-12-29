@@ -121,7 +121,7 @@ it.
 
 A new install runs Linux 6.1 on the Echo 2nd gen; `tools/update-boot.py` then moves it to Linux 6.18, and
 `--linux-61` moves it back ([how](details.md#linux-618-and-61-on-the-echo-2nd-gen)). 6.18 is built with
-`tools/linux/build-kernel-61.sh --linux-618`. On 6.18 the Echo cannot open its own setup hotspot, there is no USB
+`tools/linux/build-kernel-61.sh --linux-618`. On 6.18 the Echo cannot open its own sign-in hotspot, there is no USB
 console, and a start counts as healthy without a check of the Wi-Fi connection. The rest of this section is about 6.1.
 
 Linux 6.1 is based on
