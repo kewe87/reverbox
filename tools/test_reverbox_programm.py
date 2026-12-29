@@ -7,6 +7,7 @@ tools are stand-ins, the mDNS answers come from a responder on 127.0.0.1, and th
 import contextlib
 import gzip
 import hashlib
+import http.server
 import io
 import json
 import os
@@ -17,7 +18,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import urllib.parse
 import zipfile
 from unittest import mock
 
@@ -25,8 +28,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reverbox  # noqa: E402
 import reverbox_net as net  # noqa: E402
+import reverbox_rescue as rescue  # noqa: E402
 import reverbox_ui  # noqa: E402
 import reverbox_update as update  # noqa: E402
+import reverbox_wifi as wifi  # noqa: E402
 import reverboxlib  # noqa: E402
 
 with open(os.path.join(HERE, 'testdata', 'reverbox-made-up.json'), encoding='utf-8') as _f:
@@ -305,6 +310,275 @@ def free_port():
         return s.getsockname()[1]
 
 
+# netsh with a German Windows' words, as far as the program reads them. wifi.json holds what the computer knows.
+FAKE_NETSH = r'''
+import json, os, re, sys
+here = os.path.dirname(os.path.abspath(__file__))
+path = os.path.join(here, 'wifi.json')
+with open(path, encoding='utf-8') as f:
+    st = json.load(f)
+args = sys.argv[1:]
+
+
+def save():
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(st, f)
+
+
+def value(key):
+    return next((a.split('=', 1)[1] for a in args if a.startswith(key + '=')), '')
+
+
+def say(text):
+    sys.stdout.buffer.write(text.encode('oem' if os.name == 'nt' else 'utf-8', 'replace') + b'\n')
+
+
+if not st['card']:
+    say('Auf dem System ist keine Drahtlosschnittstelle vorhanden.')
+    sys.exit(1)
+what = args[:3]
+if what == ['wlan', 'show', 'interfaces']:
+    say('Es ist 1 Schnittstelle auf dem System vorhanden:\n\n    Name                   : WLAN\n'
+        '    Beschreibung           : Testkarte\n    Status                 : ' +
+        ('Verbunden' if st['current'] else 'Getrennt'))
+    if st['current']:
+        say('    SSID                   : %s\n    BSSID                  : 00:11:22:33:44:55\n'
+            '    Profil                 : %s' % (st['current'], st['current']))
+    sys.exit(0)
+with open(os.path.join(here, 'netsh.log'), 'a', encoding='utf-8') as f:
+    f.write(json.dumps(' '.join(a for a in args if not a.startswith('filename='))) + '\n')
+if what == ['wlan', 'show', 'networks']:
+    if st.get('blocked'):
+        say('Fuer Netzwerkshellbefehle ist die Standortberechtigung erforderlich.')
+        sys.exit(1)
+    say('Schnittstellenname : WLAN\n')
+    for i, name in enumerate(st['air'], 1):
+        say('SSID %d : %s\n    Netzwerktyp             : Infrastruktur' % (i, name))
+elif what == ['wlan', 'show', 'profile']:
+    sys.exit(0 if value('name') in st['profiles'] else 1)
+elif what == ['wlan', 'add', 'profile']:
+    with open(value('filename'), encoding='utf-8') as f:
+        xml = f.read()
+    key = re.search('<keyMaterial>(.*)</keyMaterial>', xml)
+    st['profiles'][re.search('<name>(.*?)</name>', xml).group(1)] = key.group(1) if key else ''
+    st['modes'] = re.findall('<connectionMode>(.*?)</connectionMode>', xml)
+    save()
+elif args[:2] == ['wlan', 'connect']:
+    name = value('name')
+    if name not in st['profiles']:
+        sys.exit(1)
+    st['current'] = name if st['profiles'][name] == st['keys'].get(name, st['profiles'][name]) else ''
+    save()
+elif what == ['wlan', 'delete', 'profile']:
+    st['profiles'].pop(value('name'), None)
+    save()
+else:
+    sys.exit(1)
+'''
+
+RESCUE_SSID = 'Rescue-Mode-EEFF'  # the last four of the Echo's Wi-Fi address
+
+
+class FakeRescue:
+    """The rescue page of an Echo, as server.go and page.go serve it, as far as the program uses it."""
+
+    def __init__(self, test):
+        self.test = test
+        self.mode = 'off'          # 'ap': on its own Wi-Fi; 'home': on the home Wi-Fi, where it wants the password
+        self.password = MADE_UP['password']
+        self.first = 'system'      # what the page offers first
+        self.slots = {'a': 'trial 0', 'b': 'bad'}
+        self.active = 'a'
+        self.prev = False
+        self.healthy_after = True  # whether a restart brings Reverbox back
+        self.refuse_upload = False
+        self.drop_upload = False
+        self.posts, self.files, self.logins = [], {}, []
+        self.staged, self.busy, self.note = None, 0, None
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def reachable(self):
+                if fake.mode == 'home':
+                    return True
+                return fake.mode == 'ap' and fake.test.wifi_now() == RESCUE_SSID
+
+            def signed_in(self):
+                return 'techo5_rescue=session' in (self.headers.get('Cookie') or '')
+
+            def answer(self, status, text, cookie=False, location=''):
+                body = text.encode('utf-8')
+                self.send_response(status)
+                if location:
+                    self.send_header('Location', location)
+                if cookie:
+                    self.send_header('Set-Cookie', 'techo5_rescue=session; Path=/; HttpOnly; SameSite=Strict')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if not self.reachable():
+                    self.close_connection = True
+                    return
+                own = fake.mode == 'ap'
+                signed = self.signed_in() or own
+                if signed and fake.busy:
+                    fake.busy -= 1
+                    if not fake.busy:
+                        fake.finish()
+                self.answer(200, fake.page(signed), cookie=own and not self.signed_in())
+
+            def do_POST(self):
+                if not self.reachable():
+                    self.close_connection = True
+                    return
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                if self.headers.get('Origin') != 'http://' + self.headers['Host']:
+                    return self.answer(403, 'wrong origin')
+                if self.path == '/login':
+                    typed = urllib.parse.parse_qs(body.decode()).get('password', [''])[0]
+                    fake.logins.append(typed)
+                    if typed != fake.password:
+                        fake.note = ('bad', 'That password is not right.')
+                        return self.answer(401, fake.page(False))
+                    return self.answer(303, '', cookie=True, location='/')
+                if not (self.signed_in() or fake.mode == 'ap'):
+                    return self.answer(401, fake.page(False))
+                if self.path == '/upload':
+                    if fake.drop_upload:
+                        self.close_connection = True
+                        return
+                    fields = fake.multipart(self.headers['Content-Type'], body)
+                else:
+                    fields = {k: v[0] for k, v in urllib.parse.parse_qs(body.decode(), keep_blank_values=True).items()}
+                if fields.get('token') != 'the-token':
+                    return self.answer(403, fake.page(True))
+                fake.posts.append((self.path, {k: v for k, v in fields.items() if k != 'token'}))
+                status = fake.act(self.path, fields)
+                if status == 303:
+                    return self.answer(303, '', location='/')
+                self.answer(status, fake.page(True))
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.address = '127.0.0.1:%d' % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def multipart(self, kind, body):
+        boundary = ('--' + kind.split('boundary=')[1]).encode()
+        fields, self.files = {}, {}
+        for part in body.split(boundary)[1:-1]:
+            head, _, data = part[2:-2].partition(b'\r\n\r\n')
+            name = re.search(rb'name="([^"]*)"', head).group(1).decode()
+            filename = re.search(rb'filename="([^"]*)"', head)
+            if filename:
+                self.files[filename.group(1).decode()] = data
+            else:
+                fields[name] = data.decode()
+        fields['order'] = ' '.join(self.files)
+        return fields
+
+    def act(self, path, fields):
+        if path == '/upload':
+            manifest = json.loads(self.files['manifest.json'])
+            right = hashlib.sha256(self.files['system.tar.gz']).hexdigest() == manifest['rootfs']['arm-dot']['sha256']
+            if self.refuse_upload or not right:
+                self.note = ('bad', 'This file does not belong to that release. Nothing was changed.')
+            else:
+                self.staged, self.note = 'the-sum', ('good', 'The file is right and can be installed.')
+        elif path == '/install':
+            if fields.get('sum') != self.staged:
+                return 409
+            self.busy, self.note = 3, None
+        elif path == '/slot':
+            self.active, self.note = fields['slot'], ('good', 'Done. That system starts next.')
+        elif path == '/restore-boot':
+            self.prev, self.note = False, ('good', 'The previous boot image is back.')
+        elif path == '/wifi':
+            self.note = ('good', 'Joining the network.')
+            return 200
+        elif path == '/restart':
+            self.note = ('good', 'Restarting.')
+            threading.Timer(0.3, self.restarted).start()
+            return 200
+        return 303
+
+    def finish(self):
+        self.active = 'b' if self.active == 'a' else 'a'
+        self.slots[self.active] = 'trial 2'
+        self.staged, self.note = None, ('good', 'The system is installed.')
+
+    def restarted(self):
+        self.mode = 'off'
+        if self.healthy_after:
+            self.test.responder.devices = [('kueche', 'Küche', '127.0.0.1', self.test.port, echo_txt())]
+        else:
+            self.test.rescue_at = self.address
+
+    def page(self, signed):
+        def form(path, fields='', quiet=False):
+            return ('<form method="post" action="%s"><input type="hidden" name="token" value="the-token">%s'
+                    '<button class="%s">go</button></form>' % (path, fields, 'quiet' if quiet else ''))
+
+        def hidden(name, value):
+            return '<input type="hidden" name="%s" value="%s">' % (name, value)
+        out = ['<!DOCTYPE html><html lang="en"><head>']
+        if signed and self.busy:
+            out.append('<meta http-equiv="refresh" content="3">')
+        out.append('</head><body><div class="wrap"><header><h1>Rescue Mode</h1><a href="/?lang=de">Deutsch</a></header>')
+        if self.note:
+            out.append('<div class="banner %s" role="status"><p>%s</p></div>' % self.note)
+        if not signed:
+            out.append('<div class="cards"><section><h2>State</h2><p>why</p></section><section><h2>Sign in</h2>'
+                       '<form method="post" action="/login"><label><span>Password</span>'
+                       '<input type="password" name="password"></label><button>Sign in</button></form></section></div>')
+            return ''.join(out)
+        if self.busy:
+            out.append('<div class="banner" role="status"><p>Installing.</p><p class="note">plug</p></div>')
+        other = 'b' if self.active == 'a' else 'a'
+        state = ['<section class="wide"><h2>State</h2><p>why</p><dl><dt>Boot image</dt><dd>whole</dd>']
+        words = {'good': 'fine the last time', 'trial': 'new, on trial', 'bad': 'did not start'}
+        for name in 'ab':
+            state.append('<dt>System %s</dt><dd>%s%s<br><span class="note">v2026.12.2</span></dd>' % (
+                name.upper(), words[self.slots[name].split()[0]], ', starts next' if name == self.active else ''))
+        state.append('</dl></section>')
+        out.append('<div class="cards">')
+        if self.busy:
+            return ''.join(out + state + ['</div></div></body></html>'])
+        if self.staged:
+            out.append('<section class="wide"><h2>Ready</h2>%s</section>' % form('/install', hidden('sum', self.staged)))
+        out.append('<section class="wide"><h2>First</h2>')
+        if self.first == 'prev':
+            out.append('<details><summary class="btn ">Put it back</summary>%s</details>' % form('/restore-boot'))
+        elif self.first == 'slot':
+            out.append(form('/slot', hidden('slot', other)))
+        elif self.first in ('system', 'boot'):
+            out.append(form('/fetch', hidden('kind', self.first)))
+        elif self.first == 'wifi':
+            out.append(form('/wifi', '<input name="other"><input type="password" name="key">'))
+        else:
+            out.append(form('/restart'))
+        out.append('</section>')
+        out += state
+        out.append('<h2 class="wide">More</h2><section class="wide">%s%s</section>' % (
+            form('/link', '<input type="url" name="url">', True), form('/upload', '<input type="file" name="files">', True)))
+        if self.first != 'restart':
+            out.append('<section>%s</section>' % form('/restart', quiet=True))
+        if self.prev and self.first != 'prev':
+            out.append('<section><details>%s</details></section>' % form('/restore-boot'))
+        if self.first != 'slot' and self.slots[other] != 'none':
+            out.append('<section>%s</section>' % form('/slot', hidden('slot', other), True))
+        out.append('</div></div></body></html>')
+        return ''.join(out)
+
+
 class Home(unittest.TestCase):
     """A made-up household: one Echo, the program's folder, the stand-ins."""
 
@@ -330,14 +604,23 @@ class Home(unittest.TestCase):
         self.port = self.api.getsockname()[1]
         self.responder.devices = [('kueche', 'Küche', '127.0.0.1', self.port, echo_txt())]
         self.echo()
+        self.put('netsh.py', FAKE_NETSH)
+        self.wifi(card=False)
+        self.rescue = FakeRescue(self)
+        self.addCleanup(self.rescue.close)
+        self.rescue_at = ''  # what rescue-mode.local leads to
         env = {'REVERBOX_HOME': os.path.join(self.dir, 'home'), 'REVERBOX_STARTER_DIR': os.path.join(self.dir, 'start'),
                'REVERBOX_TOOLS': self.tools, 'REVERBOX_SSH': self.path('ssh.py'),
                'REVERBOX_SSH_KEYGEN': self.path('keygen.py'), 'REVERBOX_CLIP': self.path('clip.py'),
                'REVERBOX_MDNS': self.responder.address, 'REVERBOX_LANG': 'de', 'REVERBOX_BACKUPS': '',
-               'REVERBOX_WORK': '', 'REVERBOX_ARGS': '', 'TECHO5_BACKUPS': '', 'TECHO5_WORK': ''}
+               'REVERBOX_WORK': '', 'REVERBOX_ARGS': '', 'TECHO5_BACKUPS': '', 'TECHO5_WORK': '',
+               # Never this computer's Wi-Fi, and never the real address of a rescue system.
+               'REVERBOX_NETSH': self.path('netsh.py'), 'REVERBOX_NMCLI': '',
+               'REVERBOX_RESCUE_AP': self.rescue.address}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.back_wait = 30  # how long a repaired Echo is waited for
         self.published = NEW
         self.rootfs_bytes = b'the root filesystem of ' + NEW.encode()
         self.rootfs_sent = None  # what the download brings, when not that
@@ -381,6 +664,28 @@ class Home(unittest.TestCase):
             if os.path.exists(self.path(name)):
                 os.remove(self.path(name))
 
+    def wifi(self, card=True, current='HomeNet', **more):
+        state = dict(card=card, current=current, profiles={'HomeNet': 'home-secret-1'},
+                     air=['HomeNet', RESCUE_SSID], keys={RESCUE_SSID: MADE_UP['password']})
+        state.update(more)
+        self.put('wifi.json', json.dumps(state))
+
+    def wifi_state(self):
+        with open(self.path('wifi.json'), encoding='utf-8') as f:
+            return json.load(f)
+
+    def wifi_now(self):
+        try:
+            return self.wifi_state()['current']
+        except (OSError, ValueError):
+            return None
+
+    def save_password(self, password=MADE_UP['password']):
+        folder = os.path.join(self.dir, 'home', 'backups', SERIAL)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'rescue-password.txt'), 'w') as f:
+            f.write(password + '\n')
+
     def release_stand_in(self):
         test = self
 
@@ -388,8 +693,10 @@ class Home(unittest.TestCase):
             def __init__(self, repo, tag, workdir):
                 self.version, self.dir = 'v' + test.published, os.path.join(workdir, 'release')
                 os.makedirs(self.dir, exist_ok=True)
-                self.manifest = {'rootfs': {'arm-dot': {'url': 'https://example.invalid/rootfs.tar.gz',
-                                                        'sha256': hashlib.sha256(test.rootfs_bytes).hexdigest()}}}
+                self.manifest = {'version': self.version, 'rootfs': {'arm-dot': {
+                    'url': 'https://example.invalid/rootfs.tar.gz',
+                    'sha256': hashlib.sha256(test.rootfs_bytes).hexdigest()}}}
+                self.raw, self.sig = json.dumps(self.manifest).encode(), b'signed'
                 print('   release manifest signed by the project key')
 
             def signed(self, name):
@@ -397,6 +704,8 @@ class Home(unittest.TestCase):
 
             def rootfs(self, arch):
                 out = os.path.join(self.dir, 'rootfs.tar.gz')
+                with open(test.path('netsh.log'), 'a') as f:
+                    f.write(json.dumps('download') + '\n')
 
                 def open_url(url):
                     return contextlib.closing(io.BytesIO(test.rootfs_sent or test.rootfs_bytes))
@@ -424,10 +733,21 @@ class Home(unittest.TestCase):
                 init = f.read().replace(b'\r\n', b'\n')
             return b'kernel 6.1', {'usr/local/bin/techo5-rescue': (0o755, program), 'init': (0o755, init)}
 
+        def verified(raw, sig):
+            if sig != b'signed':
+                raise reverboxlib.Fail('the signature is not the project key\'s')
+            return json.loads(raw)
+
         screen, clock, browse = io.StringIO(), Clock(), net.browse
         with mock.patch.object(update.reverboxlib, 'Release', self.release_stand_in()), \
                 mock.patch.object(update.build_rescue, 'read_image', read_image), \
                 mock.patch.object(update, 'time', clock), \
+                mock.patch.object(update, 'verified_manifest', verified), \
+                mock.patch.object(rescue, 'home_address', lambda wait=2.0: self.rescue_at), \
+                mock.patch.object(rescue, 'BACK_WAIT', self.back_wait), \
+                mock.patch.object(wifi, 'JOIN_WAIT', 3), \
+                mock.patch.object(wifi, 'time', Clock()), \
+                mock.patch.object(rescue, 'time', self.rescue_clock()), \
                 mock.patch.object(net, 'browse', lambda wait=4.0: browse(0.6)), \
                 mock.patch.object(reverbox, 'SSH_EVERY', 0.05), \
                 mock.patch.object(sys, 'stdin', io.StringIO(typed)), \
@@ -438,6 +758,16 @@ class Home(unittest.TestCase):
         self.assertNotRegex(text.replace(self.dir, ''), JARGON)
         self.assertNotIn('Traceback', text)
         return code, text
+
+    def rescue_clock(self):
+        """Time for reverbox_rescue: a wait passes quickly, but long enough for the stand-ins to act."""
+        real = time.sleep
+
+        class Quick(Clock):
+            def sleep(self, seconds):
+                self.now += seconds
+                real(0.02)
+        return Quick()
 
     def log(self):
         folder = os.path.join(self.dir, 'home', 'logs')
@@ -896,6 +1226,334 @@ class CutShort(Home):
         self.assertEqual(code, 1, text)
         self.assertIn('Test des Rettungsmodus ist nicht bestanden', text)
         self.assertIn('Protokoll', text)
+
+
+class Rescue(Home):
+    """An Echo in Rescue Mode: found, and repaired through its page."""
+
+    def setUp(self):
+        super().setUp()
+        self.responder.devices = []  # an Echo in Rescue Mode announces no Home Assistant device
+
+    def on_its_wifi(self):
+        """This computer is already on the Echo's own network."""
+        self.rescue.mode = 'ap'
+        self.wifi(current=RESCUE_SSID)
+        os.environ['REVERBOX_RESCUE_AP'] = self.rescue.address
+
+    def on_the_home_wifi(self):
+        self.rescue.mode = 'home'
+        self.rescue_at = self.rescue.address
+        nowhere = FakeRescue(self)  # the address of its own network leads nowhere from here
+        self.addCleanup(nowhere.close)
+        os.environ['REVERBOX_RESCUE_AP'] = nowhere.address
+
+    def in_the_air(self, **more):
+        """Only its own network is to be seen."""
+        self.rescue.mode = 'ap'
+        self.wifi(**more)
+
+    def paths(self):
+        return [p for p, _ in self.rescue.posts]
+
+    def netsh(self):
+        return self.lines('netsh.log')
+
+    def connects(self):
+        return [line for line in self.netsh() if line.startswith('wlan connect')]
+
+    def home_again(self):
+        self.assertEqual(self.wifi_state()['current'], 'HomeNet')
+        self.assertEqual(list(self.wifi_state()['profiles']), ['HomeNet'])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'home', 'wifi-return.json')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'home', 'wifi-profile.xml')))
+
+    # ---- finding
+
+    def test_one_that_is_still_busy_is_waited_for(self):
+        self.on_its_wifi()
+        self.rescue.staged, self.rescue.busy = 'left-over', 4  # a run before this one was closed while installing
+        code, text = self.run_program(typed='\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
+
+    def test_on_the_home_wifi_enter_repairs_it(self):
+        self.on_the_home_wifi()
+        self.save_password()
+        code, text = self.run_program(typed='\n\n')  # Enter: repair; Enter: automatically
+        self.assertEqual(code, 0, text)
+        self.assertIn('Echo im Rettungsmodus gefunden', text)
+        self.assertEqual(self.rescue.logins, [MADE_UP['password']])
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
+        self.assertEqual(self.rescue.posts[0][1]['order'], 'manifest.json manifest.json.sig system.tar.gz')
+        self.assertEqual(self.rescue.files['system.tar.gz'], self.rootfs_bytes)
+        self.assertIn('Der Echo „Küche“ läuft wieder', text)
+        self.assertNotIn(MADE_UP['password'], text + self.log())
+        self.assertEqual(self.connects(), [])
+
+    def test_the_computer_is_already_on_its_wifi(self):
+        self.on_its_wifi()
+        code, text = self.run_program(typed='\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.rescue.logins, [])  # the page signs in by itself there
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
+        self.assertEqual(self.connects(), [])
+
+    def test_its_name_on_the_home_wifi_is_read_from_the_answers(self):
+        host = dns_name('rescue-mode', 'local')
+        other = dns_record(dns_name('printer', 'local'), 1, socket.inet_aton('10.0.0.3'))
+        answer = b'\0\0\x84\0\0\0\0\x02\0\0\0\0' + other + dns_record(host, 1, socket.inet_aton('10.0.0.8'))
+        with mock.patch.object(net, 'ask_network', lambda payload, wait, done=None: [(net.records(answer), '10.0.0.8')]):
+            self.assertEqual(rescue.home_address(), '10.0.0.8')
+
+    def test_without_a_yes_the_wifi_is_not_changed(self):
+        self.in_the_air()
+        self.save_password()
+        for typed in ('\nn\n', '\n', 'n\n0\n'):  # no to the repair; the input ends; no to the looking
+            code, text = self.run_program(typed=typed)
+            self.assertEqual(code, 0, text)
+            self.assertEqual((self.connects(), self.paths()), ([], []), typed)
+        self.assertEqual(self.netsh().count('wlan show networks'), 2)  # not after a no to the looking
+
+    def test_the_same_page_under_both_addresses_is_one_echo(self):
+        self.on_its_wifi()
+        self.rescue_at = self.rescue.address
+        code, text = self.run_program(typed='\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Mehrere Echos', text)
+
+    def test_no_to_the_repair_menu_changes_nothing(self):
+        self.in_the_air()
+        code, text = self.run_program(typed='\n\n0\n')
+        self.assertEqual((code, self.connects(), self.paths()), (0, [], []), text)
+
+    def test_from_the_air_download_first_then_change_and_come_back(self):
+        self.in_the_air()
+        self.save_password()
+        code, text = self.run_program(typed='\n\n\n')  # look, repair, automatically
+        self.assertEqual(code, 0, text)
+        self.assertIn(RESCUE_SSID, text)
+        order = self.netsh()
+        first_change = next(i for i, line in enumerate(order) if line.startswith(('wlan add', 'wlan connect')))
+        self.assertLess(order.index('download'), first_change, order)
+        self.assertEqual(self.connects(), ['wlan connect name=%s interface=WLAN' % RESCUE_SSID,
+                                           'wlan connect name=HomeNet interface=WLAN'])
+        self.assertEqual(self.wifi_state()['modes'], ['manual'])
+        self.home_again()
+        self.assertIn('wieder im WLAN „HomeNet“', text)
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
+        self.assertIn('läuft wieder', text)
+
+    def test_names_that_only_look_alike_are_left_alone(self):
+        self.in_the_air(air=['My Rescue-Mode-EEFF', 'Rescue-Mode-EEFF2', 'rescue-mode-eeff',
+                             'Reverbox Rescue Mode 12345', 'Reverbox Rescue Mode'])
+        code, text = self.run_program(typed='\n0\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('Kein Echo im Rettungsmodus', text)
+        self.assertEqual(self.netsh(), ['wlan show networks'])
+
+    def test_both_kinds_of_name(self):
+        self.in_the_air(air=[RESCUE_SSID, 'Reverbox Rescue Mode 4821'])
+        code, text = self.run_program(typed='\n0\n')
+        self.assertIn('Mehrere Echos sind im Rettungsmodus', text)
+        self.assertIn('Reverbox Rescue Mode 4821', text)
+        self.assertEqual(self.connects(), [])
+
+    def test_a_computer_without_wifi_is_not_asked_to_look(self):
+        self.wifi(card=False)
+        code, text = self.run_program(typed='0\n')
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('nachsehen', text)
+        self.assertIn('Echo im Rettungsmodus reparieren', text)
+
+    def test_the_search_not_allowed(self):
+        self.in_the_air(blocked=True)
+        code, text = self.run_program(typed='\n0\n')
+        self.assertIn('lässt die Suche nach WLANs nicht zu', text)
+        self.assertEqual((code, self.connects()), (0, []))
+
+    def test_by_hand(self):
+        self.rescue.mode = 'ap'
+        self.wifi(card=False)
+
+        real = rescue.connect_by_hand
+
+        def joins(ctx, found):
+            self.wifi(card=False, current=RESCUE_SSID)
+            return real(ctx, found)
+        with mock.patch.object(rescue, 'connect_by_hand', joins):
+            code, text = self.run_program(typed='3\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.netsh(), ['download'])
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
+        self.assertIn('wieder mit deinem WLAN', text)
+
+    # ---- back to the old Wi-Fi whatever happens
+
+    def test_back_after_a_refusal(self):
+        self.in_the_air()
+        self.save_password()
+        self.rescue.refuse_upload = True
+        code, text = self.run_program(typed='\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('Der Echo hat das abgelehnt', text)
+        self.assertEqual(self.paths(), ['/upload'])
+        self.home_again()
+
+    def test_back_after_the_connection_broke(self):
+        self.in_the_air()
+        self.save_password()
+        self.rescue.drop_upload = True
+        code, text = self.run_program(typed='\n\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('abgerissen', text)
+        self.home_again()
+
+    def test_back_after_ctrl_c(self):
+        self.in_the_air()
+        self.save_password()
+        with mock.patch.object(rescue, 'sign_in', side_effect=KeyboardInterrupt):
+            code, text = self.run_program(typed='\n\n\n')
+        self.assertEqual(code, 130, text)
+        self.home_again()
+        self.assertEqual(self.paths(), [])
+
+    def test_a_wrong_password_comes_back_too(self):
+        self.in_the_air()
+        self.save_password('not-that-one-99')
+        code, text = self.run_program(typed='\n\n\nnot-this-either\n\n')  # typed once, then given up
+        self.assertEqual(code, 1, text)
+        self.assertIn('Ohne das Passwort' if 'Ohne das Passwort' in text else 'nicht in das WLAN', text)
+        self.home_again()
+        self.assertEqual(self.paths(), [])
+        self.assertNotIn('not-this-either', self.log())
+        self.assertNotIn('not-that-one-99', text + self.log())
+
+    def test_a_typed_password(self):
+        self.in_the_air()
+        code, text = self.run_program(typed='\n\n\n%s\n' % MADE_UP['password'])
+        self.assertEqual(code, 0, text)
+        self.home_again()
+        self.assertNotIn(MADE_UP['password'], self.log())
+
+    def test_a_network_the_computer_knew_already_stays(self):
+        self.in_the_air(profiles={'HomeNet': 'home-secret-1', RESCUE_SSID: MADE_UP['password']})
+        self.save_password()
+        code, text = self.run_program(typed='\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(sorted(self.wifi_state()['profiles']), ['HomeNet', RESCUE_SSID])
+        self.assertEqual(self.wifi_state()['current'], 'HomeNet')
+        self.assertFalse([line for line in self.netsh() if line.startswith(('wlan add', 'wlan delete'))])
+
+    def test_a_run_that_was_closed_is_tidied_up(self):
+        self.wifi(current=RESCUE_SSID, profiles={'HomeNet': 'home-secret-1', RESCUE_SSID: MADE_UP['password']})
+        os.makedirs(os.path.join(self.dir, 'home'), exist_ok=True)
+        self.put(os.path.join('home', 'wifi-return.json'), json.dumps(
+            {'ssid': RESCUE_SSID, 'added': True, 'previous': 'HomeNet', 'name': 'HomeNet', 'interface': 'WLAN'}))
+        code, text = self.run_program(typed='n\n0\n')
+        self.assertIn('wieder im WLAN „HomeNet“', text)
+        self.home_again()
+
+    # ---- what is done
+
+    def repaired(self, first, *choices, slots=None):
+        self.on_the_home_wifi()
+        self.save_password()
+        self.rescue.first = first
+        if slots:
+            self.rescue.slots = slots
+        code, text = self.run_program(typed='\n%s\n' % ''.join(choices))
+        self.assertEqual(code, 0, text)
+        return text
+
+    def test_start_files_from_before(self):
+        self.rescue.prev = True
+        self.repaired('prev')
+        self.assertEqual(self.paths(), ['/restore-boot', '/restart'])
+        self.assertNotIn('download', self.netsh())
+
+    def test_the_other_system_that_was_fine(self):
+        self.repaired('slot', slots={'a': 'trial 0', 'b': 'good'})
+        self.assertEqual(self.rescue.posts[0], ('/slot', {'slot': 'b'}))
+        self.assertEqual(self.paths(), ['/slot', '/restart'])
+
+    def test_a_good_other_system_before_loading_it_again(self):
+        self.repaired('system', slots={'a': 'trial 0', 'b': 'good'})
+        self.assertEqual(self.paths(), ['/slot', '/restart'])
+
+    def test_nothing_broken_is_only_restarted(self):
+        text = self.repaired('restart', slots={'a': 'good', 'b': 'good'})
+        self.assertEqual(self.paths(), ['/restart'])
+        self.assertIn('nichts Kaputtes', text)
+
+    def test_again_and_restart_only(self):
+        self.repaired('restart', '2')
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
+        self.rescue.posts, self.rescue.mode = [], 'home'
+        self.rescue_at, self.responder.devices = self.rescue.address, []
+        code, text = self.run_program(typed='\n4\n')
+        self.assertEqual((code, self.paths()), (0, ['/restart']), text)
+
+    def test_another_wifi(self):
+        self.on_the_home_wifi()
+        self.save_password()
+        code, text = self.run_program(typed='\n3\nNeues Netz\nanother-secret-2\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.rescue.posts, [('/wifi', {'ssid': '', 'other': 'Neues Netz', 'key': 'another-secret-2'})])
+        self.assertIn('Neues Netz', text)
+        self.assertNotIn('another-secret-2', self.log())
+
+    def test_it_comes_up_in_rescue_again(self):
+        self.on_the_home_wifi()
+        self.save_password()
+        self.rescue.healthy_after = False
+        self.back_wait = 600
+        code, text = self.run_program(typed='\n\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('wieder im Rettungsmodus', text)
+
+    def test_dry_run(self):
+        self.in_the_air()
+        code, text = self.run_program('--dry-run', typed='\n\n\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual((self.connects(), self.paths()), ([], []))
+
+    def test_other_switches_do_not_apply_to_it(self):
+        self.on_the_home_wifi()
+        code, text = self.run_program('--linux-61', '--yes')
+        self.assertEqual((code, self.paths()), (1, []), text)
+
+    def test_a_changed_kept_download_is_not_sent(self):
+        self.on_its_wifi()
+        keep = os.path.join(self.dir, 'home', 'work', 'rescue-release')
+        os.makedirs(keep)
+        for name, data in (('manifest.json', json.dumps({'rootfs': {'arm-dot': {'sha256': '0' * 64}}})),
+                           ('manifest.json.sig', 'signed'), ('system.tar.gz', 'something else')):
+            with open(os.path.join(keep, name), 'w') as f:
+                f.write(data)
+
+        def offline(*_):
+            raise reverboxlib.Fail('no network')
+        with mock.patch.object(Home, 'release_stand_in', lambda self: offline):
+            code, text = self.run_program(typed='\n2\n')
+        self.assertEqual(code, 1, text)
+        self.assertEqual(self.paths(), [])
+
+    def test_the_kept_download_serves_without_internet(self):
+        self.on_the_home_wifi()
+        self.save_password()
+        self.run_program(typed='\n2\n')
+        self.rescue.posts, self.rescue.busy = [], 0
+        self.on_its_wifi()
+        self.rescue_at, self.responder.devices = '', []
+
+        def offline(*_):
+            raise reverboxlib.Fail('no network')
+        with mock.patch.object(Home, 'release_stand_in', lambda self: offline):
+            code, text = self.run_program(typed='\n2\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('zuletzt geladene', text)
+        self.assertEqual(self.paths(), ['/upload', '/install', '/restart'])
 
 
 class RealTools(unittest.TestCase):

@@ -8,6 +8,8 @@ menu. Started by double click with Reverbox.cmd (Windows) or with reverbox.sh (m
 With nothing given it asks. The switches take the same ways as the menu: --update (everything that is behind),
 --reinstall (the software again), --reinstall-rescue (Rescue Mode again), --linux-61 (back to Linux 6.1), --backup.
 
+An Echo that started into Rescue Mode is repaired through the page it serves instead (reverbox_rescue.py).
+
 The work is done by the tools beside it, with their own checks: update-boot.py, install-rescue.py, backup.py, and
 for the system the signed release's root filesystem through the Echo's own slotctl (reverbox_update.py). On this
 computer it keeps, in a folder of its own, an SSH key, the host keys it has seen, downloads and a log without
@@ -18,13 +20,16 @@ import glob
 import os
 import shlex
 import sys
+import threading
 import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reverbox_net as net  # noqa: E402
+import reverbox_rescue as rescue  # noqa: E402
 import reverbox_update as update  # noqa: E402
+import reverbox_wifi as wifi  # noqa: E402
 from reverbox_ui import UI, Log, Stop, texts  # noqa: E402
 from reverboxlib import IS_MACOS, IS_WINDOWS, Fail  # noqa: E402
 
@@ -72,6 +77,7 @@ class Run:
         self.pending = update.Pending(os.path.join(self.home, 'pending.json'))
         self.ssh = None
         self.writing = False
+        self.running = set()  # the Wi-Fi addresses of the Echos seen running
 
     def backups_of(self, serial):
         """The folder of backup folders that has this Echo's: the usual one, one beside the starter, or the
@@ -90,30 +96,53 @@ class Run:
 
 # ------------------------------------------------------------------------------------------ finding
 
+def look(ctx):
+    """(the Echos that run, the Echos in Rescue Mode). Other Echo models are named and left alone."""
+    rescued = []
+
+    def seek():
+        try:
+            rescued.extend(rescue.detect())
+        except Exception:  # what looks for Rescue Mode never ends the search for running Echos
+            ctx.log.write(traceback.format_exc())
+    beside = threading.Thread(target=seek, daemon=True)
+    beside.start()
+    found = net.browse()
+    beside.join()
+    for other in found:
+        if other.board != 'radar':
+            ctx.ui.say('other_echo', name=other.name)
+    running = [d for d in found if d.board == 'radar' and d.address]
+    ctx.running = {d.mac.replace(':', '').upper() for d in running}
+    return running, rescued
+
+
 def find(ctx):
-    """The Echo to work on, or None when the user gives up."""
+    """The Echo to work on (net.Device, or rescue.Found for one in Rescue Mode), or None when the user gives up."""
     ui, args = ctx.ui, ctx.args
     if args.address:
         ui.say('looking')
         for device in net.browse():
             if device.address == args.address:
                 return device
+        if not net.reachable(args.address) and rescue.rescue_page(args.address):
+            return rescue.Found('ap' if args.address == rescue.ap_address() else 'home', args.address)
         return net.Device('', '', args.address, net.API_PORT, '', 'radar')
     while True:
         ui.say('looking')
-        found = net.browse()
-        radar = [d for d in found if d.board == 'radar' and d.address]
-        for other in found:
-            if other.board != 'radar':
-                ui.say('other_echo', name=other.name)
-        if len(radar) == 1:
-            return radar[0]
-        if radar:
-            return pick(ctx, radar)
+        running, rescued = look(ctx)
+        found = running + rescued
+        if len(found) == 1:
+            return found[0]
+        if found:
+            return pick(ctx, found)
         ui.say()
         ui.say('none_found')
         if args.yes:
             raise Stop('none_found_short', 'none_found_todo')
+        in_the_air = rescue.search(ctx)
+        if in_the_air:
+            return in_the_air
         choice = ui.menu(nothing_menu(ctx), default='1')
         if choice == '0':
             return None
@@ -121,10 +150,12 @@ def find(ctx):
             address = ui.read(ui.t('type_address'))
             if address:
                 return net.Device('', '', address, net.API_PORT, '', 'radar')
+        if choice == '3':
+            return rescue.Found('hand')
 
 
 def nothing_menu(ctx):
-    return [('1', 'm_again', {}), ('2', 'm_address', {}), ('0', 'm_quit', {})]
+    return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}), ('0', 'm_quit', {})]
 
 
 def pick(ctx, devices):
@@ -133,7 +164,8 @@ def pick(ctx, devices):
         raise Stop('several', 'several_todo')
     ui.say()
     ui.say('several')
-    entries = [(str(i), 'm_device', dict(name=d.name, address=d.address)) for i, d in enumerate(devices, 1)]
+    entries = [(str(i), 'm_device_rescue' if isinstance(d, rescue.Found) else 'm_device',
+                dict(name=getattr(d, 'name', ''), address=d.address)) for i, d in enumerate(devices, 1)]
     choice = ui.menu(entries + [('0', 'm_quit', {})])
     return None if choice == '0' else devices[int(choice) - 1]
 
@@ -322,12 +354,28 @@ def act(ctx, echo, published, found, action):
 
 # ------------------------------------------------------------------------------------------ one run
 
+def tidy_wifi(ctx):
+    """A run that was closed while this computer was on an Echo's Wi-Fi: back to where it was."""
+    if not os.path.exists(os.path.join(ctx.home, 'wifi-return.json')):
+        return
+    computer = wifi.backend(ctx.home)
+    if computer:
+        name, back = computer.leave()
+        if name:
+            ctx.ui.say('wifi_back' if back else 'wifi_not_back', name=name)
+
+
 def run(ctx):
     ui = ctx.ui
+    tidy_wifi(ctx)
     device = find(ctx)
     if device is None:
         ui.say('bye')
         return 0
+    if isinstance(device, rescue.Found):
+        if ctx.args.reinstall_rescue or ctx.args.linux_61 or ctx.args.backup:
+            raise Stop('not_in_rescue', 'not_in_rescue_todo')
+        return rescue.repair(ctx, device, ctx.running)
     if device.name:
         ui.say('found_one', name=device.name)
     echo = connect(ctx, device)
@@ -450,6 +498,13 @@ texts({
     'several': ('Mehrere Echos gefunden. Welcher soll es sein?', 'Several Echos found. Which one?'),
     'several_todo': ('Gib mit --address an, welcher gemeint ist.', 'Say which one with --address.'),
     'm_device': ('„%(name)s“ (%(address)s)', '"%(name)s" (%(address)s)'),
+    'm_device_rescue': ('Echo im Rettungsmodus (%(address)s)', 'Echo in Rescue Mode (%(address)s)'),
+    'm_rescue_hand': ('Echo im Rettungsmodus reparieren (ich sage, wann du sein WLAN wählst)',
+                      'Repair an Echo in Rescue Mode (I say when to pick its Wi-Fi)'),
+    'not_in_rescue': ('Der Echo ist im Rettungsmodus: Das geht erst, wenn er wieder läuft.',
+                      'The Echo is in Rescue Mode: that works once it is running again.'),
+    'not_in_rescue_todo': ('Starte das Programm ohne diesen Schalter und repariere ihn zuerst.',
+                           'Start the program without that switch and repair it first.'),
     'm_again': ('Nochmal suchen', 'Look again'),
     'm_address': ('Adresse selbst eingeben', 'Type in its address'),
     'm_quit': ('Beenden', 'Quit'),

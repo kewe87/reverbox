@@ -158,6 +158,12 @@ class Published:
         return tuple(self._fetch(lambda n=n: self.release.asset(n)) for n in names)
 
 
+def verified_manifest(raw, sig):
+    """A release's list of files, believed only with the release key's signature on it."""
+    reverboxlib.verify_manifest(raw, sig, REPO)
+    return json.loads(raw.decode('utf-8'))
+
+
 def same_kernel(banner, path):
     """Whether the kernel that says banner is the one in the file path; None when the file cannot be read that far."""
     with open(path, 'rb') as f:
