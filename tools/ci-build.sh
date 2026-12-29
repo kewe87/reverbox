@@ -108,7 +108,7 @@ package() {
 		"$CI_WORK/dl/$DOT_ROOTFS" sha256 "$DOT_ROOTFS_SHA256"
 	mkdir -p "$CI_WORK/prebuilt" "$ROOT/bin" "$ROOT/build/bluealsa"
 	tar -xzf "$CI_WORK/dl/$DOT_ROOTFS" -C "$CI_WORK/prebuilt" \
-		./usr/bin/bluealsa ./usr/local/bin/techo5-shairport-sync ./usr/local/bin/techo5-nqptp
+		usr/bin/bluealsa usr/local/bin/techo5-shairport-sync usr/local/bin/techo5-nqptp
 	install -m 755 "$CI_WORK/prebuilt/usr/bin/bluealsa" "$ROOT/build/bluealsa/bluealsa"
 	install -m 755 "$CI_WORK/prebuilt/usr/local/bin/techo5-shairport-sync" "$ROOT/bin/techo5-shairport-sync"
 	install -m 755 "$CI_WORK/prebuilt/usr/local/bin/techo5-nqptp" "$ROOT/bin/techo5-nqptp"
