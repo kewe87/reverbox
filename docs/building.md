@@ -300,8 +300,10 @@ gh run download <run> -n reverbox-v2026.12.3 -D build/from-github
 python3 tools/ci-release.py compare build/from-github v2026.12.3     # or a folder, such as bin/release/v2026.12.3
 ```
 
-The daemon and the Rescue Mode program come out the same from the same TECHO5 commit, Go version and
-`SOURCE_DATE_EPOCH` (the daemon carries its build date). The archives carry that time too.
+The daemon and the Rescue Mode program come out the same, on Windows and Linux, from the same TECHO5 commit, Go
+version and `SOURCE_DATE_EPOCH` (the daemon carries its build date). GitHub takes the time of the Reverbox commit;
+set the same before a local build. The root filesystem still differs between the two systems: the vendor-wake
+launcher and the setup page's reader are built by TECHO5's scripts, with a build id of the system.
 
 ## Where things default
 

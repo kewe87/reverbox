@@ -188,6 +188,9 @@ foreach ($name in 'TECHO5Base', 'Product') {
     if (-not (Select-String -Quiet -Pattern "^\s*$name\s*=" -LiteralPath (Join-Path $Techo5 'echod/internal/layout/build.go'))) { throw "$Techo5 has no layout.${name}: build from a TECHO5 checkout of radar-fw" }
 }
 $product = "-X '$pkg.Product=Reverbox'"
+# For the daemon and the Rescue Mode program, which both take these flags. Without -buildid= they carry a Go build
+# id that differs between a build on Windows and one on Linux, and nothing else does.
+$product += ' -buildid='
 $ldflags += " -X '$pkg.TECHO5Base=$Techo5Base' $product"
 
 Write-Host "== building reverbox-echod-arm $Version (TECHO5 $commit)"
@@ -224,7 +227,7 @@ if (-not $program.Contains("https://github.com/$repo/releases")) { throw "reverb
 $env:GOOS = 'linux'; $env:GOARCH = 'arm'; $env:GOARM = '7'; $env:CGO_ENABLED = '0'
 try {
     Push-Location $root
-    & $Go build -trimpath -ldflags '-s -w' -o (Join-Path (Join-Path $root 'bin') 'wmtup') ./cmd/wmtup
+    & $Go build -trimpath -ldflags '-s -w -buildid=' -o (Join-Path (Join-Path $root 'bin') 'wmtup') ./cmd/wmtup
     if ($LASTEXITCODE -ne 0) { throw 'wmtup build failed' }
     Pop-Location
 } finally {
