@@ -118,16 +118,27 @@ mount_store() {
 		$BB sleep 2
 	done
 }
+# came_back: the rescue system's test is under way (rescue-probe: "running <id>") and MISC holds its mark that it
+# went back to p12 from that image (tools/linux/init-rescue; etc/techo5/boot.sh reads the same).
+came_back() {
+	local id
+	id=$($BB sed -n 's/^running //p' /store/techo5/rescue-probe 2>/dev/null)
+	[ -n "$id" ] && $BB dd if=$MISC bs=512 skip=384 count=32 2>/dev/null | $BB tr -d '\000' |
+		$BB grep -q "^TECHO5-RESCUE [0-9][0-9] back to p12 from image $id "
+}
 rescue_system() {
 	local p11=/dev/mmcblk0p11 fixed
 	[ "$($BB dd if=$p11 bs=8 count=1 2>/dev/null | $BB tr -d '\000')" = 'ANDROID!' ] || return 1
 	[ "$($BB dd if=$p11 bs=1 skip=48 count=16 2>/dev/null | $BB tr -d '\000')" = TECHO5-RESCUE-1 ] || return 1
 	$BB mkdir -p /store
 	mount_store ro,noatime 5 || return 0
-	# Also for a first install's Linux 6.18: its image is on trial before the rescue system's test has been made, and
-	# that system is what brings 6.1 back should these starts not become healthy. Only while the test is still to come.
+	# Also for a first install's Linux 6.18: its image is on trial before the rescue system has passed its test, and
+	# that system is what brings 6.1 back should a start not become healthy. While the test is still to come, and
+	# while it is under way once the rescue system has been seen to come back from it: the start after the test can
+	# still be one that fails. One that did not come back is not counted on, so it makes no loop.
 	[ -e /store/techo5/rescue-fixed ] ||
-		{ [ -e /store/techo5/boot-trial ] && $BB grep -q '^pending ' /store/techo5/rescue-probe 2>/dev/null; }
+		{ [ -e /store/techo5/boot-trial ] &&
+			{ $BB grep -q '^pending ' /store/techo5/rescue-probe 2>/dev/null || came_back; }; }
 	fixed=$?
 	$BB umount /store
 	return $fixed

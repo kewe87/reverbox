@@ -630,8 +630,8 @@ class FreshInstallWithLinux618(Case):
         """init as it was before a trial counted like a passed test."""
         with open(os.path.join(sim.LINUX, 'init'), encoding='utf-8') as s:
             init = s.read()
-        old, n = re.subn(r'\[ -e /store/techo5/rescue-fixed \] \|\|\n\t\t\{ [^\n]*\n\t(?=fixed=)',
-                         '[ -e /store/techo5/rescue-fixed ]\n\t', init)
+        old, n = re.subn(r'\[ -e /store/techo5/rescue-fixed \] \|\|\n\t\t\{ .*?\n\t(?=fixed=)',
+                         '[ -e /store/techo5/rescue-fixed ]\n\t', init, flags=re.S)
         self.assertEqual(n, 1)
         return {'init': old}
 
@@ -652,6 +652,40 @@ class FreshInstallWithLinux618(Case):
                 self.assertEqual(self.p12(f), self.OLD, path)
                 self.assertIsNone(f.store('boot-trial'), path)
                 self.assertIsNotNone(f.store('rescue-fixed'), path)
+
+    def healthy_once(self, then, rescue=None):
+        """A unit whose 6.18 has had one healthy start and passed on to the rescue system's test, and from here on
+        behaves as then."""
+        f = self.installed(sim.image(b'OK new'), rescue=rescue)
+        self.assertEqual(self.machine().power_on(f)[0], 'reboot')
+        self.assertEqual(f.store('rescue-probe').split()[0], 'running')
+        with open(os.path.join(f.path, 'p12'), 'wb') as p12:
+            p12.write(sim.image(then))
+        return f
+
+    def test_a_6_18_that_fails_only_after_its_first_healthy_start_gives_6_1_back(self):
+        for kernel in (b'HANG', b'PANIC', b'NOWIFI', b'DIE 8', b'DIE 70', b'STALL 70', b'NOSTORE'):
+            with self.subTest(kernel=kernel):
+                f = self.healthy_once(kernel)
+                path = self.settle(f, 'up', 14)
+                self.assertEqual(self.p12(f), self.OLD, path)
+                self.assertIsNone(f.store('boot-trial'), path)
+                self.assertIsNotNone(f.store('rescue-fixed'), path)
+                self.assertEqual(f.message(), 'boot-recovery', path)
+
+    def test_the_power_goes_after_the_test_while_6_18_fails(self):
+        f = self.healthy_once(b'NOWIFI')
+        self.assertEqual(self.machine().power_on(f)[0], 'reboot')  # the rescue system goes back
+        self.cut_everywhere(f, ('up',), 14)
+
+    def test_a_rescue_system_that_never_came_back_is_not_counted_on_later(self):
+        # The test is under way and no mark says it went back: p12 writes its message as ever, and nothing loops.
+        f = self.healthy_once(b'NOWIFI', rescue=self.rescue(b'HANG'))
+        m = self.machine()
+        self.assertEqual(m.power_on(f)[0], 'hang')  # in the broken rescue system, until the button
+        self.assertEqual(m.power_on(f, vol_up=True)[0], 'not healthy')  # it runs, and nothing restarts it
+        self.assertEqual(f.message(), 'boot-recovery')  # written, as on any unit: not left empty for boot_b
+        self.assertEqual(m.power_on(f)[0], 'not healthy')  # the plain start stays here: no loop into boot_b
 
     def test_counter_check_without_the_change_in_init_it_stays_on_6_18(self):
         old = self.old_init()
