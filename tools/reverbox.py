@@ -11,8 +11,9 @@ With nothing given it asks. The switches take the same ways as the menu: --updat
 --setup sets up the Echo on the USB cable (a new one, or one with another system); --for-someone-else without asking
 for Wi-Fi or name.
 
-An Echo that started into Rescue Mode is repaired through the page it serves instead (reverbox_rescue.py). A new one,
-over the USB cable, is set up by reverbox_usb.py.
+An Echo that started into Rescue Mode is repaired through the page it serves instead (reverbox_rescue.py). One with
+TECHO5 Dot on it is changed to Reverbox over Wi-Fi (reverbox_switch.py). A new one, over the USB cable, is set up by
+reverbox_usb.py.
 
 The work is done by the tools beside it, with their own checks: update-boot.py, install-rescue.py, backup.py, and
 for the system the signed release's root filesystem through the Echo's own slotctl (reverbox_update.py). On this
@@ -32,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reverbox_net as net  # noqa: E402
 import reverbox_rescue as rescue  # noqa: E402
+import reverbox_switch as switch  # noqa: E402
 import reverbox_update as update  # noqa: E402
 import reverbox_usb as usb  # noqa: E402
 import reverbox_wifi as wifi  # noqa: E402
@@ -426,6 +428,10 @@ def run(ctx):
         raise Stop('no_serial', 'retry_todo')
     if not echo.is_reverbox:
         return switch_over(ctx, echo)
+    if echo.info.get('switch') and not ctx.args.backup:  # a change from TECHO5 Dot that was not finished
+        finished = switch.resume(ctx, echo)
+        if finished is not None:
+            return finished
     ui.say('checking')
     published = update.Published(ui, ctx.release, ctx.work)
     found = echo.assess(published)
@@ -458,25 +464,12 @@ def run(ctx):
 
 
 def switch_over(ctx, echo):
-    """An Echo with another system (TECHO5 Dot): each takes only updates signed with its own key, so Reverbox goes on
-    over the cable, once. The Echo restarts itself into the maintenance mode for that."""
-    ui = ctx.ui
-    ui.say()
-    ui.say('other_system')
-    if ctx.args.yes or wifi_only(ctx.args) or ctx.args.dry_run or not ui.yes('switch_ask', default=False):
+    """An Echo with another system (TECHO5 Dot) is changed to Reverbox over Wi-Fi, only when somebody says so."""
+    ctx.ui.say()
+    ctx.ui.say('other_system')
+    if ctx.args.yes or wifi_only(ctx.args) or ctx.args.linux_61:
         raise Stop('not_reverbox_stop', 'not_reverbox_todo')
-    cable = usb.Cable(ctx)
-    cable.fetch()
-    ui.say()
-    ui.say('u_wire', wiring=usb.WIRING_GUIDE, guide=usb.INSTALL_GUIDE)
-    if ui.read(ui.t('u_enter_wired')) in (None, '0'):
-        raise Stop('cancelled_clean')
-    ui.say('u_to_maintenance')
-    ctx.writing = True
-    echo.on_echo('to-twrp --yes')
-    if not cable.wait(('maintenance',), 'u_plus'):
-        raise Stop('u_not_seen', 'u_not_seen_todo')
-    return usb.setup(ctx, echo.serial)
+    return switch.start(ctx, echo)
 
 
 def split_command_line(line):
@@ -644,8 +637,6 @@ texts({
     'no_serial': ('Der Echo nennt seine Seriennummer nicht.', 'The Echo does not say its serial number.'),
     'other_system': ('Auf diesem Echo läuft nicht Reverbox, sondern ein anderes System (zum Beispiel TECHO5 Dot).',
                      'This Echo does not run Reverbox but another system (for example TECHO5 Dot).'),
-    'switch_ask': ('Soll ich Reverbox darauf einrichten? Dafür braucht es einmal das USB-Kabel.',
-                   'Set up Reverbox on it? That takes the USB cable once.'),
     'not_reverbox_stop': ('Nichts wurde verändert.', 'Nothing was changed.'),
     'not_reverbox_todo': ('Zum Wechseln das Programm ohne Schalter starten; die Anleitung steht in docs/install.md.',
                           'To change over, start the program without switches; the guide is docs/install.md.'),

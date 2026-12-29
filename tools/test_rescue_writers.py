@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Everything besides the start itself that writes p12 or the bootloader message of an Echo 2nd gen, on the modelled
 unit (tools/rescue_sim.py): update-boot.py, to-twrp, back-to-linux.sh, install.py and reverbox-retry; what
-install-rescue.py writes to p11; and the rescue system install.py sets up, with the test start the unit then makes. With the
+install-rescue.py writes to p11; the rescue system install.py sets up, with the test start the unit then makes; and the
+change of an Echo from TECHO5 Dot to Reverbox over Wi-Fi (reverbox_switch.py), from end to end. With the
 rescue system in boot_b (docs/rescue.md) none of them leaves half an image in p12 that a start would be sent to,
 wherever the power goes. Without it they write what they always wrote.
 
@@ -11,8 +12,11 @@ The settings of tools/test_rescue_chain.py apply here too.
 """
 import hashlib
 import importlib.util
+import io
 import os
 import re
+import sys
+import tarfile
 import unittest
 
 import rescue_sim as sim
@@ -786,6 +790,225 @@ class FromP12sRescue(Writers):
         run = self.machine().run(f, 'init', command=self.script('to-android')[1])
         self.assertEqual((run.outcome, run.writes, f.digest()), ('ended', 0, before))
         self.assertIn('nothing was changed', run.said)
+
+
+def rootfs(starts=True):
+    """A Reverbox root filesystem as far as the model needs one. starts: its daemon comes up."""
+    files = {'sbin/init': b'#!/bin/sh\n', 'usr/local/bin/echod': b'', 'etc/inittab': b'',
+             'etc/techo5/boot.sh': source('rootfs', 'etc', 'techo5', 'boot.sh').encode(),
+             'etc/techo5-release': b'reverbox new\n', 'usr/local/sbin/techo5-rescue-now': b''}
+    if starts:
+        files['HEALTHY'] = b''
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w:gz') as t:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            t.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+class SwitchFromDot(Writers):
+    """The change from TECHO5 Dot to Reverbox over Wi-Fi (reverbox_switch.py), in the program's order, with TECHO5
+    Dot's own slotctl, init and boot.sh. After a power cut anywhere, one of the two systems comes up; with an older
+    boot image of TECHO5 Dot, after a cut in the first moment of a start only with volume up held, as after any of its
+    own restarts (test_an_older_start_has_a_moment_that_needs_volume_up)."""
+    DOT, NEW618 = sim.image(b'OK techo5-dot'), sim.image(b'OK new')
+    UPLOAD = '/store/techo5/reverbox-update.tar.gz'
+    LOADER = b'kaeru\x002.0.0-g7673aa2-dirty\x00'  # the Echo 2nd gen's (tools/linux/init)
+    version, release = 'v1.0.119', 'techo5-dot v1.0.119 (220e370)'
+    word = 'boot-fastboot'  # what that release's start leaves for the loader; an older one leaves boot-recovery
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, HERE)
+        import reverbox_switch
+        cls.program = reverbox_switch
+        cls.rescue, cls.kernel = tool('install-rescue'), tool('update-boot')
+        cls.RESCUE = cls.rescue.tagged(sim.image(b'RESCUE', sim.MARK))
+
+    def machine(self, **kw):
+        return sim.Machine(self.tmp, **dict(dict(linux='3.18', tar=True, dot=self.version), **kw))
+
+    def echo(self, starts=True):
+        """An Echo as TECHO5 Dot leaves it, the new system's file already sent to it."""
+        f = self.flash(p11=FIREOS, p12=self.DOT, fixed=False, rescue_now=False, expdb=self.LOADER,
+                       message=self.word.encode(), tries='TECHO5-TRIES 0 healthy',
+                       store={'linux.img': self.DOT, 'reverbox-update.tar.gz': rootfs(starts)})
+        sim.write(os.path.join(f.path, 'fs15', 'techo5', 'slots', 'a', 'etc', 'techo5-release'), self.release + '\n')
+        return f
+
+    def on(self, f, command, kernel='OK techo5-dot'):
+        """command on the unit as it runs, to its end. No power is cut."""
+        done = self.machine().run(f, 'init', command=command, kernel=kernel)
+        self.assertEqual(done.outcome, 'ended', done.said)
+        return done
+
+    def step(self, flash, command, whole, running='OK techo5-dot'):
+        """command on the unit as it runs, with the power cut around every write it makes. Returns its whole run and
+        the unit after that."""
+        machine, after = self.machine(), None
+        for what, left in self.machine().command_cuts(flash, command, self.pool, running):
+            if not isinstance(what, str):
+                self.assertEqual(what.outcome, 'ended', what.said)
+                self.n += 1
+                after = what, left.copy(os.path.join(self.tmp, 'step%d' % self.n))
+                continue
+            torn = p12(left) not in whole
+            if torn:
+                self.assertEqual(left.message(), '', what)  # no start is sent to half an image
+            end, path = machine.settle(left)
+            self.assertEqual(end, 'up', (what, path))
+            self.assertLessEqual(len(path), 10, (what, path))
+            self.assertIn(p12(left), whole, (what, path))
+        return after
+
+    def restart(self, f, starts=8):
+        """The unit starts again, with the power cut around every write of every start, and then without."""
+        self.n += 1
+        g = f.copy(os.path.join(self.tmp, 'restart%d' % self.n))
+        if self.word == 'boot-fastboot':
+            self.cut_everywhere(g, ('up',), starts, self.machine())
+        else:
+            self.older_cuts(g, starts)
+        return self.settle(f, 'up', starts, self.machine())
+
+    def older_cuts(self, f, starts):
+        """The same for the older start, which leaves boot-recovery: the loader clears that, so a cut before the start
+        has written it again sends the next one to p11. Returns the cuts that ended elsewhere than in a system. Each
+        of them was in that stretch (its first breadcrumbs, the count of tries, the message itself), and volume up
+        leads out."""
+        early = r'of=/dev/mmcblk0p8 bs=512 seek=(14|1[789]) '
+        stretch = r'^start \d+, (before write \d+: dd (%s|of=/dev/mmcblk0p8 bs=32 )|after write \d+: dd %s)' % (early, early)
+        m, elsewhere = self.machine(), []
+        for cut, end, path, left in m.cuts(f, self.pool, self.tmp, STEP):
+            self.assertLessEqual(len(path), starts, (cut, path))
+            if end == 'up':
+                continue
+            elsewhere.append(cut)
+            self.assertEqual(end, 'fireos', (cut, path))
+            self.assertRegex(cut, stretch, path)
+            self.assertEqual(self.machine().power_on(left, vol_up=True)[0], 'up', cut)
+        return elsewhere
+
+    def slot(self, f):
+        active = f.store('active').strip()
+        return active, f.store('slots', active + '.state').strip(), f.store('slots', active, 'etc', 'techo5-release').strip()
+
+    def command(self, f, steps, **feed):
+        return InstallRescue.command(self, f, steps, **feed)
+
+    def rescue_command(self, f):
+        """What install-rescue.py's ensure writes: the image into p11, the password and the script, and the wish for
+        a test at the next healthy start."""
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+        with open(os.path.join(f.path, 'p11'), 'rb') as p:
+            was = sha(p.read())
+        test = ('test', 'f=%s/%s; cat > $f.new && mv -f $f.new $f && sync' % (self.rescue.S, self.rescue.PROBE_FLAG),
+                'probe')
+        steps = self.rescue.flash_steps(len(self.RESCUE), sha(self.RESCUE), was) + self.rescue.arm_steps()[:2] + [test]
+        return self.command(f, steps, image=self.RESCUE, password='made up\n', script=source('back-to-linux.sh'),
+                            probe='pending %s\n' % self.RESCUE[self.rescue.ID].hex())
+
+    def flash_new(self, f, new):
+        sim.write(os.path.join(f.path, 'fs15', 'techo5', 'linux-next.img'), new)
+        self.n += 1
+        path = os.path.join(self.tmp, 'image%d' % self.n)
+        sim.write(path, new)
+        return self.kernel.flash_command(path)
+
+    def install(self):
+        return 'slotctl install %s; rc=$?; rm -f %s; sync; exit $rc' % (self.UPLOAD, self.UPLOAD)
+
+    def walk(self):
+        f = self.echo()
+        mark = self.program.mark_command(self.release)
+        _, f = self.step(f, mark, (self.DOT,))
+        self.assertEqual(f.store('reverbox-switch'), self.release + '\n')
+        run, f = self.step(f, self.install(), (self.DOT,))
+        self.assertRegex(run.said, r'(?m)^slotctl: slot b: reverbox new')
+        self.assertEqual(self.slot(f), ('b', 'trial 2', 'reverbox new'))
+        self.restart(f)
+        self.assertEqual(self.slot(f), ('b', 'good', 'reverbox new'))
+        self.assertEqual(f.store('slots', 'a.state').strip(), 'good')  # TECHO5 Dot stays beside it
+        # TECHO5 Dot's newer start leaves the other word for the loader, and Rescue Mode is written only with this one.
+        self.assertEqual(f.message(), self.word)
+        _, f = self.step(f, self.program.ASK_P12, (self.DOT,))
+        self.assertEqual(f.message(), 'boot-recovery')
+        _, f = self.step(f, self.rescue_command(f), (self.DOT,))
+        self.restart(f)
+        self.assertEqual(f.store('rescue-fixed'), self.RESCUE[self.rescue.ID].hex() + '\n')
+        _, f = self.step(f, self.program.ASK_P12, (self.DOT,))
+        run, f = self.step(f, self.flash_new(f, self.NEW618), (self.DOT, self.NEW618))
+        self.assertIn(', on trial', run.said)
+        self.restart(f)
+        self.assertEqual(p12(f), self.NEW618)
+        self.assertIsNone(f.store('boot-trial'))
+        _, f = self.step(f, 'mv /store/techo5/linux-next.img /store/techo5/linux.img', (self.NEW618,), 'OK new')
+        _, f = self.step(f, self.program.UNMARK, (self.NEW618,), 'OK new')
+        self.assertIsNone(f.store('reverbox-switch'))
+        self.settle(f, 'up', 1, self.machine())
+        self.assertEqual(self.slot(f), ('b', 'good', 'reverbox new'))
+
+    def test_the_power_goes_anywhere_on_the_way(self):
+        self.walk()
+
+    def test_from_the_oldest_checked_release(self):
+        self.version, self.release = 'v1.0.19', 'techo5-dot v1.0.19 (abc1234)'
+        self.word = 'boot-recovery'
+        self.walk()
+
+    def test_a_new_system_that_does_not_come_up_leaves_techo5_dot(self):
+        f = self.echo(starts=False)
+        self.on(f, self.install())
+        self.restart(f, 10)
+        self.assertEqual(self.slot(f), ('a', 'good', self.release))
+        self.assertEqual((p12(f), f.store('slots', 'b.state').strip()), (self.DOT, 'bad'))
+
+    def test_an_older_start_has_a_moment_that_needs_volume_up(self):
+        # TECHO5 Dot v1.0.19 restarting by itself, with nothing of the change done to it.
+        self.version, self.release, self.word = 'v1.0.19', 'techo5-dot v1.0.19 (abc1234)', 'boot-recovery'
+        self.assertTrue(self.older_cuts(self.echo(), 8))
+
+    def before_the_kernel(self):
+        """The unit with the new system and Rescue Mode, without the cuts on the way there (walk has them)."""
+        f = self.echo()
+        self.on(f, self.install())
+        self.settle(f, 'up', 8, self.machine())
+        self.on(f, self.program.ASK_P12)
+        self.on(f, self.rescue_command(f))
+        self.settle(f, 'up', 8, self.machine())
+        self.assertIsNotNone(f.store('rescue-fixed'))
+        self.on(f, self.program.ASK_P12)
+        return f
+
+    def test_a_new_kernel_that_does_not_start_is_taken_back(self):
+        for kernel in (b'HANG', b'PANIC', b'NOWIFI'):
+            with self.subTest(kernel=kernel):
+                f = self.before_the_kernel()
+                new = sim.image(kernel)
+                self.on(f, self.flash_new(f, new))
+                self.assertEqual(p12(f), new)
+                path = self.settle(f, 'up', 12, self.machine())
+                self.assertEqual(p12(f), self.DOT, path)
+
+    def test_counter_check_the_other_word_left_in_the_message(self):
+        f = self.echo()
+        self.assertEqual(f.message(), 'boot-fastboot')
+        done = self.machine().run(f, 'init', command=self.rescue_command(f), kernel='OK techo5-dot')
+        with open(os.path.join(f.path, 'p11'), 'rb') as p:
+            self.assertEqual(p.read(), FIREOS, done.said)
+
+    def test_counter_check_the_kernel_before_rescue_mode(self):
+        f, machine = self.echo(), self.machine()
+        self.on(f, self.install())
+        self.settle(f, 'up', 8, self.machine())
+        self.on(f, self.program.ASK_P12)
+        ends = [machine.settle(left)[0] for what, left in
+                self.machine().command_cuts(f, self.flash_new(f, self.NEW618), self.pool, 'OK techo5-dot')
+                if isinstance(what, str)]
+        self.assertTrue(any(end != 'up' for end in ends), ends)
 
 
 if __name__ == '__main__':

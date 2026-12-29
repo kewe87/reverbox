@@ -55,6 +55,8 @@ echo release_b=$(cat /store/techo5/slots/b/etc/techo5-release 2>/dev/null | val)
 echo fixed=$([ -e /store/techo5/rescue-fixed ] && echo y)
 echo boot_id=$(cat /proc/sys/kernel/random/boot_id)
 echo free=$(df -k /store 2>/dev/null | awk 'END { print $(NF-2) }')
+echo switch=$(val < /store/techo5/reverbox-switch 2>/dev/null)
+echo healthy=$(dd if=/dev/mmcblk0p8 bs=512 skip=14 count=1 2>/dev/null | tr -d '\000' | grep -q healthy && echo y)
 echo end=yes
 '''
 

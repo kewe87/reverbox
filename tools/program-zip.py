@@ -23,7 +23,8 @@ FOLDER = 'Reverbox'  # the one folder in the ZIP
 FILES = (
     'LICENSE', 'NOTICE', 'Reverbox.cmd', 'reverbox.sh',
     'tools/backup.py', 'tools/build-rescue.py', 'tools/image.py', 'tools/install-rescue.py', 'tools/install.py',
-    'tools/reverbox.py', 'tools/reverbox_net.py', 'tools/reverbox_rescue.py', 'tools/reverbox_ui.py',
+    'tools/reverbox.py', 'tools/reverbox_net.py', 'tools/reverbox_rescue.py', 'tools/reverbox_switch.py',
+    'tools/reverbox_ui.py',
     'tools/reverbox_update.py', 'tools/reverbox_usb.py', 'tools/reverbox_wifi.py', 'tools/reverboxlib.py',
     'tools/set-wifi.py', 'tools/update-boot.py',
     'tools/linux/back-to-linux.sh', 'tools/linux/init', 'tools/linux/init-rescue', 'tools/linux/mkimage.py',

@@ -7,6 +7,9 @@ userdata) are folders that a mount moves into place. /bin/busybox.static is a sc
 nearly everything to the busybox, plays what needs hardware (mount, reboot, sleep, the network), counts every
 write to the flash, and can cut the power before, after or in the middle of any one of them.
 
+An Echo that still runs TECHO5 Dot (a p12 whose kernel is 'OK techo5-dot...', a slot whose release begins with
+techo5-dot) runs that project's own scripts instead, as they are in tools/testdata/techo5-dot.
+
 Everything runs in namespaces of its own (unshare), so nothing it does can reach the computer, its reboot
 included. Needs Linux, unprivileged user namespaces and a static busybox (the package busybox-static, or a path in
 TECHO5_BUSYBOX). available() says what is missing.
@@ -77,6 +80,7 @@ esac
 
 w=
 case "$a" in
+tar) case "$*" in *-xf*" /store/"*) w=1 ;; esac ;; # played only with Machine(tar=True): unpacking into the store
 dd) case " $*" in *" of=/dev/mmcblk"* | *" of=/store/"* | *" of=/data/"*) w=1 ;; esac ;;
 mv | cp | rm | ln | mkdir | touch) case "$*" in */store/* | */data/*) w=1 ;; esac ;;
 esac
@@ -90,6 +94,12 @@ if [ -n "$w" ]; then
 		*if=/store/*of=/dev/mmcblk0p1[12]*)
 			f=${*#*if=}; f=${f%% *}; t=${*#*of=}; t=${t%% *}
 			/bin/busybox-real dd if=$f of=$t bs=1 count=$(($(/bin/busybox-real stat -c %s $f) / 2)) conv=notrunc 2>/dev/null
+			;;
+		*-xf*)
+			# Half a tree: unpacked, but for the daemon and what starts it.
+			/bin/busybox-real "$a" "$@"
+			for to in "$@"; do :; done
+			/bin/busybox-real rm -rf $to/usr/local/bin $to/etc/inittab
 			;;
 		*)
 			# cp: half a copy.
@@ -473,10 +483,13 @@ class Machine:
     TECHO5_SIM_LINUX, or 6.1). For the rescue system, 6.1 also gets wlan0 only once the Wi-Fi firmware is where that
     kernel looks for it (/lib/firmware). usb: the rescue
     system finds a USB gadget ('gadget'), and with 'looked' somebody on the computer has looked at its console at once
-    (/run/rescue-seen); None for neither."""
+    (/run/rescue-seen); None for neither. dot is the TECHO5 Dot release whose scripts a unit that runs it has; tar makes
+    unpacking into the store a write like the others, which the power can cut."""
 
-    def __init__(self, tmp, board='radar', scripts=None, program='ok', falls_back=False, hold=0, linux=None, usb=None):
+    def __init__(self, tmp, board='radar', scripts=None, program='ok', falls_back=False, hold=0, linux=None, usb=None,
+                 dot='v1.0.119', tar=False):
         self.tmp, self.board, self.scripts, self.program = tmp, board, dict(scripts or {}), program
+        self.dot, self.played = os.path.join(HERE, 'testdata', 'techo5-dot', dot), PLAYED + (['tar'] if tar else [])
         self.falls_back, self.hold, self.usb = falls_back, hold, usb
         self.linux = linux or os.environ.get('TECHO5_SIM_LINUX') or '6.1'
         if self.linux not in LINUX_KERNELS:
@@ -488,7 +501,11 @@ class Machine:
             os.chmod(self.busybox, 0o755)
         self.applets = subprocess.run([self.busybox, '--list'], capture_output=True, text=True, check=True).stdout.split()
 
-    def script(self, name):
+    def script(self, name, dot=False):
+        """One of tools/linux, or with dot TECHO5 Dot's of the same name."""
+        if dot:
+            with open(os.path.join(self.dot, name.split('/')[-1]), encoding='utf-8') as f:
+                return f.read()
         if name in self.scripts:
             return self.scripts[name]
         with open(os.path.join(LINUX, *name.split('/')), encoding='utf-8') as f:
@@ -503,13 +520,16 @@ class Machine:
             os.makedirs(j(root, d))
         os.link(self.busybox, j(root, 'bin', 'busybox-real'))
         for a in self.applets:
-            if a not in PLAYED and a not in ('sh', 'busybox'):
+            if a not in self.played and a not in ('sh', 'busybox'):
                 os.symlink('busybox-real', j(root, 'bin', a))
-        for a in PLAYED:
+        for a in self.played:
             os.symlink('busybox.static', j(root, 'bin', a))
+        # Not every busybox build has it, the unit's does; here one start runs at a time, so every lock is free.
+        if 'flock' not in self.applets:
+            write(j(root, 'bin', 'flock'), '#!/bin/busybox-real sh\nexit 0\n', 0o755)
         write(j(root, 'bin', 'busybox.static'), SHIM, 0o755)
         write(j(root, 'bin', 'sh'), SHELL, 0o755)
-        write(j(root, 'sim', 'functions'), ''.join('%s() { /bin/%s "$@"; }\n' % (a, a) for a in PLAYED) + READ)
+        write(j(root, 'sim', 'functions'), ''.join('%s() { /bin/%s "$@"; }\n' % (a, a) for a in self.played) + READ)
         write(j(root, 'sim', 'run'), RUN)
         write(j(root, 'proc', 'sysrq-trigger'), '')
         stall = kernel.split()[1] if kernel.startswith('STALL') and stage != 'init-rescue' else ''
@@ -554,9 +574,16 @@ class Machine:
         write(j(root, 'sim', 'die'), die + '\n')
         for f in ('passwd', 'group'):
             write(j(root, 'etc', f), 'root:x:0:\n')
+        # TECHO5 Dot's start of a unit is its boot image's, and the system's is the slot's.
+        if stage == 'init':
+            dot = kernel.startswith('OK techo5-dot')
+        else:
+            dot = stage != 'init-rescue' and read(j(flash.path, 'fs15', 'techo5', 'slots', slot, 'etc',
+                                                    'techo5-release')).startswith('techo5-dot')
         for d, _, files in os.walk(j(LINUX, 'rootfs', 'usr', 'local', 'sbin')):
             for f in files:
-                write(j(root, 'usr', 'local', 'sbin', f), self.script('rootfs/usr/local/sbin/' + f), 0o755)
+                write(j(root, 'usr', 'local', 'sbin', f),
+                      self.script('rootfs/usr/local/sbin/' + f, dot and f == 'slotctl'), 0o755)
         # What needs the hardware or the network itself.
         write(j(root, 'usr', 'local', 'sbin', 'techo5-net'), '#!/bin/sh\necho 192.0.2.7\n', 0o755)
         for f in ('techo5-firewall', 'techo5-bt'):
@@ -601,7 +628,7 @@ class Machine:
                 write(j(root, 'sim', 'hold'), '%d\n' % self.hold)
             if not os.path.exists(j(top, 'usr', 'local', 'sbin', 'techo5-rescue-now')):
                 os.remove(j(root, 'usr', 'local', 'sbin', 'techo5-rescue-now'))  # a release from before it
-        write(j(root, 'script'), self.script(stage), 0o755)
+        write(j(root, 'script'), self.script(stage, dot), 0o755)
 
     def run(self, flash, stage, slot=None, kernel='OK', cut=None, command=None):
         """Runs one stage on flash until it ends the machine or itself. cut: (number of a write, before/torn/after)."""
@@ -658,7 +685,12 @@ class Machine:
         """One start, from the loader until the unit is up, off or restarting. Returns (how it ended, the runs it
         took). cut counts the writes of all of its runs. vol_up: somebody holds that button, which starts p12 with
         whatever message."""
-        msg = flash.take_message()
+        msg = flash.message()
+        # The one kaeru build that keeps boot-fastboot, and starts p12 for it too (tools/linux/init, KAERU_KEEPS).
+        if msg == 'boot-fastboot' and b'2.0.0-g7673aa2' in read(os.path.join(flash.path, 'p7')).encode():
+            msg = 'boot-recovery'
+        else:
+            msg = flash.take_message()
         if msg == 'boot-fastboot':
             return 'fastboot', []
         part = 'p12' if msg == 'boot-recovery' or vol_up else 'p11'
@@ -723,22 +755,22 @@ class Machine:
             self.known[d] = (tail[0], path[i:] + tail[1])
         return tail[0], path + tail[1]
 
-    def command_cuts(self, flash, command, pool):
+    def command_cuts(self, flash, command, pool, kernel='OK'):
         """Runs command on a unit that is up, with the power cut around every write it makes, and in the middle of each
-        to p11 or p12 and of each copy in the store. Yields (which cut, what that left as a Flash, which is gone after the
+        to p11 or p12, of each copy in the store and of unpacking into it. kernel: what the unit runs. Yields (which cut, what that left as a Flash, which is gone after the
         last one); the last is the command's whole run: (its Boot, what it left)."""
         with tempfile.TemporaryDirectory(dir=self.tmp) as d:
             whole = flash.copy(os.path.join(d, 'whole'))
-            done = self.run(whole, 'init', command=command)
+            done = self.run(whole, 'init', command=command, kernel=kernel)
             jobs = []
             for n, line in enumerate((x for x in done.log if x != 'sync'), 1):
-                torn = re.search('of=/dev/mmcblk0p1[12]', line) or line.startswith('cp ')
+                torn = re.search('of=/dev/mmcblk0p1[12]', line) or line.startswith(('cp ', 'tar '))
                 jobs += [(n, how, line) for how in ('before', 'after') + (('torn',) if torn else ())]
 
             def one(job):
                 n, how, line = job
                 left = flash.copy(os.path.join(d, '%d%s' % (n, how)))
-                end = self.run(left, 'init', command=command, cut=(n, how)).outcome
+                end = self.run(left, 'init', command=command, cut=(n, how), kernel=kernel).outcome
                 assert end == 'cut', (job, end)
                 return '%s write %d: %s' % (how, n, line), left
             yield from pool.map(one, jobs)

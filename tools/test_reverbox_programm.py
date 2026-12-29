@@ -8,6 +8,7 @@ import contextlib
 import gzip
 import hashlib
 import http.server
+import importlib.util
 import io
 import json
 import os
@@ -15,8 +16,10 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -111,6 +114,8 @@ if 'echo type=' in command:
     print('fixed=%s' % ('y' if st['rescue'] != 'missing' else ''))
     print('boot_id=boot-%d' % st['boots'])
     print('free=%d' % st['free'])
+    print('switch=%s' % st.get('mark', ''))
+    print('healthy=%s' % st.get('healthy', 'y'))
     print('end=yes')
     if st['slots'][booted]['state'].startswith('trial'):
         st['slots'][booted]['state'] = 'good'
@@ -119,9 +124,43 @@ if 'echo type=' in command:
 if command == 'cat /dev/mmcblk0p11':
     sys.stdout.write('RESCUE:' + st['rescue'])
     sys.exit(0)
+
+
+def give(name):
+    with open(os.path.join(here, name), 'rb') as f:
+        sys.stdout.buffer.write(f.read())
+
+
+# The two reads before anybody has said yes to a change from TECHO5 Dot.
+if 'echo p$n=' in command:
+    for name, value in st['check'].items():
+        print('%s=%s' % (name, value))
+    print('end=yes')
+    sys.exit(0)
+if command == 'cat /store/techo5/linux.img':
+    give('linux.img')
+    sys.exit(0)
 log(command)
 upload = os.path.join(here, 'upload.bin')
-if command.startswith('rm -f /store/techo5/reverbox-update'):
+if command == 'sha256sum < /dev/mmcblk0p12':
+    with open(os.path.join(here, 'p12.img'), 'rb') as f:
+        print(hashlib.sha256(f.read()).hexdigest() + '  -')
+elif command == 'cat /dev/mmcblk0p12':
+    give('p12.img')
+elif command.startswith('cd /data && tar'):
+    give('settings.tar.gz')
+elif command.startswith('tar -C /store/techo5/slots/'):
+    give('spare.tar.gz')
+elif 'reverbox-switch.new' in command:
+    st['mark'] = 'techo5'
+    save()
+elif command.startswith('rm -f /store/techo5/reverbox-switch'):
+    st['mark'] = ''
+    save()
+elif command.startswith('printf boot-recovery | dd of=/dev/mmcblk0p8'):
+    st['message'] = 'boot-recovery'
+    save()
+elif command.startswith('rm -f /store/techo5/reverbox-update'):
     if os.path.exists(upload):
         os.remove(upload)
 elif command.startswith('cat > /store/techo5/reverbox-update'):
@@ -152,15 +191,14 @@ elif command.startswith('slotctl install'):
         st['die_after_install'] = False
         save()
         refuse('Connection reset by peer')
-elif command == 'to-twrp --yes':
-    with open(os.path.join(here, 'unlocked.flag'), 'w') as f:
-        f.write('1')
 elif 'reboot' in command:
     st['boots'] += 1
     if st.get('new_is_broken') and st['active'] != st['booted']:
         st['slots'][st['active']]['state'] = 'bad'
         st['active'] = st['booted']
     st['booted'] = st['active']
+    if 'check' in st:  # TECHO5 Dot's start, which leaves the other word in the message
+        st['message'] = 'boot-fastboot'
     save()
 else:
     print('the stand-in does not know: ' + command)
@@ -259,6 +297,9 @@ elif name == 'backup.py':
         f.write(b'ANDROID!' + bytes(100))
     print('== backups to ' + folder)
 elif name == 'update-boot.py':
+    if 'check' in st and st.get('message') != 'boot-recovery':  # install-rescue.py's own condition
+        print('error: the unit has not reported itself healthy since it was started')
+        sys.exit(1)
     print('== boot image')
     print('== Rescue Mode')
     print('== flashing 127.0.0.1')
@@ -1173,6 +1214,279 @@ class NotThisOne(Home):
         self.assertEqual(self.lines('commands.log'), [])
         self.assertNotIn('update-boot.py', self.tool_runs())
         self.assertIn('nicht richtig angekommen', text)
+
+
+DOT = 'techo5-dot v1.0.119 (220e370)'
+KERNEL_318 = 'Linux version 3.18.19 (build@host) (gcc) #1 SMP PREEMPT Sat Oct 17 10:00:00 UTC 2026'
+DOT_INIT = os.path.join(HERE, 'testdata', 'techo5-dot', 'v1.0.119', 'init')
+DOT_SLOTCTL = os.path.join(HERE, 'testdata', 'techo5-dot', 'v1.0.119', 'slotctl')
+
+
+def dot_image(version='3.18.19', board='radar', init=None, slotctl=None, cmdline=b'techo5.stay_minutes=15', name=b''):
+    """A boot image as TECHO5 Dot builds one: its kernel with the configuration inside, its initramfs with the
+    original start scripts."""
+    spec = importlib.util.spec_from_file_location('mkimage', os.path.join(HERE, 'linux', 'mkimage.py'))
+    mkimage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mkimage)
+    cpio = mkimage.Cpio()
+    for member, path, given in (('init', DOT_INIT, init), ('usr/local/sbin/slotctl', DOT_SLOTCTL, slotctl)):
+        if given is None:
+            with open(path, 'rb') as f:
+                given = f.read().replace(b'\r\n', b'\n')
+        cpio.add_parents(member)
+        cpio.file(member, given, 0o755)
+    ramdisk = gzip.compress(cpio.finish())
+    config = ('# Linux/arm %s Kernel Configuration\nCONFIG_ARCH_MTK_PROJECT="%s"\n' % (version, board)).encode()
+    kernel = b'zImage' + gzip.compress(b'\0IKCFG_ST' + gzip.compress(config) + b'IKCFG_ED')
+    pad = lambda data: data + bytes(-len(data) % 2048)
+    head = bytearray(2048)
+    head[:44] = b'ANDROID!' + struct.pack('<9I', len(kernel), 0x40008000, len(ramdisk), 0x44000000, 0, 0, 0x48000000,
+                                          2048, 0)
+    head[48:64] = name.ljust(16, b'\0')
+    head[64:64 + len(cmdline)] = cmdline
+    return bytes(head) + pad(kernel) + pad(ramdisk)
+
+
+def tgz(files):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w:gz') as t:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+class Switching(Home):
+    """An Echo with TECHO5 Dot becomes Reverbox over Wi-Fi."""
+
+    def setUp(self):
+        super().setUp()
+        self.rootfs_bytes = gzip.compress(b'the root filesystem of ' + NEW.encode() + bytes(5000))
+        self.dot()
+
+    def dot(self, image=None, release=DOT, check=None, **more):
+        image = dot_image() if image is None else image
+        p12 = image + bytes(4096)
+        for name, data in (('linux.img', image), ('p12.img', p12),
+                           ('settings.tar.gz', tgz({'misc/echolocal/name': b'Kitchen'})),
+                           ('spare.tar.gz', tgz({'./etc/techo5-release': b'techo5-dot v1.0.100'}))):
+            with open(self.path(name), 'wb') as f:
+                f.write(data)
+        md5 = hashlib.md5(image).hexdigest()
+        kv = dict(p8='misc', p11='boot_b', p12='recovery', sectors='32768', loader='_b', store='y', data='y',
+                  linux=md5, flashed=md5, twrp='ANDROID!', boot_b='ANDROID!', firmware='y', spare='b',
+                  spare_kb='90000')
+        kv.update(check or {})
+        state = dict(banner=KERNEL_318, rescue='missing', check=kv, slots={'a': {'release': release, 'state': 'good'},
+                                                                           'b': {'release': '', 'state': ''}})
+        state.update(more)
+        self.echo(**state)
+
+    def backups(self):
+        folder = os.path.join(self.dir, 'home', 'backups', SERIAL)
+        return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+    def kinds(self):
+        """What the Echo was asked, in order, short."""
+        known = ('sha256sum < /dev/mmcblk0p12', 'cat /dev/mmcblk0p12', 'cd /data && tar', 'tar -C', 'reverbox-switch.new',
+                 'slotctl install', 'cat >', 'reboot', 'printf boot-recovery', 'rm -f /store/techo5/reverbox-switch')
+        out = [next((k for k in known if k in c), None) for c in self.lines('commands.log')]
+        return [k for k in out if k]
+
+    def changes(self):
+        return [k for k in self.kinds() if k in ('reverbox-switch.new', 'slotctl install', 'cat >', 'reboot',
+                                                 'printf boot-recovery', 'rm -f /store/techo5/reverbox-switch')]
+
+    def done(self, text):
+        """The Echo is Reverbox with the new kernel and Rescue Mode, and nothing is left of the change."""
+        state = self.state()
+        self.assertEqual((state['slots'][state['booted']]['release'], state['banner'], state['rescue'], state['mark']),
+                         ('reverbox v%s (fedcba9)' % NEW, KERNEL_618, 'current', ''), text)
+        self.assertIn('Reverbox ist eingerichtet', text)
+
+    def test_from_techo5_dot_to_reverbox(self):
+        code, text = self.run_program(typed='j\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('TECHO5 Dot 1.0.119', text)
+        self.assertIn('noch nicht an einem echten Gerät', text)
+        self.done(text)
+        # The other system stays in its place.
+        self.assertEqual(self.state()['slots']['a'], {'release': DOT, 'state': 'good'})
+        # Everything is on this computer before the first change.
+        kinds = self.kinds()
+        first = min(kinds.index(k) for k in self.changes())
+        for read in ('cat /dev/mmcblk0p12', 'cd /data && tar', 'tar -C'):
+            self.assertLess(kinds.index(read), first, kinds)
+        self.assertEqual(self.changes(), ['reverbox-switch.new', 'cat >', 'slotctl install', 'reboot',
+                                          'printf boot-recovery', 'rm -f /store/techo5/reverbox-switch'])
+        self.assertEqual(self.tool_runs(), ['backup.py', 'update-boot.py'])
+        self.assertEqual([re.sub(r'-[0-9a-f]{12}\.|-\d{8}-\d{6}\.', '.', n) for n in self.backups()],
+                         ['recovery.img', 'techo5-boot.img', 'techo5-settings.tar.gz', 'techo5-spare.tar.gz'])
+        with open(self.path('p12.img'), 'rb') as f, open(os.path.join(
+                self.dir, 'home', 'backups', SERIAL, [n for n in self.backups() if n.startswith('techo5-boot')][0]), 'rb') as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_an_older_one_of_the_checked_releases(self):
+        with open(os.path.join(HERE, 'testdata', 'techo5-dot', 'v1.0.19', 'init'), 'rb') as f:
+            init = f.read()
+        with open(os.path.join(HERE, 'testdata', 'techo5-dot', 'v1.0.19', 'slotctl'), 'rb') as f:
+            slotctl = f.read()
+        self.dot(dot_image(init=init, slotctl=slotctl), 'techo5-dot v1.0.19 (abc1234)')
+        code, text = self.run_program(typed='j\n')
+        self.assertEqual(code, 0, text)
+        self.done(text)
+
+    def nothing_written(self, *argv, typed='j\n\n'):
+        code, text = self.run_program(*argv, typed=typed)
+        self.assertEqual((self.changes(), self.writes(), self.tool_runs(), self.backups()), ([], [], [], []), text)
+        return code, text
+
+    def test_only_a_known_release_of_it(self):
+        for release in ('techo5-dot v1.0.18 (abc1234)', 'techo5-dot v1.0.120 (abc1234)', 'techo5-dot v2.8.0',
+                        'techo5-dot v1.0.119-3-g1234567', 'techo5-dot dev', 'techo5 v1.0.100', ''):
+            with self.subTest(release=release):
+                self.dot(release=release)
+                code, text = self.nothing_written()
+                self.assertEqual(code, 1)
+                self.assertIn('Nichts wurde verändert', text)
+
+    def test_only_a_known_kernel_image(self):
+        with open(DOT_INIT, 'rb') as f:
+            init = f.read().replace(b'\r\n', b'\n')
+        other = dot_image()
+        for what, image, check in (
+                ('another board', dot_image(board='biscuit'), None),
+                ('another series', dot_image(version='4.4.22'), None),
+                ('not the running series', dot_image(version='6.1.178'), None),
+                ('no start of TECHO5 Dot', dot_image(init=b'#!/bin/sh\nexec /sbin/init\n'), None),
+                ('a start that tries no new system', dot_image(init=init.replace(b'slotctl next', b'slotctl last')), None),
+                ('not built by TECHO5', dot_image(cmdline=b'console=ttyS0'), None),
+                ('Rescue Mode', dot_image(name=b'TECHO5-RESCUE-1'), None),
+                ('cut short', other[:5000], None),
+                ('not a boot image', b'x' * 5000, None),
+                ('not what the partition holds', other, dict(flashed='0' * 32))):
+            with self.subTest(what):
+                self.dot(image, check=check)
+                code, text = self.nothing_written()
+                self.assertEqual(code, 1, text)
+                self.assertIn('Den Kernel auf diesem Echo kenne ich nicht', text)
+
+    def test_only_an_echo_set_up_as_expected(self):
+        for name, value in (('loader', '_a'), ('loader', ''), ('p11', 'boot_b_x'), ('p12', 'boot'), ('sectors', '225280'),
+                            ('store', ''), ('data', ''), ('twrp', ''), ('boot_b', ''), ('firmware', '')):
+            with self.subTest(name=name, value=value):
+                self.dot(check={name: value})
+                code, text = self.nothing_written()
+                self.assertEqual(code, 1, text)
+                self.assertIn('Nichts wurde verändert', text)
+
+    def test_not_while_an_update_is_pending(self):
+        for name in ('inplace.pending', 'migrating-618', 'slot-volumes-618'):
+            with self.subTest(name):
+                self.dot(check=dict(pending=name))
+                self.assertIn('wartet noch ein Update', self.nothing_written()[1])
+        for slots, active in (({'a': {'release': DOT, 'state': 'trial 1'}, 'b': {'release': DOT, 'state': 'good'}}, 'a'),
+                              ({'a': {'release': DOT, 'state': 'good'}, 'b': {'release': DOT, 'state': 'trial 2'}}, 'b')):
+            with self.subTest(active=active):
+                self.dot(slots=slots, active=active)
+                code, text = self.nothing_written()
+                self.assertEqual(code, 1, text)
+                self.assertIn('wartet noch ein Update', text)
+
+    def test_not_without_being_asked_to(self):
+        for argv, typed in ((['--yes'], ''), (['--update'], 'j\n'), (['--linux-61'], 'j\n'), (['--reinstall'], 'j\n'),
+                            ([], '\n'), ([], 'n\n'), ([], ''), (['--dry-run'], 'j\n')):
+            with self.subTest(argv=argv, typed=typed):
+                self.dot()
+                self.nothing_written(*argv, typed=typed)
+
+    def test_not_with_a_release_that_lacks_the_new_kernel(self):
+        with mock.patch.object(update.Published, 'has_618', lambda self: False):
+            code, text = self.nothing_written()
+        self.assertIn('fehlt etwas', text)
+
+    def test_not_without_room(self):
+        self.dot(free=20000, check=dict(spare_kb='0'))
+        code, text = self.nothing_written()
+        self.assertIn('zu wenig Platz', text)
+
+    def test_a_backup_that_does_not_arrive_whole_stops_before_any_change(self):
+        for name in ('settings.tar.gz', 'spare.tar.gz', 'p12.img'):  # p12.img last: its stand-in stays changed
+            with self.subTest(name):
+                self.dot()
+                self.forget_runs()
+                with open(self.path(name), 'rb') as f:
+                    whole = f.read()
+                if name == 'p12.img':  # what the Echo sums and what it sends are not the same
+                    with open(self.path('ssh.py'), encoding='utf-8') as f:
+                        ssh = f.read()
+                    self.put('ssh.py', ssh.replace("    give('p12.img')", "    sys.stdout.write('half')"))
+                else:
+                    with open(self.path(name), 'wb') as f:
+                        f.write(whole[:len(whole) // 2])
+                code, text = self.run_program(typed='j\n')
+                self.assertEqual((code, self.changes()), (1, []), text)
+                self.assertIn('nicht vollständig angekommen', text)
+
+    # ---- cut short at each step: the next start carries on
+
+    def again(self, typed='j\n'):
+        self.forget_runs()
+        code, text = self.run_program(typed=typed)
+        self.assertEqual(code, 0, text)
+        self.done(text)
+        return text
+
+    def test_upload_broken_off(self):
+        self.dot(break_upload=True)
+        code, text = self.run_program(typed='j\n')
+        self.assertEqual((code, self.state()['slots']['a']['release'], self.state()['active']), (1, DOT, 'a'), text)
+        self.again()
+
+    def test_the_new_system_does_not_start(self):
+        self.dot(new_is_broken=True)
+        code, text = self.run_program(typed='j\n')
+        self.assertEqual((code, self.state()['booted'], self.tool_runs()), (1, 'a', ['backup.py']), text)
+        self.assertIn('läuft wieder mit der vorherigen', text)
+        state = self.state()
+        state['new_is_broken'] = False
+        self.put('echo.json', json.dumps(state))
+        self.again()
+
+    def test_the_kernel_step_fails_and_the_next_start_finishes(self):
+        self.dot(tool_fails={'update-boot.py': 'the Echo did not report a healthy boot'})
+        code, text = self.run_program(typed='j\n')
+        self.assertEqual((code, self.state()['mark']), (1, 'techo5'), text)
+        text = self.again(typed='\n')  # Enter finishes it
+        self.assertIn('noch nicht abgeschlossen', text)
+        self.assertNotIn('slotctl install', self.kinds())  # the system is on already
+
+    def test_a_half_done_change_is_finished_by_update_yes(self):
+        self.dot(tool_fails={'update-boot.py': 'x'})
+        self.run_program(typed='j\n')
+        self.forget_runs()
+        code, text = self.run_program('--update', '--yes')
+        self.assertEqual(code, 0, text)
+        self.done(text)
+
+    def test_a_half_done_change_can_still_be_backed_up_and_is_left_alone_on_no(self):
+        self.dot(tool_fails={'update-boot.py': 'x'})
+        self.run_program(typed='j\n')
+        self.forget_runs()
+        for argv, typed in (([], 'n\n'), (['--dry-run'], ''), (['--linux-61'], '\n')):
+            with self.subTest(argv=argv):
+                self.run_program(*argv, typed=typed)
+                self.assertEqual((self.changes(), self.tool_runs()), ([], []))
+        code, text = self.run_program('--backup')
+        self.assertEqual((code, self.changes(), self.tool_runs()), (0, [], ['backup.py']), text)
+
+    def test_a_mark_left_over_after_the_new_kernel_is_only_removed(self):
+        self.echo(mark='techo5')
+        code, text = self.run_program(typed='0\n')
+        self.assertEqual((code, self.changes(), self.tool_runs()),
+                         (0, ['rm -f /store/techo5/reverbox-switch'], []), text)
+        self.assertNotIn('noch nicht abgeschlossen', text)
 
 
 class Access(Home):
@@ -2290,16 +2604,6 @@ class OnTheCable(Home):
         self.assertIn('--linux-61', self.installed())
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             reverbox.arguments(['--update', '--linux-61'])
-
-    def test_techo5_dot_changes_over(self):
-        self.responder.devices = [('kueche', 'Küche', '127.0.0.1', self.port, echo_txt())]
-        self.echo(slots={'a': {'release': 'techo5-dot v2.8.0', 'state': 'good'}, 'b': {'release': '', 'state': ''}})
-        self.cable([], after=[plugged(name='Küche', key='y')])
-        # Yes to changing over, the cable is in, then as ever; its name and key stay.
-        code, text = self.run_program(typed='j\n\n\n\n\n')
-        self.assertEqual(code, 0, text)
-        self.assertEqual(self.lines('commands.log'), ['to-twrp --yes'])
-        self.assertNotIn('--name', self.installed())
 
     # ---- Ctrl+C while the unlock program writes
 
