@@ -1,6 +1,6 @@
 # Änderungen
 
-[English](CHANGELOG.md) · **Deutsch**
+<a href="CHANGELOG.md"><img src="images/flag-gb.svg" alt="English" height="18"></a> &nbsp; <img src="images/flag-de.svg" alt="Deutsch" height="18">
 
 Alle wichtigen Änderungen an Reverbox. Eine Version besteht aus Jahr, Monat und laufender Nummer im Monat:
 `2026.12.2` ist die zweite Veröffentlichung im Dezember 2026. Jeder Abschnitt nennt die TECHO5-Version, auf der er
@@ -33,8 +33,10 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
   `tools/update-boot.py`.
 - 🛟 **Der [Rettungsmodus](docs/rescue.md) ist immer dabei**, bei jeder Installation und beim Wechsel auf Linux 6.18.
   `update-boot.py` richtet ihn zuerst ein oder bringt ihn auf den neuesten Stand, testet ihn auf dem Echo und schreibt
-  Linux 6.18 erst nach bestandenem Test. Startet der neue Kernel nicht sauber, stellt der Rettungsmodus den letzten
-  funktionierenden wieder her. Die Option `--no-rescue` des Installationsprogramms entfällt.
+  Linux 6.18 erst nach bestandenem Test. Startet das neue Boot-Image nicht sauber, spielt der Rettungsmodus das ganze
+  letzte funktionierende zurück, nicht nur den Kernel. Auf seiner Seite kannst du außerdem zum anderen System wechseln,
+  das auf dem Echo liegt, oder eine signierte Reverbox-Version neu einspielen. Die Option `--no-rescue` des
+  Installationsprogramms entfällt.
 - 🔑 **Sicherere Einrichtung.** Wenn du einen Browser für die Einrichtungsseite freigibst, erscheint dort und auf der
   Seite des Echos derselbe vierstellige Code zum Vergleichen. Ein erstes Home Assistant kann einen Echo ohne Schlüssel
   nur noch in den ersten 30 Minuten nach dem Start hinzufügen, oder wenn du es freigibst.
@@ -49,7 +51,7 @@ Diese Version baut auf TECHO5 Dot v1.0.117 und den Änderungen dort seither auf.
   englisch). Unter Linux 6.18 haben wir das noch nicht ausprobiert.
 - 🏨 **WLANs mit Anmeldeseite**, zum Beispiel im Hotel: Unter Linux 6.18 kann der Echo den eigenen Hotspot nicht öffnen,
   über den er diese Seite sonst an dein Handy weiterreicht.
-- 🛟 **Der Rettungsmodus springt ein, wenn ein neuer Kernel nicht startet.** Startet er und nur das WLAN geht nicht,
+- 🛟 **Der Rettungsmodus springt ein, wenn ein neues Boot-Image nicht startet.** Startet er und nur das WLAN geht nicht,
   wechselt der Echo nicht von selbst zurück: siehe
   [Updating the boot image](docs/details.md#updating-the-boot-image) (englisch).
 

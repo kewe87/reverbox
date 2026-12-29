@@ -48,7 +48,7 @@ Most projects of this kind support many speakers. Reverbox looks after a single 
 - **Better listening and playback**, tuned for this speaker
 - **A small package**, without what this device does not need
 
-What changed in each version is in the [changelog](CHANGELOG.md) ([Deutsch](CHANGELOG.de.md)).
+What changed in each version is in the changelog: <a href="CHANGELOG.md"><img src="images/flag-gb.svg" alt="English" height="18"></a> &nbsp; <a href="CHANGELOG.de.md"><img src="images/flag-de.svg" alt="Deutsch" height="18"></a>
 
 ## Supported device
 

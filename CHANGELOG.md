@@ -1,6 +1,6 @@
 # Changelog
 
-**English** · [Deutsch](CHANGELOG.de.md)
+<img src="images/flag-gb.svg" alt="English" height="18"> &nbsp; <a href="CHANGELOG.de.md"><img src="images/flag-de.svg" alt="Deutsch" height="18"></a>
 
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
@@ -30,8 +30,9 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
   2028, a year longer than for Linux 6.1. They reach the Echo with new Reverbox versions and `tools/update-boot.py`.
 - 🛟 **[Rescue Mode](docs/rescue.md) is always included**, in every install and in the change to Linux 6.18.
   `update-boot.py` sets it up or brings it up to date first, tests it on the Echo, and writes Linux 6.18 only after the
-  test has passed. If the new kernel does not start healthily, Rescue Mode puts the last good one back. The installer's
-  `--no-rescue` is gone.
+  test has passed. If the new boot image does not start healthily, Rescue Mode puts the whole last good one back, not
+  only its kernel. On its page you can also switch to the other system kept on the Echo, or install a signed Reverbox
+  version again. The installer's `--no-rescue` is gone.
 - 🔑 **Safer setup.** Letting a browser into the setup page shows the same four-digit code there and on the Echo's side
   to compare, and a first Home Assistant can add an Echo without a key only for 30 minutes after a start, or when you
   open it.
@@ -45,7 +46,7 @@ This version is based on TECHO5 Dot v1.0.117 and the changes made there since. C
   this on Linux 6.18 yet.
 - 🏨 **Networks with a sign-in page**, as in hotels: on Linux 6.18 the Echo cannot open the hotspot of its own that it
   uses to pass that page on to your phone.
-- 🛟 **Rescue Mode steps in when a new kernel does not start.** If it starts and only the Wi-Fi does not work, the Echo
+- 🛟 **Rescue Mode steps in when a new boot image does not start.** If it starts and only the Wi-Fi does not work, the Echo
   does not go back by itself: see [Updating the boot image](docs/details.md#updating-the-boot-image).
 
 ## 2026.12.2 (Beta)
