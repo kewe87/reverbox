@@ -10,98 +10,131 @@
 </p>
 
 <p align="center">
-  <a href="#what-you-get">What you get</a> ·
   <a href="#getting-started">Getting started</a> ·
-  <a href="#why-reverbox">Why Reverbox</a> ·
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#status">Status</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#license">License</a>
 </p>
 
 ---
 
-**Reverbox is firmware for the Amazon Echo (2nd generation).** It replaces Fire OS and Alexa with a small Linux
-system and turns the speaker into a voice satellite and music player for your own
-[Home Assistant](https://www.home-assistant.io). No Amazon account, no cloud of ours, no telemetry.
+**Reverbox is firmware for the Amazon Echo (2nd generation) built around three priorities: current Linux kernels,
+hardened firmware and the best possible integration with [Home Assistant](https://www.home-assistant.io).**
+
+It replaces Fire OS and Alexa with a small Linux system that turns the speaker into a voice satellite and music player.
+It looks after this one device: the Echo 2nd gen from 2017, model **XC56PY**, codename `radar`. No other Echo is
+supported.
+
+It is for people who run Home Assistant and are ready to open a device and solder.
 
 > [!WARNING]
-> **Installing this is not for everyone.** You have to open the Echo and solder three wires to it. The unlock
-> relies on a bootloader exploit and can leave the speaker unusable. Only do this with a device you can afford
-> to lose.
+> You have to open the Echo and solder three wires to it. The unlock uses a bootloader exploit and can leave the
+> speaker permanently unusable. Only use a device you can afford to lose.
+
+## Requirements
+
+| | |
+|---|---|
+| **Echo** | Amazon Echo 2nd gen with its power adapter, on Fire OS 6 (the guide shows how to update from Fire OS 5) |
+| **Tools** | Soldering iron, a USB cable with data wires that you can cut open |
+| **Computer** | Windows, macOS or Linux, with Python 3.8 or newer, git, `adb`, `fastboot` and an SSH client |
+| **Accounts** | A free XDA account for the unlock download |
+| **Smart home** | A running Home Assistant with the ESPHome integration (built in) |
+| **Time** | Several waits of up to about ten minutes each, plus about 30 minutes for the optional full backup, plus opening and soldering |
+
+## Getting started
+
+Step-by-step guides are in the wiki, in
+[English](https://github.com/kewe87/reverbox/wiki/Installation) and
+[German](https://github.com/kewe87/reverbox/wiki/Installation-Deutsch). The same steps are in
+[docs/install.md](docs/install.md). Read the guide to the end before you open the case.
+
+1. **Prepare the Echo.** Solder the three USB wires, [unlock it](docs/install.md#step-2-unlock-the-echo) and make sure it
+   runs Fire OS 6.
+2. **Install Reverbox** from your computer:
+
+   ```
+   git clone https://github.com/kewe87/reverbox
+   cd reverbox
+   python3 tools/install.py --ssh-key <file.pub>
+   ```
+
+3. **Add it to Home Assistant.** Home Assistant finds the speaker. Add it with the key the installer printed, choose
+   your voice assistant and a wake word, and switch SSH on.
+4. **Bring the kernel to 6.18.** Version 2026.12.3 installs Linux 6.1 first, so finish with:
+
+   ```
+   python3 tools/update-boot.py --serial <serial> --address <address>
+   ```
+
+Later updates appear in Home Assistant like those of any other device. Kernel updates are run from your computer.
 
 ## What you get
 
 |     |     |
 |---|---|
+| 🐧 **A current kernel** | Reverbox runs on Linux 6.18, a long-term kernel. Rescue Mode runs on Linux 6.1. |
+| 🔒 **Hardened and private** | Only signed updates, a firewall, tighter system settings and SSH off by default. No Amazon account, no telemetry. On its own, the Echo goes online only to look for updates and add-ons, and to set its clock. Without a connection to Home Assistant it also sends a short request to a Google test address, to notice a sign-in page. |
 | 🎙️ **Voice, on your terms** | The wake word is recognized on the device. What you say goes to your Home Assistant and the voice pipeline you chose there. |
 | 🎵 **Music** | A Home Assistant media player. Plays from Music Assistant, over AirPlay 2, and from your phone over Bluetooth. |
-| 💡 **The whole Echo** | Light ring, buttons, light sensor and microphones all work, and show up in Home Assistant. The microphones are evened out with the values measured for your Echo at the factory. |
+| 💡 **The whole Echo** | Light ring, buttons, light sensor and microphones show up in Home Assistant. The microphones are evened out with the values measured for your Echo at the factory. |
 | 🔄 **Updates that wait for you** | Signed updates that can install themselves once nobody is using the speaker. If a new version does not start properly, the Echo returns to the previous one. |
-| 🛟 **Rescue mode** | A second system for repairs over Wi-Fi, for the day the main one no longer starts. |
-| 🔒 **Private by design** | No telemetry, nothing goes to Amazon. On its own, the device goes online only to look for updates and add-ons, and to set its clock; without a connection to Home Assistant it also sends a short request to a Google test address, to notice a sign-in page. |
+| 🛟 **Rescue Mode** | A second system for repairs over Wi-Fi, for the day the main one no longer starts. |
 
-## Why Reverbox
+## Status
 
-Most projects of this kind support many speakers. Reverbox looks after a single one, and does that properly:
+Version 2026.12.3. What changed in each version is in the changelog:
+<a href="CHANGELOG.md"><img src="images/flag-gb.svg" alt="English" height="18"></a> &nbsp; <a href="CHANGELOG.de.md"><img src="images/flag-de.svg" alt="Deutsch" height="18"></a>
 
-- **Security updates** and tighter system settings
-- **Reliability**: updates that can be undone, and a rescue system
-- **Better listening and playback**, tuned for this speaker
-- **A small package**, without what this device does not need
+**Tested on devices**
 
-What changed in each version is in the changelog: <a href="CHANGELOG.md"><img src="images/flag-gb.svg" alt="English" height="18"></a> &nbsp; <a href="CHANGELOG.de.md"><img src="images/flag-de.svg" alt="Deutsch" height="18"></a>
+- Linux 6.18 runs on two units in daily use, including one 24-hour test without errors.
+- The change to 6.18 over Wi-Fi, with setup and test of Rescue Mode, worked on two units.
 
-## Supported device
+**Known limitations**
 
-| | |
-|---|---|
-| **Device** | Amazon Echo, 2nd generation (2017) |
-| **Model** | XC56PY |
-| **Codename** | `radar` |
+- A new installation with the current installer has not been tested on a device yet.
+- Rescue Mode's own Wi-Fi network has not been tested on a device yet.
+- Changing the Wi-Fi over Bluetooth has not been tested with Linux 6.18 yet.
+- AirPlay 2 and Bluetooth music have not been tested with Linux 6.x yet.
+- With Linux 6.18, the Echo cannot open its own hotspot for networks with a sign-in page.
 
-No other Echo is supported.
+More limits are listed in [the details](docs/details.md#linux-618-and-61-on-the-echo-2nd-gen).
 
-The speaker runs Reverbox's own build of Linux. A new install starts on Linux 6.1; you then move it to Linux 6.18
-from your computer ([how, and the limits of 6.18](docs/details.md#linux-618-and-61-on-the-echo-2nd-gen)). On Linux
-6.1, voice and music are in daily use on two units; the Wi-Fi hotspot, AirPlay 2 and Bluetooth have not been tried on
-that kernel yet.
-
-## Getting started
-
-You need a soldering iron, a USB cable to sacrifice, a computer, and a running Home Assistant.
-
-1. **Read the [installation guide](docs/install.md) to the end** before you open the case.
-2. Wire up USB, unlock the Echo and run the installer.
-3. Home Assistant finds the speaker by itself. Add it, choose your voice assistant, and say the wake word.
-
-Already running? Updates appear in Home Assistant like those of any other device.
+## Help
 
 | Documentation | |
 |---|---|
+| [Wiki](https://github.com/kewe87/reverbox/wiki) | Installation, Home Assistant, updates, Rescue Mode and troubleshooting, in English and German |
 | [Installing](docs/install.md) | Tools, wiring, unlocking, first start |
 | [Installer and going back](docs/details.md) | All options, and the way back to Fire OS |
-| [Rescue mode](docs/rescue.md) | Setting it up and using it |
+| [Rescue Mode](docs/rescue.md) | How it works |
 | [Hardware](docs/hardware.md) | The board, sound, and what we know about it |
 | [Building it yourself](docs/building.md) | From source to a finished image |
 
-The voice software is developed in [kewe87/techo5](https://github.com/kewe87/techo5).
+If something does not work, start with [Troubleshooting](https://github.com/kewe87/reverbox/wiki/Troubleshooting).
+Then [open an issue](https://github.com/kewe87/reverbox/issues) and say which version you run and what you did.
+Report **security problems** privately, as described in [SECURITY.md](SECURITY.md).
 
-## Help and feedback
+## Credits
 
-Found a bug, or something in the guide that is unclear?
-[Open an issue](https://github.com/kewe87/reverbox/issues) and say which version you run and what you did.
-Please report **security problems** privately, as described in [SECURITY.md](SECURITY.md).
+Reverbox is based on [TECHO5](https://github.com/HuskerMinion/techo5) and
+[TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) (MIT) and uses kernel work from
+[LibreEcho](https://github.com/aslater3/LibreEcho-Linux) (GPL-2.0).
+
+It connects to Home Assistant the way an [ESPHome](https://esphome.io) device does: it speaks ESPHome's native API,
+through [go-esphome-device](https://github.com/ygelfand/go-esphome-device) (MIT). It hears its wake words with
+[microWakeWord](https://github.com/kahrendt/microWakeWord).
+
+All of this is only possible thanks to the great work of the TECHO5, LibreEcho, ESPHome and Home Assistant teams and
+communities. The voice software is developed in [kewe87/techo5](https://github.com/kewe87/techo5).
 
 ## License
 
 [MIT](LICENSE). The Linux kernel (GPL-2.0) and several programs in the images have licenses of their own;
 [NOTICE](NOTICE) lists them, with authors and where to get the source code.
 
-<sub>Reverbox is based on [TECHO5](https://github.com/HuskerMinion/techo5) and
-[TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) (MIT) and uses kernel work from
-[LibreEcho](https://github.com/aslater3/LibreEcho-Linux) (GPL-2.0). It connects to Home Assistant the way an
-[ESPHome](https://esphome.io) device does: it speaks ESPHome's native API, through
-[go-esphome-device](https://github.com/ygelfand/go-esphome-device) (MIT), and hears its wake words with
-[microWakeWord](https://github.com/kahrendt/microWakeWord). All of this is only possible thanks to the great work of the
-TECHO5, LibreEcho, ESPHome and Home Assistant teams and communities. Reverbox is an independent project, not affiliated
-with or endorsed by them or Amazon. Amazon, Echo, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates. No
-warranty; you install it at your own risk.</sub>
+<sub>Reverbox is an independent project, not affiliated with or endorsed by TECHO5, LibreEcho, ESPHome, Home Assistant
+or Amazon. Amazon, Echo, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates. No warranty; you
+install it at your own risk.</sub>
