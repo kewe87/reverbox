@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 import zipfile
 from unittest import mock
@@ -2980,6 +2981,80 @@ class FetchingAdb(Home):
             self.fetch(b'something else', wanted='0' * 64)
         self.assertEqual(caught.exception.what, 'u_fetch_failed')
         self.assertEqual([n for n in os.listdir(os.path.join(self.dir, 'home')) if 'platform-tools' in n], [])
+
+
+class Dropouts(unittest.TestCase):
+    """A network that drops out for a moment (tools/linux/netfetch.py). Nothing waits and nothing leaves."""
+
+    def setUp(self):
+        self.net = reverboxlib.netfetch
+        self.waited, self.asked = [], 0
+        for name, value in (('sleep', self.waited.append),):
+            patch = mock.patch.object(self.net, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = os.path.join(tmp.name, 'file')
+
+    def served(self, *answers):
+        """_open that gives one answer per call, the last one from then on: an error to raise, or bytes."""
+        def open_url(url):
+            answer = answers[min(self.asked, len(answers) - 1)]
+            self.asked += 1
+            if isinstance(answer, BaseException):
+                raise answer
+            return contextlib.closing(answer if hasattr(answer, 'read') else io.BytesIO(answer))
+        return mock.patch.object(reverboxlib, '_open', open_url)
+
+    def http(self, code):
+        return urllib.error.HTTPError('https://example.invalid/f', code, 'said', {}, io.BytesIO())
+
+    def get(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            reverboxlib.download_checked('https://example.invalid/f', self.out, hashlib.sha256(b'whole').hexdigest())
+        with open(self.out, 'rb') as f:
+            return f.read()
+
+    def test_two_failures_then_good(self):
+        with self.served(urllib.error.URLError(TimeoutError(110, 'timed out')), self.http(503), b'whole'):
+            self.assertEqual(self.get(), b'whole')
+        self.assertEqual((self.asked, self.waited), (3, [5, 15]))
+
+    def test_names_resets_and_busy_servers_pass(self):
+        for error in (urllib.error.URLError(socket.gaierror(-3, 'no name')), ConnectionResetError(), self.http(429),
+                      self.http(500), socket.timeout()):
+            self.assertTrue(self.net.transient(error), error)
+
+    def test_a_cut_off_transfer_is_tried_again(self):
+        class Cut(io.BytesIO):
+            headers = {'Content-Length': '5'}
+        with self.served(Cut(b'who'), b'whole'):
+            self.assertEqual(self.get(), b'whole')
+        self.assertEqual(self.asked, 2)
+
+    def test_not_found_fails_at_once(self):
+        for code in (404, 403):
+            self.asked = 0
+            with self.served(self.http(code)), self.assertRaises(urllib.error.HTTPError):
+                self.get()
+            self.assertEqual((self.asked, self.waited), (1, []))
+
+    def test_gives_up_after_four_attempts_and_leaves_nothing(self):
+        with self.served(ConnectionResetError('gone')), self.assertRaises(ConnectionResetError):
+            self.get()
+        self.assertEqual((self.asked, self.waited), (4, [5, 15, 45]))
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), [])
+
+    def test_the_program_says_so_in_both_languages(self):
+        for language, words in (('de', 'Versuch 2 von 4'), ('en', 'attempt 2 of 4')):
+            self.asked = 0
+            screen = io.StringIO()
+            with self.served(ConnectionResetError('gone'), b'x'), contextlib.redirect_stdout(screen):
+                with reverbox_ui.UI(reverbox_ui.Log(), language).quiet():
+                    self.assertEqual(reverboxlib.fetch('https://example.invalid/f'), b'x')
+            self.assertIn(words, screen.getvalue())
+            self.assertNotIn('example.invalid', screen.getvalue())
 
 
 class Words(unittest.TestCase):

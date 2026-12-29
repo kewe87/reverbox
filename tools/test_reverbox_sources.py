@@ -1,4 +1,5 @@
 """Tests for tools/linux/reverbox-sources.py. Run: python3 -m unittest tools/test_reverbox_sources.py"""
+import contextlib
 import gzip
 import hashlib
 import importlib.util
@@ -8,6 +9,8 @@ import pathlib
 import tarfile
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('reverbox_sources', os.path.join(HERE, 'linux', 'reverbox-sources.py'))
@@ -88,6 +91,38 @@ class Aports(unittest.TestCase):
             self.files(self.dead + '-a', self.dead + '-b')
         self.assertIn(self.dead + '-a', str(caught.exception))
         self.assertIn(self.dead + '-b', str(caught.exception))
+
+
+class Sources(unittest.TestCase):
+    """A source download while the network drops out; nothing waits and nothing leaves."""
+
+    def get(self, *answers):
+        asked = []
+
+        def urlopen(request, timeout):
+            answer = answers[min(len(asked), len(answers) - 1)]
+            asked.append(request.full_url)
+            if isinstance(answer, BaseException):
+                raise answer
+            return contextlib.closing(io.BytesIO(answer))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(rs.netfetch, 'sleep', lambda s: None), \
+                mock.patch.object(rs.urllib.request, 'urlopen', urlopen), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return rs.download(['https://example.invalid/s'], tmp, 's', 'sha256',
+                                   hashlib.sha256(SOURCE).hexdigest()), len(asked)
+            except rs.Problem as e:
+                return str(e), len(asked)
+
+    def test_two_failures_then_good(self):
+        timeout = urllib.error.URLError(TimeoutError(110, 'Connection timed out'))
+        self.assertEqual(self.get(timeout, timeout, SOURCE), (SOURCE, 3))
+
+    def test_not_found_fails_at_once_and_a_dead_server_after_four(self):
+        for error, tries in ((urllib.error.HTTPError('u', 404, 'no', {}, None), 1), (ConnectionResetError(), 4)):
+            said, asked = self.get(error)
+            self.assertIn('no source s', said)
+            self.assertEqual(asked, tries)
 
 
 class Check(unittest.TestCase):

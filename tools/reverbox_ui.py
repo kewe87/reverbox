@@ -10,6 +10,8 @@ import re
 import sys
 import time
 
+import reverboxlib
+
 
 def system_language():
     """'de' on a German system, else 'en'. REVERBOX_LANG says it outright."""
@@ -202,9 +204,20 @@ class UI:
     @contextlib.contextmanager
     def quiet(self):
         """What the tools' library prints meanwhile goes to the log, not to the screen."""
-        out = _ToLog(self.log)
-        with contextlib.redirect_stdout(out):
-            yield
+        out, screen, netfetch = _ToLog(self.log), sys.stdout, reverboxlib.netfetch
+        before = netfetch.notice
+
+        def again(url, attempt, attempts, pause, error):
+            self.log.write('download failed: %s: %s' % (url, error))
+            with contextlib.redirect_stdout(screen):
+                self.say('net_again', seconds=pause, attempt=attempt, attempts=attempts)
+
+        netfetch.notice = again
+        try:
+            with contextlib.redirect_stdout(out):
+                yield
+        finally:
+            netfetch.notice = before
         if out.rest:
             self.log.write(out.rest)
 
@@ -216,4 +229,8 @@ texts({
     'start_or_not': ('Enter startet, 0 bricht ab: ', 'Enter starts, 0 cancels: '),
     'yn_yes': ('[J/n]', '[Y/n]'),
     'yn_no': ('[j/N]', '[y/N]'),
+    'net_again': ('Die Internetverbindung hat beim Herunterladen ausgesetzt. In %(seconds)d Sekunden geht es von selbst '
+                  'weiter (Versuch %(attempt)d von %(attempts)d).',
+                  'The internet connection dropped while downloading. It goes on by itself in %(seconds)d seconds '
+                  '(attempt %(attempt)d of %(attempts)d).'),
 })

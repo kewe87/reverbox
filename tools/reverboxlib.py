@@ -3,6 +3,7 @@ console, on Windows, Linux and macOS with nothing but Python 3's standard librar
 """
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,6 +14,9 @@ import sys
 import tarfile
 import time
 import urllib.request
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'linux'))
+import netfetch  # noqa: E402
 
 IS_WINDOWS = os.name == 'nt'
 IS_MACOS = sys.platform == 'darwin'
@@ -159,14 +163,30 @@ def _open(url):
 
 
 def fetch(url):
-    with _open(url) as r:
-        return r.read()
+    def attempt():
+        with _open(url) as r:
+            data = io.BytesIO()
+            netfetch.copy(r, data)
+            return data.getvalue()
+    return netfetch.retrying(url, attempt)
+
+
+def _transfer(url, partial):
+    """url into the file partial, over again while the network drops out (netfetch)."""
+    def attempt():
+        with _open(url) as r, open(partial, 'wb') as f:
+            netfetch.copy(r, f)
+    try:
+        netfetch.retrying(url, attempt)
+    except BaseException:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise
 
 
 def download(url, out):
     partial = out + '.partial'
-    with _open(url) as r, open(partial, 'wb') as f:
-        shutil.copyfileobj(r, f, 1 << 20)
+    _transfer(url, partial)
     os.replace(partial, out)
 
 
@@ -179,8 +199,7 @@ def download_checked(url, out, sha256):
         return
     partial = out + '.partial'
     for attempt in (1, 2):
-        with _open(url) as r, open(partial, 'wb') as f:
-            shutil.copyfileobj(r, f, 1 << 20)
+        _transfer(url, partial)
         got = hash_file(partial)
         if got == sha256:
             os.replace(partial, out)

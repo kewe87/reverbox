@@ -27,6 +27,7 @@ FILES = (
     'tools/reverbox_ui.py',
     'tools/reverbox_update.py', 'tools/reverbox_usb.py', 'tools/reverbox_wifi.py', 'tools/reverboxlib.py',
     'tools/set-wifi.py', 'tools/update-boot.py',
+    'tools/linux/netfetch.py',
     'tools/linux/back-to-linux.sh', 'tools/linux/init', 'tools/linux/init-rescue', 'tools/linux/mkimage.py',
     'tools/linux/readmisc.sh', 'tools/linux/kernel-618-probe/init', 'tools/linux/kernel-618-probe/log',
 )

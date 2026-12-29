@@ -22,8 +22,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.error
-import urllib.request
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -427,10 +425,8 @@ def fetch_release(tag, name, folder, repo=REPO):
     path = os.path.join(folder, name)
     url = 'https://github.com/%s/releases/download/%s/%s' % (repo, tag, name)
     try:
-        with urllib.request.urlopen(url, timeout=600) as r, open(path, 'wb') as f:
-            for block in iter(lambda: r.read(1 << 20), b''):
-                f.write(block)
-    except urllib.error.URLError as e:
+        reverboxlib.netfetch.fetch_file(url, path, timeout=600)
+    except OSError as e:
         raise Problem('could not fetch %s: %s' % (url, e))
     return path
 

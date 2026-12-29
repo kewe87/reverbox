@@ -33,6 +33,8 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(HERE)
+import netfetch  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(HERE))
 APORTS = 'https://gitlab.alpinelinux.org/alpine/aports.git'
 APORTS_MIRROR = 'https://github.com/alpinelinux/aports.git'  # Alpine's own; GitLab turns some build runners away
@@ -94,13 +96,23 @@ def installed_packages(minirootfs):
     return out
 
 
+def fetched(url):
+    """What url serves, asked again while the network drops out."""
+    def attempt():
+        request = urllib.request.Request(url, headers={'User-Agent': 'reverbox-sources'})
+        with urllib.request.urlopen(request, timeout=300) as r:
+            data = io.BytesIO()
+            netfetch.copy(r, data)
+            return data.getvalue()
+    return netfetch.retrying(url, attempt)
+
+
 def busybox_package(inputs, cache, apk=None):
     """The busybox-static package inputs/busybox.static comes out of: apk when given, else the one Alpine
     serves now. Either has to hold exactly that program."""
     if apk is None:
-        with urllib.request.urlopen(ALPINE_MAIN + 'APKINDEX.tar.gz', timeout=300) as r:
-            with tarfile.open(fileobj=io.BytesIO(r.read()), mode='r:gz') as t:
-                index = t.extractfile('APKINDEX').read().decode('utf-8')
+        with tarfile.open(fileobj=io.BytesIO(fetched(ALPINE_MAIN + 'APKINDEX.tar.gz')), mode='r:gz') as t:
+            index = t.extractfile('APKINDEX').read().decode('utf-8')
         version = re.search(r'^P:busybox-static\nV:(\S+)$', index, re.M)
         if not version:
             raise Problem('Alpine lists no busybox-static')
@@ -108,8 +120,7 @@ def busybox_package(inputs, cache, apk=None):
         apk = os.path.join(cache, name)
         if not os.path.exists(apk):
             os.makedirs(cache, exist_ok=True)
-            with urllib.request.urlopen(ALPINE_MAIN + name, timeout=300) as r:
-                data = r.read()
+            data = fetched(ALPINE_MAIN + name)
             with open(apk, 'wb') as f:
                 f.write(data)
     with apk_members(apk) as t:
@@ -184,9 +195,7 @@ def download(urls, cache, name, algorithm, want):
     for url in urls:
         print('== %s' % url, flush=True)
         try:
-            request = urllib.request.Request(url, headers={'User-Agent': 'reverbox-sources'})
-            with urllib.request.urlopen(request, timeout=300) as r:
-                data = r.read()
+            data = fetched(url)
         except (urllib.error.URLError, OSError) as e:
             errors.append('%s: %s' % (url, e))
             continue
@@ -320,7 +329,7 @@ def build_archive(out, techo5, packages, cache, version):
     for p in blue:
         members['patches/bluealsa/' + os.path.basename(p)] = text_of(p)
     for script in (os.path.join(linux, 'build-ffmpeg.sh'), os.path.join(linux, 'build-shairport-sync.sh'),
-                   os.path.join(HERE, 'build-bluealsa.sh')):
+                   os.path.join(HERE, 'build-bluealsa.sh'), os.path.join(HERE, 'netfetch.py')):
         members['build-scripts/' + os.path.basename(script)] = text_of(script)
     for name in ('ffmpeg', 'shairport-sync', 'nqptp'):
         files = sorted(glob.glob(os.path.join(linux, 'licenses', name, '*')))

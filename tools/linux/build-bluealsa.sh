@@ -85,8 +85,8 @@ fetch() { # url sha512 [name [fallback-url]]
 	local f=$DL/${3:-${1##*/}} url ok=
 	if [ ! -f "$f" ]; then
 		for url in "$1" ${4:+"$4"}; do
-			# Give up on a server that does not answer, or goes silent, so the next one gets a turn.
-			if curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 3 -o "$f.part" "$url"; then
+			# netfetch.py tries again through a short network failure, then the next server gets a turn.
+			if python3 "$HERE/netfetch.py" "$url" "$f.part"; then
 				ok=1
 				break
 			fi
@@ -102,7 +102,8 @@ mkdir -p "$DL/deb" "$DL/apk" "$OUTDIR" "$WORK"
 for repo in main community; do
 	if [ ! -f "$APKINDEX_DIR/$repo/APKINDEX" ]; then
 		mkdir -p "$APKINDEX_DIR/$repo"
-		curl -fsSL "$ALPINE_MIRROR/$repo/armv7/APKINDEX.tar.gz" | tar -xzf - -C "$APKINDEX_DIR/$repo" APKINDEX
+		python3 "$HERE/netfetch.py" "$ALPINE_MIRROR/$repo/armv7/APKINDEX.tar.gz" "$APKINDEX_DIR/$repo/APKINDEX.tar.gz"
+		tar -xzf "$APKINDEX_DIR/$repo/APKINDEX.tar.gz" -C "$APKINDEX_DIR/$repo" APKINDEX
 	fi
 done
 HOST=$WORK/host TC=$WORK/toolchain SYSROOT=$WORK/sysroot BUILD=$WORK/bluez-alsa-$PKGVER
@@ -148,12 +149,10 @@ tar -xzf "$DL/${TC_URL##*/}" -C "$TC" --strip-components=1
 export PATH="$TC/bin:$PATH"
 
 # 3. Sysroot from verified Alpine packages.
-python3 - "$APKINDEX_DIR" "$ALPINE_MIRROR" "$DL/apk" "$SYSROOT" $SYSROOT_PKGS <<'PY'
-import base64, hashlib, io, os, re, socket, sys, tarfile, urllib.request, zlib
+PYTHONPATH="$HERE" python3 - "$APKINDEX_DIR" "$ALPINE_MIRROR" "$DL/apk" "$SYSROOT" $SYSROOT_PKGS <<'PY'
+import base64, hashlib, io, os, re, sys, tarfile, zlib
 
-# urlretrieve has no timeout of its own, so a mirror that accepts the connection and then says nothing
-# would hang the build for as long as the kernel lets it.
-socket.setdefaulttimeout(60)
+import netfetch
 
 index_dir, mirror, apkdir, sysroot, roots = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 pkgs, provides = {}, {}
@@ -211,7 +210,7 @@ for name in sorted(want):
     fn = "%s-%s.apk" % (e["P"], e["V"])
     path = os.path.join(apkdir, fn)
     if not os.path.exists(path):
-        urllib.request.urlretrieve("%s/%s/armv7/%s" % (mirror, e["repo"], fn), path + ".part")
+        netfetch.fetch_file("%s/%s/armv7/%s" % (mirror, e["repo"], fn), path + ".part")
         os.rename(path + ".part", path)
     blob = open(path, "rb").read()
     m = members(blob)
@@ -306,9 +305,10 @@ cp src/bluealsa "$OUTDIR/bluealsa.unstripped"
 $CROSS-strip -o "$OUTDIR/bluealsa" src/bluealsa
 REF=$WORK/alpine-ref
 rm -rf "$REF" && mkdir -p "$REF"
-python3 - "$APKINDEX_DIR" "$ALPINE_MIRROR" "$DL/apk" "$REF" <<'PY'
-import base64, hashlib, io, os, socket, sys, tarfile, urllib.request, zlib
-socket.setdefaulttimeout(60)  # urlretrieve has none of its own; see the sysroot fetch above
+PYTHONPATH="$HERE" python3 - "$APKINDEX_DIR" "$ALPINE_MIRROR" "$DL/apk" "$REF" <<'PY'
+import base64, hashlib, io, os, sys, tarfile, zlib
+
+import netfetch
 index_dir, mirror, apkdir, ref = sys.argv[1:]
 entry = None
 with open(os.path.join(index_dir, "community", "APKINDEX"), encoding="utf-8") as f:
@@ -319,7 +319,7 @@ with open(os.path.join(index_dir, "community", "APKINDEX"), encoding="utf-8") as
 fn = "bluez-alsa-%s.apk" % entry["V"]
 path = os.path.join(apkdir, fn)
 if not os.path.exists(path):
-    urllib.request.urlretrieve("%s/community/armv7/%s" % (mirror, fn), path)
+    netfetch.fetch_file("%s/community/armv7/%s" % (mirror, fn), path)
 blob, parts, off = open(path, "rb").read(), [], 0
 while off < len(blob):
     d = zlib.decompressobj(31); data = d.decompress(blob[off:]) + d.flush()

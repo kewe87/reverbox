@@ -41,7 +41,7 @@ fetch() {
 	if [ ! -f "$2" ]; then
 		echo "== fetching $1"
 		mkdir -p "$(dirname "$2")"
-		curl -fsSL --retry 3 -o "$2.part" "$1"
+		python3 -B "$HERE/linux/netfetch.py" "$1" "$2.part"
 		mv "$2.part" "$2"
 	fi
 	echo "$4  $2" | "$3sum" -c --quiet - || die "checksum mismatch: $2"

@@ -431,6 +431,25 @@ class Compare(Temp):
         self.assertEqual(self.compare(a, b)[0], 1)
 
 
+class Fetch(Temp):
+    """A release file asked for while the network drops out; nothing waits and nothing leaves."""
+
+    def test_two_failures_then_good(self):
+        asked = []
+
+        def urlopen(request, timeout):
+            asked.append(timeout)
+            if len(asked) < 3:
+                raise ConnectionResetError('gone')
+            return io.BytesIO(b'sums')
+        net = ci.reverboxlib.netfetch
+        with mock.patch.object(net, 'sleep', lambda s: None), mock.patch.object(net, 'notice', lambda *a: None), \
+                mock.patch.object(net.urllib.request, 'urlopen', urlopen):
+            path = ci.fetch_release(VERSION, 'SHA256SUMS', self.tmp)
+        with open(path, 'rb') as f:
+            self.assertEqual((f.read(), asked), (b'sums', [600, 600, 600]))
+
+
 class Reproducible(Temp):
     def test_root_filesystem_bytes_with_source_date_epoch(self):
         sys.path.insert(0, os.path.join(HERE, 'linux'))
