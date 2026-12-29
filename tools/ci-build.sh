@@ -21,6 +21,12 @@ export PYTHONDONTWRITEBYTECODE=1
 ARM_TC=arm-gnu-toolchain-13.3.rel1-x86_64-arm-none-linux-gnueabihf
 ARM_TC_URL=https://developer.arm.com/-/media/Files/downloads/gnu/13.3.rel1/binrel/$ARM_TC.tar.xz
 ARM_TC_SHA256=560267bdecf966b7a48467d0af6c81a85b906ef7b0a9b9dd91f506184b940281
+# Linux 6.1 as released: it is built from the complete source published with that release, which carries changes
+# that build-kernel-61.sh's own 6.1 recipe (LibreEcho with Linux stable) does not have, and has to come out as the
+# released kernel. A new 6.1 kernel means new values here.
+K61_SOURCE_URL=https://github.com/kewe87/reverbox/releases/download/v2026.12.3/reverbox-kernel-61-source.tar.xz
+K61_SOURCE_SHA256=809a2cd49ab09fd244ca0bc47fbc199e1d570be4bad75d77a426acc459f3b7e4
+K61_SHA256=b7c424d768438c527b20f3982f71d45d901accf06355fa8f3f3830aedb8930e9
 NDK_NAME=android-ndk-r28c
 NDK_SHA1=a7b54a5de87fecd125a17d54f73c446199e72a64 # dl.google.com/android/repository/repository2-3.xml
 # bluez-alsa, Shairport Sync and nqptp as the official TECHO5 Dot release carries them.
@@ -41,39 +47,53 @@ fetch() {
 	echo "$4  $2" | "$3sum" -c --quiet - || die "checksum mismatch: $2"
 }
 
-# The files a kernel and its source archive are made of.
+# The files the 6.18 kernel and its source archive are made of; 6.1's source is pinned above.
 kernel_files() {
 	echo tools/linux/build-kernel-61.sh
 	echo tools/linux/kernel-61-radar.fragment
-	if [ "$1" = 61 ]; then
-		echo tools/linux/kernel-61-stable/merge.sh
-	else
-		echo tools/linux/kernel-618-radar.fragment
-		echo tools/linux/kernel-618-probe.fragment # in the source archive
-		echo tools/linux/kernel-618-stable/merge.sh
-		(cd "$ROOT" && find tools/linux/kernel-618-patches -type f | LC_ALL=C sort)
-	fi
+	echo tools/linux/kernel-618-radar.fragment
+	echo tools/linux/kernel-618-probe.fragment # in the source archive
+	echo tools/linux/kernel-618-stable/merge.sh
+	(cd "$ROOT" && find tools/linux/kernel-618-patches -type f | LC_ALL=C sort)
 }
 
 series() { [ "$1" = 61 ] || [ "$1" = 618 ] || die "the kernel is 61 or 618, not '$1'"; }
 
 kernel_key() {
 	series "$1"
-	local files
-	mapfile -t files < <(kernel_files "$1")
-	{ echo "$ARM_TC_SHA256"; cd "$ROOT" && sha256sum "${files[@]}"; } | sha256sum | cut -d' ' -f1
+	if [ "$1" = 61 ]; then
+		printf '%s\n' "$ARM_TC_SHA256" "$K61_SOURCE_SHA256" "$K61_SHA256"
+	else
+		local files
+		mapfile -t files < <(kernel_files)
+		echo "$ARM_TC_SHA256"
+		(cd "$ROOT" && sha256sum "${files[@]}")
+	fi | sha256sum | cut -d' ' -f1
 }
 
 kernel() {
 	series "$1"
-	local out=$ROOT/build/kernel-$1 flag=()
-	[ "$1" = 61 ] || flag=(--linux-618)
+	local out=$ROOT/build/kernel-$1
 	fetch "$ARM_TC_URL" "$CI_WORK/dl/$ARM_TC.tar.xz" sha256 "$ARM_TC_SHA256"
 	[ -d "$CI_WORK/$ARM_TC" ] || tar -xJf "$CI_WORK/dl/$ARM_TC.tar.xz" -C "$CI_WORK"
 	mkdir -p "$out"
-	CROSS_COMPILE="$CI_WORK/$ARM_TC/bin/arm-none-linux-gnueabihf-" WORK="$CI_WORK/kernel" \
-		bash "$HERE/linux/build-kernel-61.sh" "${flag[@]}" -o "$out" \
-		--source-tarball "$out/reverbox-kernel-$1-source.tar.xz"
+	export CROSS_COMPILE="$CI_WORK/$ARM_TC/bin/arm-none-linux-gnueabihf-" WORK="$CI_WORK/kernel-$1"
+	if [ "$1" = 618 ]; then
+		bash "$HERE/linux/build-kernel-61.sh" --linux-618 -o "$out" \
+			--source-tarball "$out/reverbox-kernel-618-source.tar.xz"
+		return
+	fi
+	# The archive is built by the script inside it, and published again as it is.
+	local src=$out/reverbox-kernel-61-source.tar.xz tree=$CI_WORK/source-61
+	fetch "$K61_SOURCE_URL" "$src" sha256 "$K61_SOURCE_SHA256"
+	rm -rf "$tree"
+	mkdir -p "$tree"
+	tar -xJf "$src" -C "$tree" --strip-components=1
+	local linux=("$tree"/reverbox-linux-*)
+	bash "$tree/techo5/build-kernel-61.sh" --tree "${linux[0]}" -o "$tree/out"
+	cp "$tree"/out/*.zImage-dtb "$out/reverbox-kernel-61.zImage-dtb"
+	echo "$K61_SHA256  $out/reverbox-kernel-61.zImage-dtb" | sha256sum -c --quiet - ||
+		die "the 6.1 kernel built from its published source is not the released one"
 }
 
 techo5() {
@@ -124,6 +144,7 @@ package() {
 	pwsh -NoProfile -NonInteractive -File "$HERE/release.ps1" -Unsigned -Version "$VERSION" -Notes 'unsigned build' \
 		-Techo5 "$TECHO5" -Techo5Commit "$TECHO5_COMMIT" -Techo5Base "$TECHO5_BASE" -Inputs "$inputs" -Ndk "$ndk" \
 		-KernelRadar61 "$k61/reverbox-kernel-61.zImage-dtb" -KernelRadar61Source "$k61/reverbox-kernel-61-source.tar.xz" \
+		-KernelRadar61Sha256 "$K61_SHA256" \
 		-KernelRadar618 "$k618/reverbox-kernel-618.zImage-dtb" \
 		-KernelRadar618Source "$k618/reverbox-kernel-618-source.tar.xz" \
 		-KernelRadar618Config "$k618/reverbox-kernel-618.config" \

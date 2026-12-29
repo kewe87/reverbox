@@ -293,6 +293,10 @@ the last job signs the manifest, checks it against the release key in `tools/rev
 compares GitHub's digests, publishes, and moves the `dev` release's manifest on. The key is the secret
 `REVERBOX_SIGN_KEY` (the content of the key file) in the environment `release`; limit that environment to tags `v*`.
 
+GitHub builds Linux 6.18 with `build-kernel-61.sh`. Linux 6.1 it builds from the source archive published with the
+release that has it, pinned by its sha256 in [tools/ci-build.sh](../tools/ci-build.sh), and the result has to be the
+released kernel; a new 6.1 kernel is published first and pinned there.
+
 To compare a build with another, or with a release:
 
 ```

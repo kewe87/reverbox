@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -423,6 +424,35 @@ class Reproducible(Temp):
                 self.assertEqual(build('2'), first)
             with tarfile.open(fileobj=io.BytesIO(first), mode='r:gz') as t:
                 self.assertEqual({m.mtime for m in t}, {1000})
+
+
+@unittest.skipUnless(os.name == 'posix', 'ci-build.sh runs on Linux')
+class BuildScript(Temp):
+    def script(self, *args, tools=HERE):
+        env = {k: v for k, v in os.environ.items() if k != 'VERSION'}
+        return subprocess.run(['bash', os.path.join(tools, 'ci-build.sh')] + list(args), capture_output=True,
+                              text=True, env=env)
+
+    def test_a_kernel_is_cached_for_its_own_inputs(self):
+        tools = os.path.join(self.tmp, 'tools')
+        shutil.copytree(os.path.join(HERE, 'linux'), os.path.join(tools, 'linux'))
+        shutil.copy(os.path.join(HERE, 'ci-build.sh'), tools)
+
+        def keys():
+            return [self.script('kernel-key', n, tools=tools).stdout.strip() for n in ('61', '618')]
+        before = keys()
+        self.assertEqual([len(k) for k in before], [64, 64])
+        self.assertNotEqual(before[0], before[1])
+        put(os.path.join(tools, 'linux', 'kernel-618-patches', 'zzz.patch'), 'x')
+        after = keys()
+        self.assertEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
+
+    def test_refuses_what_it_cannot_do(self):
+        for args, why in ((('kernel-key', '7'), '61 or 618'), (('package',), 'VERSION is not set'), ((), 'usage')):
+            r = self.script(*args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertIn(why, r.stderr)
 
 
 class Workflows(unittest.TestCase):
