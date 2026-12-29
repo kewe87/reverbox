@@ -108,6 +108,10 @@ KAERU_KEEPS="2.0.0-g7673aa2"
 # back to where nothing starts.
 RESCUE_SYSTEM=
 NO_P11=
+# UNTESTED: a first install's Linux 6.18 is on trial and the rescue system has not been tested yet. While there are
+# tries left, the next start is this partition again, not that system: the message is written once this start has
+# been counted, so that one which ends before that still goes there.
+UNTESTED=
 # mount_store <options> [<tries>]: with the rescue system the store decides which system starts next, so a mount that
 # fails once is tried again.
 mount_store() {
@@ -133,12 +137,13 @@ rescue_system() {
 	$BB mkdir -p /store
 	mount_store ro,noatime 5 || return 0
 	# Also for a first install's Linux 6.18: its image is on trial before the rescue system has passed its test, and
-	# that system is what brings 6.1 back should a start not become healthy. While the test is still to come, and
-	# while it is under way once the rescue system has been seen to come back from it: the start after the test can
-	# still be one that fails. One that did not come back is not counted on, so it makes no loop.
+	# that system is what brings 6.1 back should no start become healthy. While the test is still to come, the tries
+	# go here first (UNTESTED). While it is under way once the rescue system has been seen to come back from it, it
+	# is counted on like a tested one: the start after the test can still be one that fails. One that did not come
+	# back is not counted on, so it makes no loop.
 	[ -e /store/techo5/rescue-fixed ] ||
 		{ [ -e /store/techo5/boot-trial ] &&
-			{ $BB grep -q '^pending ' /store/techo5/rescue-probe 2>/dev/null || came_back; }; }
+			{ if $BB grep -q '^pending ' /store/techo5/rescue-probe 2>/dev/null; then UNTESTED=1; else came_back; fi; }; }
 	fixed=$?
 	$BB umount /store
 	return $fixed
@@ -158,6 +163,7 @@ for k in $KAERU_KEEPS; do
 		break
 	fi
 done
+NORMAL=$WANT # what brings the next start back here
 if [ -n "$RESCUE_SYSTEM" ]; then
 	# A loader that left a message in place would bring a start that fails back here, not to the rescue system.
 	WANT=$msg
@@ -288,12 +294,22 @@ chmod 755 /sbin/reverbox-retry
 $BB ln -sf reverbox-retry /sbin/techo5-retry # its name before 2026.12.1
 printf 'TECHO5-TRIES %d\n' $tries | $BB dd of=$MISC bs=512 seek=$TRIES_BLOCK count=1 conv=notrunc,sync 2>/dev/null
 $BB sync
+# See UNTESTED above. After the count, never before it: five starts here without a healthy one, and the rescue
+# system gets its turn.
+if [ -n "$UNTESTED" ] && [ -z "$UNHEALTHY" ]; then
+	printf '%s' "$NORMAL" | $BB dd of=$MISC bs=32 count=1 conv=notrunc,sync 2>/dev/null
+	$BB sync
+fi
 [ -z "$NO_P11" ] || crumb "the rescue system in boot_b did not start when it was handed over to; doing without it"
 if [ -z "$RESCUE_SYSTEM" ]; then
 	crumb "boot try $tries of $TRIES_MAX; the next boot is Linux too"
 else
 	echo counted 1<> $START_PIPE
-	crumb "boot try $tries of $TRIES_MAX; the next boot is the rescue system in boot_b until this one is healthy"
+	if [ -n "$UNTESTED" ] && [ -z "$UNHEALTHY" ]; then
+		crumb "boot try $tries of $TRIES_MAX; the next boot is Linux too: the rescue system is not tested yet"
+	else
+		crumb "boot try $tries of $TRIES_MAX; the next boot is the rescue system in boot_b until this one is healthy"
+	fi
 fi
 
 # hand_over <why> <count>: with the rescue system installed, a start that has no slot to boot goes there: it can be

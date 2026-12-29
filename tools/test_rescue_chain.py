@@ -653,6 +653,26 @@ class FreshInstallWithLinux618(Case):
                 self.assertIsNone(f.store('boot-trial'), path)
                 self.assertIsNotNone(f.store('rescue-fixed'), path)
 
+    def test_the_power_goes_before_6_18_has_reported_itself(self):
+        # The rescue system is not tested yet: one lost start of a good 6.18 is not sent there.
+        new = sim.image(b'OK new')
+        f = self.installed(new)
+        self.assertEqual(f.take_message(), 'boot-recovery')  # the loader's part of that start
+        self.machine().run(f, 'init')  # up to the switch into the slot, and there the plug is pulled
+        self.assertEqual(f.message(), 'boot-recovery')
+        self.assertEqual(self.settle(f, 'up', 3), ['reboot', 'reboot', 'up'])
+        self.assertEqual(self.p12(f), new)
+        self.assertIsNotNone(f.store('rescue-fixed'))
+
+    def test_five_lost_starts_before_the_test_still_bring_6_1_back(self):
+        f = self.installed(sim.image(b'OK new'))
+        for _ in range(5):
+            self.assertEqual(f.take_message(), 'boot-recovery')
+            self.machine().run(f, 'init')
+        path = self.settle(f, 'up', 8)
+        self.assertEqual(self.p12(f), self.OLD, path)
+        self.assertIsNone(f.store('boot-trial'), path)
+
     def healthy_once(self, then, rescue=None):
         """A unit whose 6.18 has had one healthy start and passed on to the rescue system's test, and from here on
         behaves as then."""
@@ -728,7 +748,10 @@ class FreshInstallWithLinux618(Case):
             with self.subTest(kernel=kernel):
                 f = self.installed(sim.image(kernel), rescue=broken)
                 m = self.machine()
-                ends = [m.power_on(f)[0] for _ in range(3)]
+                ends = []
+                while len(ends) < 8 and 'hang' not in ends:  # the tries in p12 come first
+                    ends.append(m.power_on(f)[0])
+                ends.append(m.power_on(f)[0])
                 # It stays dark there until the plug is pulled; nothing restarts by itself after that.
                 self.assertEqual(ends[-2:], ['hang', 'hang'], ends)
                 # The button leads to p12 again. A system that runs ends in p12's own rescue, which stays.
