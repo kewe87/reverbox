@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""The release steps of the GitHub workflows (.github/workflows/build.yml and release.yml), and the
+comparison of two builds.
+
+    python3 tools/ci-release.py compare DIR OTHER       # OTHER: a folder, or a release tag such as v2026.12.3
+    python3 tools/ci-release.py settings                # version and TECHO5 commit from tools/release.env
+    python3 tools/ci-release.py gate --tag TAG          # may this tag be released?
+    python3 tools/ci-release.py rehearse --dir DIR --mkmanifest BIN      # sign with a throwaway key, publish nothing
+    python3 tools/ci-release.py sign|verify|publish ... # the release workflow's last job
+
+compare prints one line per file and, for archives that differ, the members that do. It needs Python 3
+only; the other commands also use git, gh or openssl, as they say.
+"""
+import argparse
+import base64
+import gzip
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import reverboxlib  # noqa: E402
+
+REPO = 'kewe87/reverbox'
+VERSION = re.compile(r'v20\d\d\.([1-9]|1[0-2])\.[1-9]\d*')
+# tools/release.ps1 -ManifestExpires; tools/test_ci_release.py keeps the two the same.
+EXPIRES = '4320h'
+# The files the signed manifest names, besides the daemon and the root filesystem (release.ps1).
+ASSETS = ('reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb',
+          'reverbox-rescue-apks.tar', 'reverbox-rescue-arm')
+FLAG = '<img src="https://raw.githubusercontent.com/%s/main/images/flag-%%s.svg" alt="%%s" height="18">' % REPO
+
+
+class Problem(Exception):
+    pass
+
+
+def unsigned_names(version):
+    """The release's files as the build makes them, in the order SHA256SUMS lists them."""
+    return ['reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version,
+            'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
+            'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz', 'reverbox-rescue-apks.tar',
+            'reverbox-rescue-arm', 'reverbox-third-party-sources.tar.gz']
+
+
+def release_names(version):
+    names = unsigned_names(version)
+    return names[:2] + ['manifest.json', 'manifest.json.sig'] + names[2:]
+
+
+def read_text(path):
+    with open(path, encoding='utf-8-sig') as f:
+        return f.read().replace('\r\n', '\n')
+
+
+def write_text(path, text):
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def read_sums(path):
+    out = {}
+    for line in read_text(path).splitlines():
+        want, name = line.split(None, 1)
+        if not re.fullmatch(r'[0-9a-f]{64}', want) or os.path.basename(name) != name:
+            raise Problem('unreadable line in %s: %s' % (path, line))
+        out[name] = want
+    return out
+
+
+def write_sums(folder, names):
+    write_text(os.path.join(folder, 'SHA256SUMS'),
+               ''.join('%s  %s\n' % (sha256(os.path.join(folder, n)), n) for n in names))
+
+
+def check_sums(folder, names):
+    """SHA256SUMS in folder lists exactly names, and each file is what it says."""
+    sums = read_sums(os.path.join(folder, 'SHA256SUMS'))
+    if sorted(sums) != sorted(names):
+        raise Problem('SHA256SUMS lists %s, not %s' % (', '.join(sorted(sums)), ', '.join(sorted(names))))
+    for name in names:
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path) or sha256(path) != sums[name]:
+            raise Problem('%s is missing or does not match SHA256SUMS' % name)
+
+
+# ------------------------------------------------------------------------------------------ settings
+
+def settings(env_file, version='', commit=''):
+    """tools/release.env, with what a run of the build was given in place of it."""
+    values = dict(re.findall(r'^([A-Z0-9_]+)=(\S+)$', read_text(env_file), re.M))
+    if version:
+        values['VERSION'] = version
+    if commit:
+        values['TECHO5_COMMIT'] = commit
+    for key, pattern in (('VERSION', VERSION), ('TECHO5_COMMIT', re.compile(r'[0-9a-f]{40}')),
+                         ('TECHO5_BASE', re.compile(r'v\d+\.\d+\.\d+(\.\d+)?'))):
+        if not pattern.fullmatch(values.get(key, '')):
+            raise Problem('%s is %r in %s or in the run\'s inputs' % (key, values.get(key, ''), env_file))
+    return values
+
+
+# ------------------------------------------------------------------------------------------ release text
+
+def notes_files(root, version):
+    """The release's two texts, English and German. Both have to be there and say something."""
+    out = []
+    for language in ('en', 'de'):
+        path = os.path.join(root, 'docs', 'releases', '%s.%s.md' % (version, language))
+        if not os.path.isfile(path) or not read_text(path).strip():
+            raise Problem('no release text at %s' % path)
+        out.append(read_text(path).strip().replace('](docs/', '](https://github.com/%s/blob/main/docs/' % REPO))
+    return out
+
+
+def title_of(root, version):
+    """As release.ps1 names it: a beta says so in its CHANGELOG.md heading, and only there."""
+    log = os.path.join(root, 'CHANGELOG.md')
+    beta = os.path.isfile(log) and re.search(r'^## %s \(Beta\)' % re.escape(version[1:]), read_text(log), re.M)
+    return 'Reverbox %s%s' % (version, ' (Beta)' if beta else '')
+
+
+def kernel_paragraph(root):
+    """The paragraph on the kernels and their sources that release.ps1 adds, taken from it."""
+    script = read_text(os.path.join(root, 'tools', 'release.ps1'))
+    kernels = re.search(r'^\$linux61 = "(.*)"\s*$', script, re.M)
+    paragraph = re.search(r'^\s*\$Notes \+= "`n`n(This release is for the Echo 2nd gen only\..*)"\s*$', script, re.M)
+    if not kernels or not paragraph:
+        raise Problem("release.ps1's paragraph on the kernels was not found")
+    return paragraph.group(1).replace('$linux61', kernels.group(1))
+
+
+def release_body(root, version):
+    en, de = notes_files(root, version)
+    heading = '# \U0001F50A Reverbox %s' % version[1:]
+    gb, german = FLAG % ('gb', 'English'), FLAG % ('de', 'Deutsch')
+    return '\n\n'.join((
+        '<a id="english"></a>\n%s &nbsp; <a href="#user-content-deutsch">%s</a>' % (gb, german),
+        heading, en, '---',
+        '<a id="deutsch"></a>\n<a href="#user-content-english">%s</a> &nbsp; %s' % (gb, german),
+        heading, de, '---',
+        '<details><summary>\U0001F4C4 Sources and licenses / Quellen und Lizenzen</summary>',
+        kernel_paragraph(root), '</details>')) + '\n'
+
+
+def manifest_notes(root, version):
+    """The text the manifest carries, for the update card."""
+    en, de = notes_files(root, version)
+    return '%s\n\n---\n\n## \U0001F1E9\U0001F1EA Deutsch\n\n%s' % (en, de)
+
+
+# ------------------------------------------------------------------------------------------ programs
+
+def run(args, **kwargs):
+    r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+    if r.returncode != 0:
+        raise Problem('%s failed (%d): %s' % (' '.join(args[:3]), r.returncode,
+                                              r.stderr.decode('utf-8', 'replace').strip()))
+    return r.stdout
+
+
+def gh(*args):
+    return run(['gh'] + list(args)).decode('utf-8')
+
+
+def releases(repo, gh=gh):
+    """Every release of the repository, drafts too as far as the token sees them."""
+    out = gh('api', '--paginate', 'repos/%s/releases' % repo, '--jq', '.[] | {id, tag_name, draft}')
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def refuse_published(found, tag):
+    if any(r['tag_name'] == tag and not r['draft'] for r in found):
+        raise Problem('%s is published already; a published release is never written over' % tag)
+
+
+def on_main(root):
+    return subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main']).returncode == 0
+
+
+def gate(root, tag, repo=REPO, gh=gh, on_main=on_main):
+    """What has to hold before a tag is built and released. Returns its settings."""
+    values = settings(os.path.join(root, 'tools', 'release.env'))
+    if tag != values['VERSION']:
+        raise Problem('the tag is %s but tools/release.env says %s' % (tag, values['VERSION']))
+    if not on_main(root):
+        raise Problem('the commit of %s is not on main' % tag)
+    notes_files(root, tag)
+    refuse_published(releases(repo, gh), tag)
+    return values
+
+
+# ------------------------------------------------------------------------------------------ signing
+
+def manifest_command(mkmanifest, folder, root, version, key_file, repo=REPO):
+    """mkmanifest as tools/release.ps1 runs it."""
+    path = lambda n: os.path.join(folder, n)  # noqa: E731
+    cmd = [mkmanifest, '-version', version, '-title', title_of(root, version), '-notes', manifest_notes(root, version),
+           '-release-url', 'https://github.com/%s/releases/tag/%s' % (repo, version),
+           '-from', 'https://github.com/%s/releases/download/%s' % (repo, version),
+           '-arm-dot', path('reverbox-echod-arm'), '-rootfs-arm-dot', path('reverbox-rootfs-%s.tar.gz' % version),
+           '-expires', EXPIRES]
+    for name in ASSETS:
+        cmd += ['-asset', path(name)]
+    return cmd + ['-out', path('manifest.json'), '-sign-key', key_file]
+
+
+def sign(mkmanifest, folder, root, version, key):
+    """Writes manifest.json and its signature. key, the base64 seed, is on disk only while mkmanifest
+    reads it, in a folder of this user alone, and in no argument or environment of it."""
+    if not key or not key.strip():
+        raise Problem('no signing key: REVERBOX_SIGN_KEY is empty')
+    check_sums(folder, unsigned_names(version))
+    env = {k: v for k, v in os.environ.items() if k not in ('REVERBOX_SIGN_KEY', 'TECHO5_SIGN_KEY', 'GH_TOKEN')}
+    with tempfile.TemporaryDirectory() as private:  # mode 0700
+        key_file = os.path.join(private, 'sign.key')
+        with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
+            f.write(key.strip())
+        r = subprocess.run(manifest_command(mkmanifest, folder, root, version, key_file), env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode != 0:
+        said = r.stderr.decode('utf-8', 'replace').replace(key.strip(), '***')
+        raise Problem('mkmanifest failed: %s' % said.strip())
+
+
+def verify(folder, root, version, public_key=None, repo=REPO):
+    """The signature against the release key the repository names (or public_key, a rehearsal's), and
+    every file against the manifest; then SHA256SUMS over all files of the release."""
+    with open(os.path.join(folder, 'manifest.json'), 'rb') as f:
+        raw = f.read()
+    with open(os.path.join(folder, 'manifest.json.sig'), 'rb') as f:
+        sig = f.read()
+    try:
+        key = base64.b64decode(public_key or reverboxlib.RELEASE_KEYS[repo], validate=True)
+        signature = base64.b64decode(sig.strip(), validate=True)
+    except (KeyError, ValueError):
+        raise Problem('no readable release key or signature')
+    if len(key) != 32 or len(signature) != 64 or not reverboxlib.ed25519_verify(key, raw, signature):
+        raise Problem('manifest.json is not signed by the %s key' % ('rehearsal' if public_key else 'release'))
+    manifest = json.loads(raw.decode('utf-8'))
+    if manifest.get('version') != version:
+        raise Problem('the manifest is for %s, not %s' % (manifest.get('version'), version))
+    named = {}
+    for section in ('binaries', 'rootfs', 'assets'):
+        for entry in (manifest.get(section) or {}).values():
+            name = entry['url'].rsplit('/', 1)[-1]
+            if entry['url'] != 'https://github.com/%s/releases/download/%s/%s' % (repo, version, name):
+                raise Problem('the manifest sends %s to %s' % (name, entry['url']))
+            path = os.path.join(folder, name)
+            if not os.path.isfile(path) or os.path.getsize(path) != entry['size'] or sha256(path) != entry['sha256']:
+                raise Problem('%s is not what the manifest names' % name)
+            named[name] = True
+    want = {'reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version} | set(ASSETS)
+    if set(named) != want:
+        raise Problem('the manifest names %s, not %s' % (', '.join(sorted(named)), ', '.join(sorted(want))))
+    before = read_sums(os.path.join(folder, 'SHA256SUMS'))
+    for name in unsigned_names(version):
+        if before.get(name) != sha256(os.path.join(folder, name)):
+            raise Problem('%s does not match the SHA256SUMS of the build' % name)
+    write_sums(folder, release_names(version))
+    check_sums(folder, release_names(version))
+
+
+def throwaway_key(folder):
+    """(base64 seed, base64 public key) of a new ed25519 key from openssl, for a rehearsal."""
+    pem = os.path.join(folder, 'throwaway.pem')
+    run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', pem])
+    private = run(['openssl', 'pkey', '-in', pem, '-outform', 'DER'])
+    public = run(['openssl', 'pkey', '-in', pem, '-pubout', '-outform', 'DER'])
+    os.remove(pem)
+    # Both DER forms end in the 32 bytes themselves.
+    return base64.b64encode(private[-32:]).decode(), base64.b64encode(public[-32:]).decode()
+
+
+# ------------------------------------------------------------------------------------------ publishing
+
+def rank(version):
+    m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', version or '')
+    return tuple(int(n) for n in m.groups()) if m else None
+
+
+def newer(version, than):
+    """True unless than is a version at or above version."""
+    a, b = rank(version), rank(than)
+    return a is None or b is None or a > b
+
+
+def publish(folder, root, version, repo=REPO, gh=gh):
+    """A draft with every file first; published only once GitHub's digests match; the dev channel last.
+    Whatever fails before that leaves a draft."""
+    names = release_names(version) + ['SHA256SUMS']
+    check_sums(folder, release_names(version))
+    found = releases(repo, gh)
+    refuse_published(found, version)
+    if not any(r['tag_name'] == 'dev' and not r['draft'] for r in found):
+        raise Problem("no 'dev' release on %s, so nothing was published" % repo)
+    for old in [r for r in found if r['tag_name'] == version and r['draft']]:
+        gh('api', '-X', 'DELETE', 'repos/%s/releases/%d' % (repo, old['id']))
+    with tempfile.TemporaryDirectory() as tmp:
+        body = os.path.join(tmp, 'body.md')
+        write_text(body, release_body(root, version))
+        made = json.loads(gh('api', '-X', 'POST', 'repos/%s/releases' % repo, '-f', 'tag_name=%s' % version,
+                             '-f', 'name=%s' % title_of(root, version), '-F', 'body=@%s' % body,
+                             '-F', 'draft=true'))
+    gh('release', 'upload', version, *[os.path.join(folder, n) for n in names], '--repo', repo)
+    listed = gh('api', '--paginate', 'repos/%s/releases/%d/assets' % (repo, made['id']),
+                '--jq', '.[] | {name, digest}')
+    there = {a['name']: a['digest'] for a in (json.loads(l) for l in listed.splitlines() if l.strip())}
+    want = {n: 'sha256:' + sha256(os.path.join(folder, n)) for n in names}
+    if there != want:
+        wrong = sorted(n for n in set(there) | set(want) if there.get(n) != want.get(n))
+        raise Problem('the draft is not what was built (%s); it stays a draft' % ', '.join(wrong))
+    try:
+        latest = gh('api', 'repos/%s/releases/latest' % repo, '--jq', '.tag_name').strip()
+    except Problem as e:
+        if '404' not in str(e):
+            raise
+        latest = ''
+    gh('api', '-X', 'PATCH', 'repos/%s/releases/%d' % (repo, made['id']), '-F', 'draft=false',
+       '-f', 'make_latest=%s' % ('true' if newer(version, latest) else 'false'))
+    # The dev channel moves forward with every release and never back (release.ps1).
+    try:
+        dev = json.loads(gh('release', 'download', 'dev', '--repo', repo, '-p', 'manifest.json', '-O', '-'))['version']
+    except (Problem, ValueError, KeyError):
+        dev = ''
+    if not newer(version, dev):
+        print('dev channel left on %s, which is not older than %s' % (dev, version))
+        return
+    try:
+        gh('release', 'upload', 'dev', os.path.join(folder, 'manifest.json'),
+           os.path.join(folder, 'manifest.json.sig'), '--repo', repo, '--clobber')
+    except Problem as e:
+        raise Problem('published, but the dev channel was not updated: upload manifest.json and '
+                      'manifest.json.sig to the dev release by hand (%s)' % e)
+    print('published %s; dev channel moved from %s' % (version, dev or 'nothing'))
+
+
+def rehearse(mkmanifest, folder, root, version):
+    """Everything the release job does to the files, with a key made here and nothing sent anywhere."""
+    with tempfile.TemporaryDirectory() as tmp:
+        seed, public = throwaway_key(tmp)
+    sign(mkmanifest, folder, root, version, seed)
+    verify(folder, root, version, public_key=public)
+    try:
+        verify(folder, root, version)
+    except Problem:
+        pass
+    else:
+        raise Problem('the throwaway signature passed as the release key\'s')
+    print(release_body(root, version))
+    print('rehearsal: signed and verified %d files; nothing published' % len(release_names(version)))
+
+
+# ------------------------------------------------------------------------------------------ comparison
+
+def archive_members(path):
+    """{name: (what it is, its content's sha256, content when gzip)} of a tar, or None."""
+    if not re.search(r'\.tar(\.gz|\.xz)?$', path):
+        return None
+    out = {}
+    with tarfile.open(path, 'r:*') as t:
+        for m in t:
+            data = t.extractfile(m).read() if m.isfile() else b''
+            name = m.name[2:] if m.name.startswith('./') else m.name
+            out[name] = ((m.type, m.linkname, m.mode), hashlib.sha256(data).hexdigest(),
+                         data if name.endswith('.gz') else b'')
+    return out
+
+
+def member_differences(a, b):
+    lines = []
+    for name in sorted(set(a) | set(b)):
+        if name not in b:
+            lines.append('only in the first: %s' % name)
+        elif name not in a:
+            lines.append('only in the second: %s' % name)
+        elif a[name][1] != b[name][1]:
+            same = a[name][2] and b[name][2] and gzip.decompress(a[name][2]) == gzip.decompress(b[name][2])
+            lines.append('%s: %s' % (name, 'compressed differently, same content' if same else 'content differs'))
+        elif a[name][0] != b[name][0]:
+            lines.append('%s: type, link or mode differs' % name)
+    return lines
+
+
+def fetch_release(tag, name, folder, repo=REPO):
+    path = os.path.join(folder, name)
+    url = 'https://github.com/%s/releases/download/%s/%s' % (repo, tag, name)
+    try:
+        with urllib.request.urlopen(url, timeout=600) as r, open(path, 'wb') as f:
+            for block in iter(lambda: r.read(1 << 20), b''):
+                f.write(block)
+    except urllib.error.URLError as e:
+        raise Problem('could not fetch %s: %s' % (url, e))
+    return path
+
+
+def compare(first, second, out=print, members_shown=20):
+    """Each file of the build in first against second (a folder or a release tag). Returns how many
+    differ or are missing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tag = second if VERSION.fullmatch(second) and not os.path.isdir(second) else ''
+        if tag:
+            theirs = read_sums(fetch_release(tag, 'SHA256SUMS', tmp))
+        else:
+            if not os.path.isdir(second):
+                raise Problem('%s is neither a folder nor a release tag' % second)
+            theirs = {n: None for n in os.listdir(second) if os.path.isfile(os.path.join(second, n))}
+        ours = {n for n in os.listdir(first) if os.path.isfile(os.path.join(first, n))}
+        # The signature and the manifest it covers are made after the build; SHA256SUMS follows from the rest.
+        skip = {'manifest.json', 'manifest.json.sig', 'SHA256SUMS', 'RELEASE-NOTES.md'}
+        bad = 0
+        for name in sorted((ours | set(theirs)) - skip):
+            if name not in ours or name not in theirs:
+                out('%-42s only in the %s' % (name, 'first' if name in ours else 'second'))
+                bad += 1
+                continue
+            a = os.path.join(first, name)
+            mine = sha256(a)
+            want = theirs[name] or sha256(os.path.join(second, name))
+            if mine == want:
+                out('%-42s identical' % name)
+                continue
+            bad += 1
+            b = fetch_release(tag, name, tmp) if tag else os.path.join(second, name)
+            out('%-42s DIFFERS (%d and %d bytes)' % (name, os.path.getsize(a), os.path.getsize(b)))
+            x, y = archive_members(a), archive_members(b)
+            if x is None:
+                continue
+            lines = member_differences(x, y)
+            if not lines:
+                out('    the same members with the same content: only times, owners, order or compression')
+            for line in lines[:members_shown]:
+                out('    ' + line)
+            if len(lines) > members_shown:
+                out('    ... and %d more' % (len(lines) - members_shown))
+        return bad
+
+
+# ------------------------------------------------------------------------------------------ command line
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='command', required=True)
+    p = sub.add_parser('compare')
+    p.add_argument('first')
+    p.add_argument('second')
+    sub.add_parser('settings')
+    sub.add_parser('gate').add_argument('--tag', required=True)
+    for name in ('rehearse', 'sign', 'verify', 'publish'):
+        p = sub.add_parser(name)
+        p.add_argument('--dir', required=True)
+        if name in ('rehearse', 'sign'):
+            p.add_argument('--mkmanifest', required=True)
+    a = ap.parse_args(argv)
+    if a.command == 'compare':
+        return 1 if compare(a.first, a.second) else 0
+    if a.command in ('settings', 'gate'):
+        if a.command == 'gate':
+            values = gate(ROOT, a.tag)
+        else:
+            values = settings(os.path.join(HERE, 'release.env'), os.environ.get('INPUT_VERSION', ''),
+                              os.environ.get('INPUT_TECHO5_COMMIT', ''))
+        lines = ''.join('%s=%s\n' % (k.lower(), v) for k, v in values.items())
+        print(lines, end='')
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+                f.write(lines)
+        return 0
+    version = settings(os.path.join(HERE, 'release.env'), os.environ.get('INPUT_VERSION', ''))['VERSION']
+    if a.command == 'rehearse':
+        rehearse(a.mkmanifest, a.dir, ROOT, version)
+    elif a.command == 'sign':
+        sign(a.mkmanifest, a.dir, ROOT, version, os.environ.get('REVERBOX_SIGN_KEY', ''))
+        print('manifest.json signed')
+    elif a.command == 'verify':
+        verify(a.dir, ROOT, version)
+        print('the signature is the release key\'s, and all %d files match' % len(release_names(version)))
+    else:
+        publish(a.dir, ROOT, version)
+    return 0
+
+
+if __name__ == '__main__':
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8')
+    try:
+        sys.exit(main())
+    except Problem as e:
+        sys.exit(str(e))

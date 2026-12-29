@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Tests of tools/ci-release.py and of what the build and release workflows rest on. Nothing leaves the
+machine: gh, git's answers and mkmanifest are stand-ins. Needs openssl for the throwaway key.
+
+    python3 tools/test_ci_release.py
+"""
+import base64
+import glob
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+spec = importlib.util.spec_from_file_location('ci_release', os.path.join(HERE, 'ci-release.py'))
+ci = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ci)
+
+VERSION = 'v2026.12.3'
+COMMIT = 'a' * 40
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(data if isinstance(data, bytes) else data.encode('utf-8'))
+    return path
+
+
+def a_repo(tmp, version=VERSION, changelog='## 2026.12.3\n'):
+    root = os.path.join(tmp, 'repo')
+    put(os.path.join(root, 'tools', 'release.env'),
+        '# c\r\nVERSION=%s\r\nTECHO5_COMMIT=%s\r\nTECHO5_BASE=v1.0.117\r\n' % (version, COMMIT))
+    put(os.path.join(root, 'tools', 'release.ps1'), ci.read_text(os.path.join(HERE, 'release.ps1')))
+    put(os.path.join(root, 'CHANGELOG.md'), changelog)
+    put(os.path.join(root, 'docs', 'releases', version + '.en.md'), 'English [here](docs/details.md#x)\n')
+    put(os.path.join(root, 'docs', 'releases', version + '.de.md'), 'Deutsch\n')
+    return root
+
+
+def a_build(tmp):
+    folder = os.path.join(tmp, 'dist')
+    for name in ci.unsigned_names(VERSION):
+        put(os.path.join(folder, name), 'the ' + name)
+    ci.write_sums(folder, ci.unsigned_names(VERSION))
+    return folder
+
+
+def a_signed_manifest(folder, key_pem, change=None):
+    """manifest.json and .sig as mkmanifest writes them, signed with openssl."""
+    def entry(name):
+        path = os.path.join(folder, name)
+        return {'url': 'https://github.com/%s/releases/download/%s/%s' % (ci.REPO, VERSION, name),
+                'sha256': ci.sha256(path), 'size': os.path.getsize(path)}
+    manifest = {'version': VERSION, 'binaries': {'arm-dot': entry('reverbox-echod-arm')},
+                'rootfs': {'arm-dot': entry('reverbox-rootfs-%s.tar.gz' % VERSION)},
+                'assets': {n: entry(n) for n in ci.ASSETS}}
+    if change:
+        change(manifest)
+    path = put(os.path.join(folder, 'manifest.json'), json.dumps(manifest))
+    subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', key_pem, '-in', path,
+                    '-out', path + '.bin'], check=True)
+    with open(path + '.bin', 'rb') as f:
+        put(path + '.sig', base64.b64encode(f.read()))
+    os.remove(path + '.bin')
+
+
+def a_key(tmp):
+    pem = os.path.join(tmp, 'key.pem')
+    subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', pem], check=True)
+    der = subprocess.run(['openssl', 'pkey', '-in', pem, '-pubout', '-outform', 'DER'], check=True,
+                         stdout=subprocess.PIPE).stdout
+    return pem, base64.b64encode(der[-32:]).decode()
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = folder.name
+
+
+class Settings(Temp):
+    def test_file_and_overrides(self):
+        env = os.path.join(a_repo(self.tmp), 'tools', 'release.env')
+        self.assertEqual(ci.settings(env)['TECHO5_COMMIT'], COMMIT)
+        self.assertEqual(ci.settings(env, 'v2027.1.2', 'b' * 40)['VERSION'], 'v2027.1.2')
+
+    def test_refuses_what_is_not_a_version_or_commit(self):
+        env = os.path.join(a_repo(self.tmp), 'tools', 'release.env')
+        for version, commit in (('v1.2.3', ''), ('v2026.13.1', ''), ('v2026.12.3\nX=1', ''), ('', 'abc123'),
+                                ('', 'radar-fw')):
+            with self.assertRaises(ci.Problem, msg=(version, commit)):
+                ci.settings(env, version, commit)
+
+    def test_the_repository_names_a_version_and_commit(self):
+        ci.settings(os.path.join(HERE, 'release.env'))
+
+
+class Gate(Temp):
+    def gate(self, root, tag=VERSION, published=(), on_main=True):
+        lines = ''.join(json.dumps({'id': i, 'tag_name': t, 'draft': d}) + '\n' for i, t, d in published)
+        return ci.gate(root, tag, gh=lambda *a: lines, on_main=lambda _: on_main)
+
+    def test_passes(self):
+        self.assertEqual(self.gate(a_repo(self.tmp), published=[(1, VERSION, True)])['VERSION'], VERSION)
+
+    def test_stops(self):
+        root = a_repo(self.tmp)
+        for kwargs, why in (({'tag': 'v2026.12.4'}, 'release.env says'), ({'on_main': False}, 'not on main'),
+                            ({'published': [(1, VERSION, False)]}, 'published already')):
+            with self.assertRaisesRegex(ci.Problem, why):
+                self.gate(root, **kwargs)
+
+    def test_stops_without_either_release_text(self):
+        for language in ('en', 'de'):
+            root = a_repo(os.path.join(self.tmp, language))
+            os.remove(os.path.join(root, 'docs', 'releases', '%s.%s.md' % (VERSION, language)))
+            with self.assertRaisesRegex(ci.Problem, 'no release text'):
+                self.gate(root)
+
+
+class Text(Temp):
+    def test_body(self):
+        body = ci.release_body(a_repo(self.tmp), VERSION)
+        order = ['<a id="english"></a>', '# \U0001F50A Reverbox 2026.12.3', 'English [here]', '<a id="deutsch"></a>',
+                 'Deutsch\n', '<details>', 'This release is for the Echo 2nd gen only.', 'LibreEcho-Linux, commit a3a6',
+                 '</details>']
+        places = [body.index(s, body.index(order[0])) for s in order]
+        self.assertEqual(places, sorted(places))
+        self.assertIn('flag-gb.svg', body)
+        self.assertIn('](https://github.com/kewe87/reverbox/blob/main/docs/details.md#x)', body)
+        self.assertNotIn('$linux61', body)
+
+    def test_title_says_beta_only_for_its_own_heading(self):
+        root = a_repo(self.tmp, changelog='## 2026.12.3\n\n## 2026.12.2 (Beta)\n')
+        self.assertEqual(ci.title_of(root, VERSION), 'Reverbox v2026.12.3')
+        self.assertEqual(ci.title_of(root, 'v2026.12.2'), 'Reverbox v2026.12.2 (Beta)')
+
+    def test_the_repository_has_the_texts_of_its_version(self):
+        ci.release_body(ROOT, ci.settings(os.path.join(HERE, 'release.env'))['VERSION'])
+
+
+class LikeReleaseScript(unittest.TestCase):
+    """The workflow signs and lists the same as tools/release.ps1."""
+    script = ci.read_text(os.path.join(HERE, 'release.ps1'))
+
+    def test_manifest_assets_and_expiry(self):
+        self.assertEqual(re.findall(r"-asset \(Join-Path \$out '([^']+)'\)", self.script), list(ci.ASSETS))
+        self.assertIn("[string]$ManifestExpires = '%s'" % ci.EXPIRES, self.script)
+
+    def test_file_names_and_order(self):
+        block = self.script[self.script.index('\n$names = '):self.script.index('\nif ($ThirdPartySources) {\n    Copy')]
+        names = [n.replace('$Version', VERSION) for n in re.findall(r'''['"]([^'"]+)['"]''', block)]
+        self.assertEqual(names + ['reverbox-third-party-sources.tar.gz'], ci.release_names(VERSION))
+
+    def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
+        self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
+        self.assertIn('if (-not $Unsigned -and (-not $SignKey', self.script)
+
+
+# Stands for mkmanifest: records what it was run with and writes the two files.
+FAKE_MKMANIFEST = """import json, os, sys
+args = sys.argv[1:]
+key_file, out = args[args.index('-sign-key') + 1], args[args.index('-out') + 1]
+with open(key_file) as f:
+    key = f.read()
+with open(out + '.seen', 'w') as f:
+    json.dump({'args': args, 'key': key, 'key_file': key_file,
+               'env': sorted(k for k in os.environ if k in ('REVERBOX_SIGN_KEY', 'GH_TOKEN'))}, f)
+open(out, 'w').close()
+if key == 'bad-key':
+    sys.exit('cannot sign with ' + key)
+"""
+
+
+class Sign(Temp):
+    def sign(self, key):
+        fake = put(os.path.join(self.tmp, 'mkmanifest.py'), FAKE_MKMANIFEST)
+        folder, root = a_build(self.tmp), a_repo(self.tmp)
+        real = subprocess.run
+
+        def run(args, **kwargs):
+            return real([sys.executable, fake] + args[1:] if args[0] == 'mkmanifest' else args, **kwargs)
+        with mock.patch.object(ci.subprocess, 'run', run), \
+                mock.patch.dict(os.environ, {'REVERBOX_SIGN_KEY': key or 'x', 'GH_TOKEN': 't'}):
+            ci.sign('mkmanifest', folder, root, VERSION, key)
+        with open(os.path.join(folder, 'manifest.json.seen')) as f:
+            return json.load(f)
+
+    def test_key_only_in_a_file_that_is_gone_afterwards(self):
+        seen = self.sign('the-secret-seed\n')
+        self.assertEqual(seen['key'], 'the-secret-seed')
+        self.assertFalse(os.path.exists(seen['key_file']))
+        self.assertNotIn('the-secret-seed', ' '.join(seen['args']))
+        self.assertEqual(seen['env'], [])
+        self.assertEqual([a for i, a in enumerate(seen['args']) if seen['args'][i - 1] == '-asset'],
+                         [os.path.join(self.tmp, 'dist', n) for n in ci.ASSETS])
+
+    def test_an_error_does_not_show_the_key(self):
+        with self.assertRaises(ci.Problem) as caught:
+            self.sign('bad-key')
+        self.assertIn('***', str(caught.exception))
+        self.assertNotIn('bad-key', str(caught.exception))
+
+    def test_no_key(self):
+        with self.assertRaisesRegex(ci.Problem, 'no signing key'):
+            self.sign('')
+
+
+class Verify(Temp):
+    def setUp(self):
+        super().setUp()
+        self.folder, self.root = a_build(self.tmp), a_repo(self.tmp)
+        self.pem, self.public = a_key(self.tmp)
+
+    def test_good_release_gets_the_full_sums(self):
+        a_signed_manifest(self.folder, self.pem)
+        ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+        self.assertEqual(list(ci.read_sums(os.path.join(self.folder, 'SHA256SUMS'))), ci.release_names(VERSION))
+
+    def test_uses_the_repository_key_when_given_none(self):
+        a_signed_manifest(self.folder, self.pem)
+        with self.assertRaisesRegex(ci.Problem, 'not signed by the release key'):
+            ci.verify(self.folder, self.root, VERSION)
+        with mock.patch.dict(ci.reverboxlib.RELEASE_KEYS, {ci.REPO: self.public}):
+            ci.verify(self.folder, self.root, VERSION)
+
+    def test_stops(self):
+        cases = (
+            (lambda m: m.update(version='v2026.12.4'), 'manifest is for'),
+            (lambda m: m['assets'].pop('reverbox-rescue-arm'), 'the manifest names'),
+            (lambda m: m['binaries']['arm-dot'].update(url='https://example.invalid/reverbox-echod-arm'), 'sends'),
+            (lambda m: m['rootfs']['arm-dot'].update(sha256='0' * 64), 'not what the manifest names'),
+        )
+        for change, why in cases:
+            a_signed_manifest(self.folder, self.pem, change)
+            with self.assertRaisesRegex(ci.Problem, why):
+                ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+
+    def test_stops_on_a_changed_manifest_or_file(self):
+        a_signed_manifest(self.folder, self.pem)
+        with open(os.path.join(self.folder, 'manifest.json'), 'ab') as f:
+            f.write(b' ')
+        with self.assertRaisesRegex(ci.Problem, 'not signed'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+        a_signed_manifest(self.folder, self.pem)
+        put(os.path.join(self.folder, 'reverbox-kernel-618.config'), 'changed')  # not in the manifest
+        with self.assertRaisesRegex(ci.Problem, 'SHA256SUMS of the build'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+
+    def test_throwaway_key_signs_for_openssl(self):
+        seed, public = ci.throwaway_key(self.tmp)
+        self.assertEqual((len(base64.b64decode(seed)), len(base64.b64decode(public))), (32, 32))
+        self.assertEqual(glob.glob(os.path.join(self.tmp, 'throwaway*')), [])
+
+
+class FakeGitHub:
+    def __init__(self, found=((1, 'dev', False),), dev='v2026.12.2', latest='v2026.12.2', wrong=''):
+        self.found, self.dev, self.latest, self.wrong = list(found), dev, latest, wrong
+        self.calls, self.assets, self.body = [], {}, ''
+
+    def __call__(self, *args):
+        self.calls.append(' '.join(args))
+        if args[:2] == ('api', '--paginate') and args[2].endswith('/releases'):
+            return ''.join(json.dumps({'id': i, 'tag_name': t, 'draft': d}) + '\n' for i, t, d in self.found)
+        if args[:2] == ('api', '--paginate'):
+            return ''.join(json.dumps({'name': n, 'digest': 'sha256:0' if n == self.wrong else d}) + '\n'
+                           for n, d in self.assets.items())
+        if args[:3] == ('api', '-X', 'POST'):
+            self.body = ci.read_text([a for a in args if a.startswith('body=@')][0][6:])
+            return '{"id": 7}'
+        if args[:2] == ('release', 'upload') and args[2] != 'dev':
+            for path in args[3:-2]:
+                with open(path, 'rb') as f:
+                    self.assets[os.path.basename(path)] = 'sha256:' + hashlib.sha256(f.read()).hexdigest()
+        if args[0] == 'api' and args[1].endswith('/releases/latest'):
+            return self.latest + '\n'
+        if args[:2] == ('release', 'download'):
+            return json.dumps({'version': self.dev})
+        return ''
+
+    def did(self, word):
+        return [c for c in self.calls if word in c]
+
+
+class Publish(Temp):
+    def publish(self, github):
+        folder, root = a_build(self.tmp), a_repo(self.tmp)
+        put(os.path.join(folder, 'manifest.json'), '{}')
+        put(os.path.join(folder, 'manifest.json.sig'), 'sig')
+        ci.write_sums(folder, ci.release_names(VERSION))
+        with redirect_stdout(io.StringIO()):
+            ci.publish(folder, root, VERSION, gh=github)
+
+    def test_draft_then_digests_then_published_then_dev(self):
+        g = FakeGitHub()
+        self.publish(g)
+        order = [next(i for i, c in enumerate(g.calls) if w in c)
+                 for w in ('draft=true', 'release upload %s' % VERSION, '/releases/7/assets', 'draft=false',
+                           'release upload dev')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('make_latest=true', g.did('draft=false')[0])
+        self.assertEqual(sorted(g.assets), sorted(ci.release_names(VERSION) + ['SHA256SUMS']))
+        self.assertIn('<details>', g.body)
+
+    def test_published_release_is_left_alone(self):
+        g = FakeGitHub(found=[(1, 'dev', False), (2, VERSION, False)])
+        with self.assertRaisesRegex(ci.Problem, 'published already'):
+            self.publish(g)
+        self.assertEqual(len(g.calls), 1)
+
+    def test_no_dev_release_publishes_nothing(self):
+        g = FakeGitHub(found=[])
+        with self.assertRaisesRegex(ci.Problem, "no 'dev' release"):
+            self.publish(g)
+        self.assertEqual(len(g.calls), 1)
+
+    def test_wrong_digest_stays_a_draft(self):
+        g = FakeGitHub(wrong='reverbox-echod-arm')
+        with self.assertRaisesRegex(ci.Problem, 'stays a draft'):
+            self.publish(g)
+        self.assertEqual(g.did('draft=false') + g.did('upload dev'), [])
+
+    def test_an_old_draft_is_replaced_and_neither_latest_nor_dev_moves_back(self):
+        g = FakeGitHub(found=[(1, 'dev', False), (5, VERSION, True)], dev='v2026.12.4', latest='v2027.1.1')
+        self.publish(g)
+        self.assertEqual(len(g.did('DELETE repos/kewe87/reverbox/releases/5')), 1)
+        self.assertIn('make_latest=false', g.did('draft=false')[0])
+        self.assertEqual(g.did('upload dev'), [])
+
+    def test_version_order(self):
+        self.assertTrue(ci.newer('v2026.12.10', 'v2026.12.9'))
+        self.assertTrue(ci.newer('v2027.1.1', 'v2026.12.9'))
+        self.assertFalse(ci.newer('v2026.12.3', 'v2026.12.3'))
+
+
+def a_tar(path, members, mtime=0):
+    with tarfile.open(path, 'w:gz') as t:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime = len(data), mtime
+            t.addfile(info, io.BytesIO(data))
+
+
+class Compare(Temp):
+    def compare(self, first, second):
+        lines = []
+        return ci.compare(first, second, out=lines.append), '\n'.join(lines)
+
+    def test_says_what_differs(self):
+        import gzip
+        a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')
+        for folder, mtime, level in ((a, 1, 1), (b, 2, 9)):
+            os.makedirs(folder)
+            put(os.path.join(folder, 'same'), 'x')
+            put(os.path.join(folder, 'other'), folder)
+            a_tar(os.path.join(folder, 'times.tar.gz'), {'f': b'1'}, mtime)
+            a_tar(os.path.join(folder, 'root.tar.gz'),
+                  {'w.gz': gzip.compress(b'w' * 999 + b'abc' * 99, level, mtime=0), folder[-1]: b'',
+                   'c': folder.encode()}, mtime)
+        put(os.path.join(a, 'manifest.json'), 'left out')
+        bad, out = self.compare(a, b)
+        self.assertEqual(bad, 3, out)
+        self.assertRegex(out, r'same +identical')
+        self.assertRegex(out, r'other +DIFFERS')
+        self.assertIn('only times, owners, order or compression', out)
+        self.assertIn('c: content differs', out)
+        self.assertIn('w.gz: compressed differently, same content', out)
+        self.assertIn('only in the first: a', out)
+        self.assertNotIn('manifest.json', out)
+
+    def test_identical_and_missing(self):
+        a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')
+        put(os.path.join(a, 'f'), '1')
+        put(os.path.join(b, 'f'), '1')
+        self.assertEqual(self.compare(a, b)[0], 0)
+        put(os.path.join(b, 'g'), '1')
+        self.assertEqual(self.compare(a, b)[0], 1)
+
+
+class Reproducible(Temp):
+    def test_root_filesystem_bytes_with_source_date_epoch(self):
+        sys.path.insert(0, os.path.join(HERE, 'linux'))
+        import mkrootfs
+
+        def build(folder):
+            root = mkrootfs.Root()
+            root.file('etc/x', b'1')
+            path = put(os.path.join(self.tmp, folder, 'r.tar.gz'), b'')
+            root.finish(path)
+            with open(path, 'rb') as f:
+                return f.read()
+
+        with mock.patch.dict(os.environ, {'SOURCE_DATE_EPOCH': '1000'}):
+            first = build('1')
+            with mock.patch.object(mkrootfs.time, 'time', lambda: 5e8):
+                self.assertEqual(build('2'), first)
+            with tarfile.open(fileobj=io.BytesIO(first), mode='r:gz') as t:
+                self.assertEqual({m.mtime for m in t}, {1000})
+
+
+class Workflows(unittest.TestCase):
+    def read(self, name):
+        return ci.read_text(os.path.join(ROOT, '.github', 'workflows', name))
+
+    def test_actions_are_githubs_own_at_a_commit(self):
+        for name in ('build.yml', 'release.yml', 'check.yml'):
+            for used in re.findall(r'uses:\s*(\S+)', self.read(name)):
+                if not used.startswith('./'):
+                    self.assertRegex(used, r'^actions/[\w-]+@[0-9a-f]{40}$', name)
+
+    def test_only_one_step_of_the_release_sees_the_key(self):
+        release = self.read('release.yml')
+        self.assertEqual(release.count('secrets.'), 1)
+        before, after = release.split('\n  sign:\n')
+        self.assertNotIn('secrets.', before)
+        self.assertIn('environment: release', after)
+        step = next(s for s in after.split('\n      - ') if 'secrets.' in s)
+        self.assertIn('ci-release.py sign ', step)
+        self.assertNotIn('actions/cache', release)
+        self.assertNotIn('pull_request', release)
+        self.assertIn("tags: ['v*']", release)
+
+    def test_the_build_holds_no_secret_and_writes_nothing(self):
+        build = self.read('build.yml')
+        self.assertNotIn('secrets', build)
+        self.assertNotIn('contents: write', build)
+
+
+if __name__ == '__main__':
+    unittest.main()

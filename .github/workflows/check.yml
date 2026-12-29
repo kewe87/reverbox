@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # release.yml runs these before it signs
 
 permissions:
   contents: read
@@ -31,6 +32,7 @@ jobs:
           python3 tools/test_rescue_image.py
           python3 tools/test_install_rescue.py
           python3 tools/test_firewall.py
+          python3 tools/test_ci_release.py
       # The Echo 2nd gen's starts and everything that writes its boot image, on a model of the unit, with the power
       # cut at some of the places (all of them: tools/rescue_tests.py without --quick). It runs in user namespaces,
       # which Ubuntu 24.04 keeps from programs without an AppArmor profile. On a runner's four processors it takes
