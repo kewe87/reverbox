@@ -20,6 +20,7 @@
     reverbox-rescue-arm               the program of Rescue Mode (TECHO5 cmd/techo5-rescue, -tags dot);
                                       install.py builds the rescue image from it and the 6.1 kernel
     reverbox-rescue-apks.tar          the packages the rescue initramfs is built from
+    Reverbox-<version>.zip            the program people download and double-click (tools/program-zip.py)
     manifest.json                     versions, URLs, sizes and sha256 of those (cmd/mkmanifest)
     manifest.json.sig                 the release key's ed25519 signature over manifest.json
 
@@ -176,7 +177,7 @@ if ($Techo5Commit) {
     if (-not $want -or $want -ne "$(git -C $Techo5 rev-parse HEAD)".Trim()) { throw "$Techo5 is not at -Techo5Commit $Techo5Commit" }
 } elseif (-not $atTag -and $branch -notin $branches) { throw "$Techo5 is on '$branch', not $($branches -join ', ') or tag $tag" }
 if (git -C $Techo5 status --porcelain -- echod cmd tools/vendorwake) { throw "$Techo5 has uncommitted daemon or vendor-wake helper changes; commit them first" }
-if (git -C $root status --porcelain -- tools) { throw "this repository has uncommitted tool changes; commit them first" }
+if (git -C $root status --porcelain -- tools Reverbox.cmd reverbox.sh LICENSE NOTICE) { throw "this repository has uncommitted tool changes; commit them first" }
 $commit = (git -C $Techo5 rev-parse --short HEAD).Trim()
 $date = if ($env:SOURCE_DATE_EPOCH) { [DateTimeOffset]::FromUnixTimeSeconds([long]$env:SOURCE_DATE_EPOCH).UtcDateTime } else { (Get-Date).ToUniversalTime() }
 $date = $date.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
@@ -346,6 +347,10 @@ tar @fixed -cf (Join-Path $out 'reverbox-rescue-apks.tar') ($apks | ForEach-Obje
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'packing the rescue packages failed' }
 Pop-Location
 
+# The program people download and double-click, from the committed files.
+& $py (Join-Path (Join-Path $root 'tools') 'program-zip.py') --version $Version --out $out
+if ($LASTEXITCODE -ne 0) { throw 'packing the program failed' }
+
 if (-not $Unsigned) {
     Write-Host "== signed manifest"
     Push-Location (Join-Path $Techo5 'echod')
@@ -358,6 +363,7 @@ if (-not $Unsigned) {
         -asset (Join-Path $out 'reverbox-kernel-61.zImage-dtb') `
         -asset (Join-Path $out 'reverbox-rescue-apks.tar') `
         -asset (Join-Path $out 'reverbox-rescue-arm') `
+        -asset (Join-Path $out "Reverbox-$Version.zip") `
         -out (Join-Path $out 'manifest.json') -sign-key $SignKey
     if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'mkmanifest failed' }
     Pop-Location
@@ -366,7 +372,7 @@ if (-not $Unsigned) {
 
 $names = 'reverbox-echod-arm', "reverbox-rootfs-$Version.tar.gz", 'manifest.json', 'manifest.json.sig', 'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
     'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz', 'reverbox-rescue-apks.tar',
-    'reverbox-rescue-arm'
+    'reverbox-rescue-arm', "Reverbox-$Version.zip"
 if ($ThirdPartySources) {
     Copy-Item $ThirdPartySources (Join-Path $out 'reverbox-third-party-sources.tar.gz') -Force
     $names += 'reverbox-third-party-sources.tar.gz'

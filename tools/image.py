@@ -18,7 +18,7 @@ REPO = 'kewe87/reverbox'
 KERNEL_61_ASSETS = {'radar': 'reverbox-kernel-61.zImage-dtb'}
 KERNEL_61_VERSIONS = {'radar': '-techo5-radar'}
 # The kernel of the unit's own boot image from releases on: Linux 6.18 (build-kernel-61.sh --linux-618), with the
-# same local version. update-boot.py writes it; install.py and the rescue system stay on Linux 6.1.
+# same local version. install.py and update-boot.py write it; the rescue system stays on Linux 6.1.
 KERNEL_618_ASSETS = {'radar': 'reverbox-kernel-618.zImage-dtb'}
 # The rescue system of the Echo 2nd gen's second boot partition (docs/rescue.md) is that kernel again and the
 # program techo5-rescue, which install.py puts into the image it builds for the unit (tools/build-rescue.py).

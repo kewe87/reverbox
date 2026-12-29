@@ -54,12 +54,21 @@ class Problem(Exception):
     pass
 
 
+def program_zip(version):
+    """The program people download and double-click (tools/program-zip.py); the manifest names it too."""
+    return 'Reverbox-%s.zip' % version
+
+
+def assets(version):
+    return ASSETS + (program_zip(version),)
+
+
 def unsigned_names(version):
     """The release's files as the build makes them, in the order SHA256SUMS lists them."""
     return ['reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version,
             'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
             'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz', 'reverbox-rescue-apks.tar',
-            'reverbox-rescue-arm', 'reverbox-third-party-sources.tar.gz'] + list(NOTICES)
+            'reverbox-rescue-arm', program_zip(version), 'reverbox-third-party-sources.tar.gz'] + list(NOTICES)
 
 
 def release_names(version):
@@ -227,7 +236,7 @@ def manifest_command(mkmanifest, folder, root, version, key_file, repo=REPO):
            '-from', 'https://github.com/%s/releases/download/%s' % (repo, version),
            '-arm-dot', path('reverbox-echod-arm'), '-rootfs-arm-dot', path('reverbox-rootfs-%s.tar.gz' % version),
            '-expires', EXPIRES]
-    for name in ASSETS:
+    for name in assets(version):
         cmd += ['-asset', path(name)]
     return cmd + ['-out', path('manifest.json'), '-sign-key', key_file]
 
@@ -277,7 +286,7 @@ def verify(folder, root, version, public_key=None, repo=REPO):
             if not os.path.isfile(path) or os.path.getsize(path) != entry['size'] or sha256(path) != entry['sha256']:
                 raise Problem('%s is not what the manifest names' % name)
             named[name] = True
-    want = {'reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version} | set(ASSETS)
+    want = {'reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version} | set(assets(version))
     if set(named) != want:
         raise Problem('the manifest names %s, not %s' % (', '.join(sorted(named)), ', '.join(sorted(want))))
     before = read_sums(os.path.join(folder, 'SHA256SUMS'))

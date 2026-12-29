@@ -4,6 +4,7 @@ machine: gh, git's answers and mkmanifest are stand-ins. Needs openssl for the t
 
     python3 tools/test_ci_release.py
 """
+import ast
 import base64
 import glob
 import hashlib
@@ -67,7 +68,7 @@ def a_signed_manifest(folder, key_pem, change=None):
                 'sha256': ci.sha256(path), 'size': os.path.getsize(path)}
     manifest = {'version': VERSION, 'binaries': {'arm-dot': entry('reverbox-echod-arm')},
                 'rootfs': {'arm-dot': entry('reverbox-rootfs-%s.tar.gz' % VERSION)},
-                'assets': {n: entry(n) for n in ci.ASSETS}}
+                'assets': {n: entry(n) for n in ci.assets(VERSION)}}
     if change:
         change(manifest)
     path = put(os.path.join(folder, 'manifest.json'), json.dumps(manifest))
@@ -159,7 +160,8 @@ class LikeReleaseScript(unittest.TestCase):
     script = ci.read_text(os.path.join(HERE, 'release.ps1'))
 
     def test_manifest_assets_and_expiry(self):
-        self.assertEqual(re.findall(r"-asset \(Join-Path \$out '([^']+)'\)", self.script), list(ci.ASSETS))
+        named = re.findall(r'''-asset \(Join-Path \$out ['"]([^'"]+)['"]\)''', self.script)
+        self.assertEqual([n.replace('$Version', VERSION) for n in named], list(ci.assets(VERSION)))
         self.assertIn("[string]$ManifestExpires = '%s'" % ci.EXPIRES, self.script)
 
     def test_file_names_and_order(self):
@@ -213,7 +215,7 @@ class Sign(Temp):
         self.assertNotIn('the-secret-seed', ' '.join(seen['args']))
         self.assertEqual(seen['env'], [])
         self.assertEqual([a for i, a in enumerate(seen['args']) if seen['args'][i - 1] == '-asset'],
-                         [os.path.join(self.tmp, 'dist', n) for n in ci.ASSETS])
+                         [os.path.join(self.tmp, 'dist', n) for n in ci.assets(VERSION)])
 
     def test_an_error_does_not_show_the_key(self):
         with self.assertRaises(ci.Problem) as caught:
@@ -265,6 +267,18 @@ class Verify(Temp):
         a_signed_manifest(self.folder, self.pem)
         put(os.path.join(self.folder, 'reverbox-kernel-618.config'), 'changed')  # not in the manifest
         with self.assertRaisesRegex(ci.Problem, 'SHA256SUMS of the build'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+
+    def test_stops_without_the_program_zip_or_with_a_byte_of_it_changed(self):
+        a_signed_manifest(self.folder, self.pem)
+        path = os.path.join(self.folder, ci.program_zip(VERSION))
+        with open(path, 'rb') as f:
+            data = f.read()
+        put(path, data[:-1] + bytes([data[-1] ^ 1]))
+        with self.assertRaisesRegex(ci.Problem, 'not what the manifest names'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+        os.remove(path)
+        with self.assertRaisesRegex(ci.Problem, 'not what the manifest names'):
             ci.verify(self.folder, self.root, VERSION, public_key=self.public)
 
     def test_throwaway_key_signs_for_openssl(self):
@@ -321,6 +335,18 @@ class Publish(Temp):
         self.assertIn('make_latest=true', g.did('draft=false')[0])
         self.assertEqual(sorted(g.assets), sorted(ci.release_names(VERSION) + ['SHA256SUMS']))
         self.assertIn('<details>', g.body)
+
+    def test_nothing_is_published_without_the_program_zip_as_built(self):
+        for name, change in (('changed', lambda p: put(p, 'the Reverbox-%s.zi!' % VERSION)), ('gone', os.remove)):
+            g = FakeGitHub()
+            folder, root = a_build(os.path.join(self.tmp, name)), a_repo(os.path.join(self.tmp, name))
+            put(os.path.join(folder, 'manifest.json'), '{}')
+            put(os.path.join(folder, 'manifest.json.sig'), 'sig')
+            ci.write_sums(folder, ci.release_names(VERSION))
+            change(os.path.join(folder, ci.program_zip(VERSION)))
+            with self.assertRaisesRegex(ci.Problem, 'missing or does not match'):
+                ci.publish(folder, root, VERSION, gh=g)
+            self.assertEqual(g.calls, [])
 
     def test_published_release_is_left_alone(self):
         g = FakeGitHub(found=[(1, 'dev', False), (2, VERSION, False)])
@@ -424,6 +450,69 @@ class Reproducible(Temp):
                 self.assertEqual(build('2'), first)
             with tarfile.open(fileobj=io.BytesIO(first), mode='r:gz') as t:
                 self.assertEqual({m.mtime for m in t}, {1000})
+
+
+class ProgramZip(Temp):
+    """tools/program-zip.py, from the files of the commit checked out."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('program_zip', os.path.join(HERE, 'program-zip.py'))
+        cls.zips = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.zips)
+        cls.files = cls.zips.entries()
+
+    def zip(self, name, epoch):
+        path = os.path.join(self.tmp, name)
+        self.zips.write(path, self.files, epoch)
+        with open(path, 'rb') as f:
+            return path, f.read()
+
+    def test_the_same_commit_and_time_give_the_same_bytes(self):
+        first = self.zip('1.zip', 1000000000)[1]
+        self.assertEqual(self.zip('2.zip', 1000000000)[1], first)
+        self.assertNotEqual(self.zip('3.zip', 1100000000)[1], first)
+        with zipfile.ZipFile(os.path.join(self.tmp, '1.zip')) as z:
+            self.assertEqual(z.namelist(), sorted(z.namelist()))
+            self.assertEqual({i.date_time for i in z.infolist()}, {(2001, 9, 9, 1, 46, 40)})
+
+    def test_line_endings_are_those_of_the_system_that_reads_the_file(self):
+        for name in ('Reverbox.cmd', 'START-HERE.txt'):
+            data = self.files['Reverbox/' + name]
+            self.assertEqual(data.count(b'\r\n'), data.count(b'\n'), name)
+        for name, data in self.files.items():
+            if not name.endswith(('.cmd', '.txt')):
+                self.assertNotIn(b'\r\n', data, name)
+
+    def test_holds_what_the_program_loads_and_no_tests(self):
+        names = {n[len('Reverbox/'):] for n in self.files}
+        self.assertTrue({'LICENSE', 'NOTICE', 'START-HERE.txt', 'Reverbox.cmd', 'reverbox.sh'} <= names)
+        self.assertEqual([n for n in names if 'test' in os.path.basename(n)], [])
+        for name in sorted(n for n in names if n.endswith('.py')):
+            tree = ast.parse(self.files['Reverbox/' + name])
+            used = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    used.update(a.name + '.py' for a in node.names)
+                elif isinstance(node, ast.ImportFrom):
+                    used.add(node.module + '.py')
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    if re.fullmatch(r'[\w-]+(\.py|\.sh)?', node.value):
+                        used.add(node.value)
+            for other in used:
+                for folder in ('tools', 'tools/linux'):
+                    if os.path.isfile(os.path.join(ROOT, folder, other)):
+                        self.assertIn('%s/%s' % (folder, other), names, '%s loads %s' % (name, other))
+
+    def test_every_tool_starts_from_an_unpacked_folder(self):
+        path = self.zip('r.zip', 1000000000)[0]
+        folder = os.path.join(self.tmp, 'a # folder')
+        with zipfile.ZipFile(path) as z:
+            z.extractall(folder)
+        for tool in ('reverbox', 'install', 'update-boot', 'backup', 'install-rescue', 'build-rescue', 'set-wifi'):
+            r = subprocess.run([sys.executable, '-B', os.path.join(folder, 'Reverbox', 'tools', tool + '.py'), '--help'],
+                               capture_output=True, cwd=self.tmp)
+            self.assertEqual(r.returncode, 0, (tool, r.stderr))
 
 
 @unittest.skipUnless(os.name == 'posix', 'ci-build.sh runs on Linux')
