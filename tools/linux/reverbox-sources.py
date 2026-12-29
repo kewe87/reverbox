@@ -298,8 +298,8 @@ Their licenses are in licenses/ (bluez-alsa's, MIT, is in its archive).
 The root filesystem and reverbox-rescue-apks.tar also carry unmodified Alpine Linux packages. For each one
 under the GPL, LGPL, AGPL or MPL, alpine/<origin>-<commit>/ holds its build files and patches from Alpine's
 aports (https://gitlab.alpinelinux.org/alpine/aports, mirrored at https://github.com/alpinelinux/aports)
-at the commit the package was built from, and the source archives its APKBUILD names, checked against the sha512sums there. PACKAGES.tsv lists each package,
-its version, license, origin, commit and source files.
+at the commit the package was built from, and the source archives its APKBUILD names, checked against the
+sha512sums there. PACKAGES.tsv lists each package, its version, license, origin, commit and source files.
 
 The kernels' sources are separate assets of the same release. Reverbox's own code and the rest of its
 notices are in https://github.com/kewe87/reverbox (LICENSE, NOTICE).

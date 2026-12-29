@@ -90,7 +90,10 @@ kernel() {
 	mkdir -p "$tree"
 	tar -xJf "$src" -C "$tree" --strip-components=1
 	local linux=("$tree"/reverbox-linux-*)
-	bash "$tree/techo5/build-kernel-61.sh" --tree "${linux[0]}" -o "$tree/out"
+	# That script is the published one, so what build-kernel-61.sh keeps from a Rust compiler on the machine
+	# reaches its make through the environment.
+	MAKEFLAGS='RUSTC=no-rustc BINDGEN=no-bindgen' \
+		bash "$tree/techo5/build-kernel-61.sh" --tree "${linux[0]}" -o "$tree/out"
 	cp "$tree"/out/*.zImage-dtb "$out/reverbox-kernel-61.zImage-dtb"
 	echo "$K61_SHA256  $out/reverbox-kernel-61.zImage-dtb" | sha256sum -c --quiet - ||
 		die "the 6.1 kernel built from its published source is not the released one"
