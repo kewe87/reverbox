@@ -304,8 +304,8 @@ released kernel; a new 6.1 kernel is published first and pinned there.
 To compare a build with another, or with a release:
 
 ```
-gh run download <run> -n reverbox-v2026.12.3 -D build/from-github
-python3 tools/ci-release.py compare build/from-github v2026.12.3     # or a folder, such as bin/release/v2026.12.3
+gh run download <run> -n reverbox-v2026.12.4 -D build/from-github
+python3 tools/ci-release.py compare build/from-github v2026.12.4     # or a folder, such as bin/release/v2026.12.4
 ```
 
 The daemon and the Rescue Mode program come out the same, on Windows and Linux, from the same TECHO5 commit, Go

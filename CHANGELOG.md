@@ -5,6 +5,29 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
+## 2026.12.4
+
+Released 29 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.4)
+
+This version is based on TECHO5 Dot v1.0.117 and the changes made there since. The voice software is the same as in
+2026.12.3. Compared with 2026.12.3:
+
+### ✨ Added
+
+- 🧰 **One program to update, set up and repair.** Download `Reverbox-v2026.12.4.zip`, unpack it and double-click
+  `Reverbox.cmd` (macOS and Linux: `sh reverbox.sh`). On Windows it fetches what is missing by itself.
+- 🔎 It **finds your Echos** on the Wi-Fi.
+- 🛟 It recognizes an Echo in [Rescue Mode](docs/rescue.md) and **repairs it**.
+- 🔌 **First setup over the USB cable.** You have to open the Echo and solder. ⚠️ Not yet tested on a real device.
+  See [Installing](docs/install.md).
+
+### 🔧 Changed
+
+- 🐧 **New installs go straight to Linux 6.18.** Only Rescue Mode uses Linux 6.1.
+- 💡 If a start is lost right after an update, before Rescue Mode has been tested, the Echo stays on Linux 6.18.
+- ✅ **Releases are built and signed by GitHub**, with a proof of where they come from.
+- 📄 The license texts and the [NOTICE](NOTICE) file come with every release.
+
 ## 2026.12.3
 
 Released 29 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.3)
