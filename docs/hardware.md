@@ -117,10 +117,13 @@ it.
 
 ## Linux 6.18 and 6.1
 
-A new install runs Linux 6.1 on the Echo 2nd gen; `tools/update-boot.py` then moves it to Linux 6.18, and
-`--linux-61` moves it back ([how](details.md#linux-618-and-61-on-the-echo-2nd-gen)). 6.18 is built with
+Reverbox runs Linux 6.18; Rescue Mode runs Linux 6.1. In 2026.12.3 a new install starts on 6.1, and
+`tools/update-boot.py` then writes 6.18; `--linux-61` moves it back
+([how](details.md#linux-618-and-61-on-the-echo-2nd-gen)). 6.18 is built with
 `tools/linux/build-kernel-61.sh --linux-618`. On 6.18 the Echo cannot open its own sign-in hotspot, there is no USB
-console, and a start counts as healthy without a check of the Wi-Fi connection. The rest of this section is about 6.1.
+console, and a start counts as healthy without a check of the Wi-Fi connection. It runs on two units in daily use,
+including one 24-hour test without errors. AirPlay 2, Bluetooth music, the headphone jack and a change of Wi-Fi over
+Bluetooth have not been tested on it yet. The rest of this section is about 6.1.
 
 Linux 6.1 is based on
 [LibreEcho](https://github.com/aslater3/LibreEcho-Linux)'s kernel for the MT8163.
@@ -161,9 +164,9 @@ The watchdog: the bootloader leaves it running and the kernel feeds it until use
 that (`CONFIG_WATCHDOG_OPEN_TIMEOUT=0`): a start that hangs with the kernel alive is not reset, and
 needs the plug. A kernel panic or oops restarts the board.
 
-The present 6.1 build, with hotspot support, is in daily use on two units for voice and music. An earlier build
+The present 6.1 build, with hotspot support, has been in daily use on two units for voice and music. An earlier build
 (2026-10-25) was also checked on one of them for the light ring, the buttons and the mute (button and Home
-Assistant). Not tried on this kernel yet: the hotspot, AirPlay 2, Bluetooth and the headphone jack.
+Assistant). Not tested on this kernel yet: the hotspot, AirPlay 2, Bluetooth and the headphone jack.
 
 ## Unlock and USB
 
