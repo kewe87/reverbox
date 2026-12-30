@@ -742,6 +742,13 @@ rescue_probe() {
 # from an update stops being on trial) and the try count the initramfs keeps in MISC goes back to zero
 # (tools/linux/init). A boot that never gets here spends one of the tries of both.
 #
+# A slot on trial also wants the network before it is committed (TRIAL_NEEDS_NETWORK, as on TECHO5's Shows;
+# /etc/techo5/trial.conf overrides): Wi-Fi is the only way into this unit, so a slot that cannot join it must
+# use up its tries and give way to the one before. Where that one would have no network either, nothing is
+# taken from the new one: with no network saved it is committed as it is; with none of the saved networks on
+# the air (the router is off) it stays on trial, without a restart, and is committed when the network is back.
+# A scan that finds nothing at all cannot be told from a radio that does not work, and counts against the slot.
+#
 # The daemon has to have stayed up, not merely be up: init restarts one that crashes, so it is checked
 # twice, 30 s apart, as the same process. A slot on trial that is not healthy by three minutes reboots,
 # so its next try is spent and a broken update falls back to the good slot without anybody pulling
@@ -801,6 +808,73 @@ rescue_healthy() {
 		$BB sync
 	fi
 }
+
+TRIAL_NEEDS_NETWORK=${TRIAL_NEEDS_NETWORK:-1}
+# How long a healthy slot on trial has to get onto the network, in s. With the start and the health check
+# before it, that stays under the START_MINUTES after which init's guard restarts a unit.
+TRIAL_NETWORK_WAIT=${TRIAL_NETWORK_WAIT:-360}
+[ -r /etc/techo5/trial.conf ] && . /etc/techo5/trial.conf
+
+# t5_wifi_saved: there is a network to join.
+t5_wifi_saved() { $BB grep -q '^[[:space:]]*network={' /data/techo5-linux/wpa_supplicant.conf 2>/dev/null; }
+t5_wpa() { /sbin/wpa_cli -p /run/wpa -i wlan0 "$@" 2>/dev/null; }
+# t5_net_up: wlan0 has joined a network and has an address there: IPv4 (not a link-local one), or IPv6 with
+# a default route.
+t5_net_up() {
+	t5_wpa status | $BB grep -qx 'wpa_state=COMPLETED' || return 1
+	$BB ifconfig wlan0 2>/dev/null | $BB grep 'inet addr:' | $BB grep -qv 'inet addr:169\.254\.' && return 0
+	$BB awk '$6 == "wlan0" && $4 == "00" { a = 1 } END { exit !a }' /proc/net/if_inet6 2>/dev/null &&
+		$BB awk '$1 ~ /^0+$/ && $2 == "00" && $10 == "wlan0" { r = 1 } END { exit !r }' /proc/net/ipv6_route 2>/dev/null
+}
+# t5_net_absent: the radio works (a scan lists networks) and none of the saved ones is among them.
+t5_net_absent() {
+	t5_wpa scan > /dev/null
+	$BB sleep 10
+	{
+		t5_wpa list_networks | $BB awk 'NR > 1 { print "saved\t" $0 }'
+		t5_wpa scan_results | $BB awk 'NR > 1 { print "seen\t" $0 }'
+	} | $BB awk -F '\t' '$1 == "saved" { want[$3] = 1; saved = 1 }
+		$1 == "seen" { seen = 1; if ($6 != "" && ($6 in want)) found = 1 }
+		END { exit !(saved && seen && !found) }'
+}
+# t5_trial_network: waits for the network a slot on trial needs. 0: commit it; 1: no saved network is on the
+# air, so leave it on trial; 2: this slot does not get onto the network.
+t5_trial_network() {
+	[ "$TRIAL_NEEDS_NETWORK" = 1 ] && t5_wifi_saved || return 0
+	waited=0
+	until t5_net_up; do
+		if [ -e /run/techo5/hold ]; then $BB sleep 30; continue; fi
+		if [ $waited -ge $TRIAL_NETWORK_WAIT ]; then
+			t5_net_absent && return 1
+			return 2
+		fi
+		$BB sleep 10
+		waited=$((waited + 10))
+	done
+	return 0
+}
+# t5_trial_later: the slot stayed on trial because its network was not on the air. 0 once it is on the
+# network; 1 when the network has been back for some minutes and the slot still is not.
+t5_trial_later() {
+	missed=0
+	while [ $missed -lt 5 ]; do
+		$BB sleep 60
+		[ ! -e /run/techo5/hold ] || continue
+		t5_net_up && return 0
+		if t5_net_absent; then missed=0; else missed=$((missed + 1)); fi
+	done
+	return 1
+}
+t5_commit() {
+	/usr/local/sbin/slotctl commit > /dev/kmsg 2>&1
+}
+# t5_trial_failed: restarts so that the next try is spent, and after the last one the slot before boots.
+t5_trial_failed() {
+	echo "reverbox boot: slot $SLOT on trial $1; rebooting to spend a try" > /dev/kmsg
+	echo recovery > /data/techo5-linux/restart-reason 2>/dev/null
+	$BB sync
+	$BB reboot
+}
 (
 	$BB sleep 60
 	healthy=
@@ -819,17 +893,34 @@ rescue_healthy() {
 		[ $n -ne 5 ] || [ "$watch" != on ] || echo "reverbox boot: daemon not staying up yet; still watching" > /dev/kmsg
 	done
 	if [ -n "$healthy" ]; then
-		/usr/local/sbin/slotctl commit > /dev/kmsg 2>&1
+		net=0
+		case "$($BB cat $S/slots/$SLOT.state 2>/dev/null)" in trial*) t5_trial_network || net=$? ;; esac
+		if [ $net = 2 ]; then
+			t5_trial_failed "got no network"
+			exit 0
+		fi
+		[ $net != 0 ] || t5_commit
+		# The daemon stayed up, so this start counts as a good one for init and the rescue system, network or
+		# not: neither may restart a unit whose router is off.
 		printf 'TECHO5-TRIES 0 healthy\n' | $BB dd of=$MISC bs=512 seek=14 count=1 conv=notrunc,sync 2>/dev/null
-		echo "reverbox boot: healthy; slot committed, try count reset" > /dev/kmsg
+		if [ $net = 0 ]; then
+			echo "reverbox boot: healthy; slot committed, try count reset" > /dev/kmsg
+		else
+			echo "reverbox boot: healthy, but no saved network is on the air; slot $SLOT stays on trial" > /dev/kmsg
+		fi
 		rescue_healthy
+		if [ $net = 1 ]; then
+			if t5_trial_later; then
+				t5_commit
+				echo "reverbox boot: on the network; slot $SLOT committed" > /dev/kmsg
+			else
+				t5_trial_failed "does not get onto the network"
+			fi
+		fi
 	else
 		case "$($BB cat $S/slots/$SLOT.state 2>/dev/null)" in
 		trial*)
-			echo "reverbox boot: slot $SLOT on trial never became healthy; rebooting to spend a try" > /dev/kmsg
-			echo recovery > /data/techo5-linux/restart-reason 2>/dev/null
-			$BB sync
-			$BB reboot
+			t5_trial_failed "never became healthy"
 			;;
 		*)
 			echo "reverbox boot: daemon not staying up; this boot counts as a failed try" > /dev/kmsg

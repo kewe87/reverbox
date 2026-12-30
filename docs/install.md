@@ -257,7 +257,8 @@ with `--wifi`.
 ## Updates
 
 Updates come through Home Assistant's update card. They install into the spare slot, and the Echo goes back on its own
-if the new one doesn't start properly.
+if the new one doesn't start properly or doesn't get onto your Wi-Fi. While your router is off, it keeps the new
+system and checks it once the network is back.
 
 > [!IMPORTANT]
 > An update from Home Assistant replaces the system only, never the boot image, which holds the kernel.

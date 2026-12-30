@@ -40,4 +40,5 @@ jobs:
         run: |
           sudo apt-get install -y -q busybox-static || { sudo apt-get update -q && sudo apt-get install -y -q busybox-static; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          python3 tools/test_root_ro.py
           python3 tools/rescue_tests.py --quick

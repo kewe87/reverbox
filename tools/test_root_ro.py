@@ -100,6 +100,7 @@ pidof)
 	[ "$1" = echod ] && [ -e /etc/sim-healthy ] && echo 321
 	;;
 sleep) exec $B usleep 20000 ;;
+ifconfig) [ ! -e /sim/wifi-up ] || echo "          inet addr:192.0.2.10  Bcast:192.0.2.255  Mask:255.255.255.0" ;;
 reboot) echo reboot >> /sim/reboots ;;
 timeout) [ "$1" != -s ] || shift 2; shift; exec "$@" ;;
 ntpd) case " $* " in *" -q "*) ;; *) exec $B sleep 1000 ;; esac ;;
@@ -115,7 +116,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 $B sh /etc/techo5/boot.sh < /dev/null
 $B sh /sim/probe > /sim/probed 2>&1
 n=0
-until $B grep -qE 'healthy; slot committed|to spend a try|daemon not staying up' /sim/log; do
+until $B grep -qE "$($B cat /sim/until)" /sim/log; do
 	n=$((n + 1))
 	[ $n -lt 600 ] || { echo "no end of the health check" >> /sim/probed; break; }
 	$B usleep 100000
@@ -154,7 +155,28 @@ STUBS = {
     'usr/bin/dbus-send': '#!/bin/sh\necho \'"org.bluez" "org.bluealsa"\'\n',
     'usr/bin/btmgmt': '#!/bin/sh\necho "hci0:"; echo "current settings: powered"; echo succeeded\n',
     'etc/bluetooth/main.conf': '#SecureConnections = on\n',
+    # The supplicant as the slot on trial asks it: joined while /sim/wifi-up is there, the saved network "home
+    # net", and on the air what /sim/air holds. /sim/then, run at each scan, changes these while the unit runs.
+    'sbin/wpa_cli': r'''#!/bin/sh
+while [ "$1" = -p ] || [ "$1" = -i ]; do shift 2; done
+case "$1" in
+status) if [ -e /sim/wifi-up ]; then echo wpa_state=COMPLETED; else echo wpa_state=SCANNING; fi ;;
+scan) echo OK ;;
+list_networks) printf 'network id / ssid / bssid / flags\n0\thome net\tany\t\n' ;;
+scan_results)
+	echo x >> /sim/scans
+	[ ! -e /sim/then ] || . /sim/then
+	printf 'bssid / frequency / signal level / flags / ssid\n'
+	[ ! -e /sim/air ] || /bin/busybox-real cat /sim/air ;;
+esac
+''',
 }
+
+HOME_NET = '02:00:00:00:00:01\t2412\t-40\t[WPA2-PSK-CCMP][ESS]\thome net\n'
+NEIGHBOUR = '02:00:00:00:00:02\t2437\t-70\t[WPA2-PSK-CCMP][ESS]\tneighbour\n'
+# Run by the model's scan: from the third one on, that is once the slot has been left on trial.
+FROM_THE_THIRD_SCAN = '[ "$(/bin/busybox-real wc -l < /sim/scans)" -lt 3 ] || '
+END_OF_THE_HEALTH_CHECK = 'healthy; slot committed|to spend a try|daemon not staying up|stays on trial'
 
 # What is asked of a unit that is up. Each line says "name=ok" or "name=failed: <why>".
 PROBE = r'''t() {
@@ -276,10 +298,12 @@ class RootReadOnly(unittest.TestCase):
         with tarfile.open(tarball) as tf:
             tf.extractall(to, **({'filter': 'fully_trusted'} if hasattr(tarfile, 'fully_trusted_filter') else {}))
 
-    def start(self, probe='', runtime=False):
-        """One start of the unit, as after a restart: what it kept is in the store, userdata and MISC."""
+    def start(self, probe='', runtime=False, until=END_OF_THE_HEALTH_CHECK):
+        """One start of the unit, as after a restart: what it kept is in the store, userdata and MISC. It ends
+        once the log has a line that matches until."""
         self.put('probe', PROBE + (RUNTIME if runtime else '') + probe)
-        for name in ('log', 'probed', 'reboots'):
+        self.put('until', until)
+        for name in ('log', 'probed', 'reboots', 'scans'):
             self.put(name, '')
         fifo = os.open(os.path.join(self.sim, 'kmsg'), os.O_RDWR)
 
@@ -383,6 +407,73 @@ class RootReadOnly(unittest.TestCase):
         self.assertEqual(got['slot'], 'a')
         self.assertEqual(self.state('b'), 'bad')
         self.assertEqual(self.tries(), 'TECHO5-TRIES 0 healthy')
+
+    def installed_with_a_saved_network(self):
+        """A network saved on the unit, and a new release in slot b, not started yet."""
+        self.put('data/techo5-linux/wpa_supplicant.conf', 'ctrl_interface=/run/wpa\nnetwork={\n\tssid="home net"\n}\n')
+        self.assertEqual(self.start('t install "slotctl install /data/rootfs.tar.gz"\n')['install'], 'ok')
+        self.assertEqual(self.state('b'), 'trial 2')
+
+    def test_a_slot_on_trial_that_gets_onto_the_network_is_committed(self):
+        self.installed_with_a_saved_network()
+        self.put('wifi-up', '')
+        self.assertEqual(self.start()['slot'], 'b')
+        self.assertEqual(self.state('b'), 'good', self.log)
+        self.assertEqual(self.get('reboots'), '')
+
+    def test_a_slot_on_trial_that_gets_no_network_falls_back_and_stays_there(self):
+        self.installed_with_a_saved_network()
+        self.put('air', HOME_NET + NEIGHBOUR)
+        for left in (1, 0):
+            self.assertEqual(self.start()['slot'], 'b')
+            self.assertEqual(self.state('b'), 'trial %d' % left, self.log)
+            self.assertIn('slot b on trial got no network', self.log)
+            self.assertEqual(self.get('reboots'), 'reboot\n')
+        # The slot before has no network either now; it is good, and does not restart for that.
+        for _ in range(2):
+            self.assertEqual(self.start()['slot'], 'a')
+            self.assertEqual(self.state('b'), 'bad')
+            self.assertEqual(self.get('reboots'), '')
+            self.assertEqual(self.tries(), 'TECHO5-TRIES 0 healthy')
+
+    def test_with_the_router_off_the_slot_stays_on_trial_without_a_restart(self):
+        self.installed_with_a_saved_network()
+        self.put('air', NEIGHBOUR)
+        self.assertEqual(self.start()['slot'], 'b')
+        self.assertIn('slot b stays on trial', self.log)
+        self.assertEqual(self.state('b'), 'trial 1')
+        self.assertEqual(self.get('reboots'), '')
+        self.assertEqual(self.tries(), 'TECHO5-TRIES 0 healthy')
+
+    def test_the_slot_is_committed_once_the_router_is_back(self):
+        self.installed_with_a_saved_network()
+        self.put('air', NEIGHBOUR)
+        self.put('then', FROM_THE_THIRD_SCAN + ': > /sim/wifi-up\n')
+        self.start(until='slot b committed|to spend a try')
+        self.assertEqual(self.state('b'), 'good', self.log)
+        self.assertEqual(self.get('reboots'), '')
+
+    def test_a_router_back_that_the_slot_cannot_join_costs_a_try(self):
+        self.installed_with_a_saved_network()
+        self.put('air', NEIGHBOUR)
+        self.put('home', NEIGHBOUR + HOME_NET)
+        self.put('then', FROM_THE_THIRD_SCAN + '/bin/busybox-real cp /sim/home /sim/air\n')
+        self.start(until='slot b committed|to spend a try')
+        self.assertIn('slot b on trial does not get onto the network', self.log)
+        self.assertEqual(self.state('b'), 'trial 1')
+        self.assertEqual(self.get('reboots'), 'reboot\n')
+
+    def test_a_radio_that_hears_nothing_counts_against_the_slot(self):
+        self.installed_with_a_saved_network()
+        self.start()
+        self.assertIn('slot b on trial got no network', self.log)
+        self.assertEqual(self.get('reboots'), 'reboot\n')
+
+    def test_without_a_saved_network_the_slot_is_committed(self):
+        self.start('t install "slotctl install /data/rootfs.tar.gz"\n')
+        self.assertEqual(self.start()['slot'], 'b')
+        self.assertEqual(self.state('b'), 'good', self.log)
+        self.assertEqual(self.get('reboots'), '')
 
     def test_rollback_by_hand(self):
         self.start('t install "slotctl install /data/rootfs.tar.gz"\n')
