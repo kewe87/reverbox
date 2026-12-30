@@ -248,10 +248,24 @@ t5_boot_reason > /run/techo5/boot-reason
 # makes them readable, and a copy on userdata outlives the next boot; a power cut clears the RAM, so
 # this only catches a device that restarted itself.
 if [ -d /data/techo5-linux ] && { $BB mount -t pstore pstore /sys/fs/pstore 2>/dev/null || [ -d /sys/fs/pstore ]; }; then
+	# The console of an ordinary restart is not kept: no fault anywhere in it and the restart at its end.
+	# echod makes its crash reports of what is kept (lib/crashreport, which has the same rule).
+	# "ramoops" has "oops" in it and "DEBUG: " has "BUG: ", so those two are matched as words.
+	t5_clean_restart() {
+		case "${1##*/}" in console-*) ;; *) return 1 ;; esac
+		$BB tail -n 20 "$1" 2>/dev/null | $BB grep -q 'reboot: Restarting system' || return 1
+		! $BB grep -qE 'Unable to handle kernel|Internal error:|(^|[^A-Za-z])BUG: |kernel BUG at|hard LOCKUP|soft lockup|detected stall|Kernel panic|(^|[^A-Za-z])Oops[:#]' "$1" 2>/dev/null
+	}
+	# One time for all the records of this start: echod takes those of one time as one restart.
+	t5_stamp=$($BB date +%Y%m%d-%H%M%S)
 	for f in /sys/fs/pstore/*; do
 		[ -e "$f" ] || continue
+		if t5_clean_restart "$f"; then
+			$BB rm -f "$f"
+			continue
+		fi
 		$BB mkdir -p /data/techo5-linux/crash
-		$BB cp "$f" "/data/techo5-linux/crash/$($BB date +%Y%m%d-%H%M%S)-${f##*/}" 2>/dev/null &&
+		$BB cp "$f" "/data/techo5-linux/crash/$t5_stamp-${f##*/}" 2>/dev/null &&
 			say "kernel crash record kept: ${f##*/}" && $BB rm -f "$f"
 	done
 	# Linux 6.1 keeps its console log there too, so every restart leaves a copy. Only the newest five of

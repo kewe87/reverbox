@@ -495,6 +495,48 @@ class Image(unittest.TestCase):
             self.assertEqual(len(kept('-last_kmsg')), 7)
 
 
+CLEAN_CONSOLE = '''[    0.000000] ramoops: error in header
+[    0.000000] console [ramoops-1] enabled
+[    1.902000] mtk-wdt 10007000.watchdog: Watchdog enabled (timeout=31 sec, nowayout=0)
+[ 3601.120000] reboot: Restarting system
+
+ECC: No errors detected
+'''
+
+
+class CrashRecords(unittest.TestCase):
+    """What boot.sh keeps of pstore."""
+
+    def test_boot_drops_the_console_of_a_clean_restart(self):
+        boot = read(BOOT_SH)
+        start = boot.index('if [ -d /data/techo5-linux ] && { $BB mount -t pstore')
+        block = boot[start:boot.index('# The 3.18 kernels have no pstore')]
+        cases = {
+            'console-ramoops-0': (CLEAN_CONSOLE, False),
+            'console-ramoops-1': ('[ 5.0] Internal error: Oops: 17\n' + CLEAN_CONSOLE, True),
+            'console-ramoops-2': ('[ 5.0] BUG: scheduling while atomic\n' + CLEAN_CONSOLE, True),
+            'console-ramoops-3': ('[ 50.0] the last line before a reset\n\nECC: No errors detected\n', True),
+            'dmesg-ramoops-0': (CLEAN_CONSOLE, True),
+        }
+        with tempfile.TemporaryDirectory() as d:
+            data, pstore = os.path.join(d, 'data'), os.path.join(d, 'pstore')
+            os.makedirs(data)
+            os.mkdir(pstore)
+            for name, (body, _) in cases.items():
+                with open(os.path.join(pstore, name), 'w') as f:
+                    f.write(body)
+            script = ('BB=; say() { :; }; mount() { return 1; }\n' + block
+                      .replace('/data/techo5-linux', data.replace('\\', '/'))
+                      .replace('/sys/fs/pstore', pstore.replace('\\', '/')))
+            r = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stderr), (0, ''))
+            self.assertEqual(os.listdir(pstore), [])
+            left = os.listdir(os.path.join(data, 'crash'))
+            # Each as <date>-<time>-<name>, all of one start under one time.
+            self.assertEqual(sorted(n[16:] for n in left), sorted(n for n, (_, kept) in cases.items() if kept))
+            self.assertEqual(len({n[:15] for n in left}), 1)
+
+
 class ReleaseSource(unittest.TestCase):
     """The installers download from the project release.ps1 publishes to."""
 
