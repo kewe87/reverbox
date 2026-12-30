@@ -121,6 +121,13 @@ until $B grep -qE "$($B cat /sim/until)" /sim/log; do
 	[ $n -lt 600 ] || { echo "no end of the health check" >> /sim/probed; break; }
 	$B usleep 100000
 done
+# The health check says that it reboots before it does, and the model is gone once this script ends: where it
+# said so, this waits until the reboot is there. One that never comes is missed by the test after the wait.
+n=0
+while $B grep -q 'to spend a try' /sim/log && [ ! -s /sim/reboots ] && [ $n -lt 600 ]; do
+	n=$((n + 1))
+	$B usleep 100000
+done
 '''
 
 # The initramfs's root, then its init.
