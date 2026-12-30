@@ -18,9 +18,9 @@ S=/store/techo5
 
 exec > /dev/kmsg 2>&1
 
-# The slot has to be writable: it keeps state. After a run of watchdog resets one boot came up with it
-# read-only and no filesystem error recorded (errors_count 0); what did that is still open, so this
-# says what it must be rather than trusting it.
+# The slot has to be writable while it starts: this script writes to it. It is made read-only at the end
+# (t5_root_ro). After a run of watchdog resets one boot came up with it read-only and no filesystem error
+# recorded (errors_count 0); so this says what it must be rather than trusting it.
 $BB mount -o remount,rw / 2>/dev/null
 $BB chmod 755 / 2>/dev/null
 
@@ -532,6 +532,13 @@ else
 	say "no Wi-Fi firmware: no Wi-Fi"
 fi
 
+# --- The resolver's file is in RAM: the DHCP client's script (techo5-net, and the daemon's) writes it at every
+# lease, and / is read-only by then (t5_root_ro). mkrootfs.py links it too. There before any lease, so that
+# whoever writes it later, the services that are not root can read it.
+[ "$($BB readlink /etc/resolv.conf 2>/dev/null)" = /run/resolv.conf ] || $BB ln -sfn /run/resolv.conf /etc/resolv.conf
+[ -e /run/resolv.conf ] || : > /run/resolv.conf
+$BB chmod 644 /run/resolv.conf
+
 # --- The network: the one set with wifi-set, or the one Fire OS saved (usr/local/sbin/techo5-net).
 # T5_V6_EARLY: on a network with no IPv4 at all, stop waiting for a lease once it is plainly IPv6 only
 # (techo5#1063); this boot only logs the address. The rescue and wifi-set wait for IPv4 as before.
@@ -631,8 +638,35 @@ if $BB grep -q '^techo5-dns:' /etc/passwd; then
 	$BB grep -Eq "^inet:.*[:,]techo5-dns(,|\$)" /etc/group || $BB sed -i -E "/^inet:/{s/:\$/:techo5-dns/;t;s/\$/,techo5-dns/}" /etc/group
 fi
 
+# --- What techo5-bt and the daemon would make on first use, made while / is writable: where userdata is mounted
+# over (bluez, bluez-alsa) and the system bus's machine id.
+$BB mkdir -p /var/lib/bluetooth /var/lib/bluealsa /usr/var/lib/bluealsa /var/lib/dbus
+command -v dbus-uuidgen > /dev/null 2>&1 && dbus-uuidgen --ensure 2>/dev/null
+
 # --- Bluetooth, in the background: the daemon does not wait for it (usr/local/sbin/techo5-bt).
 /usr/local/sbin/techo5-bt > /dev/null 2>&1 &
+
+# --- The root filesystem read-only from here on, as on TECHO5's Shows: the start has written what it writes
+# there. What is written while the unit runs goes to RAM (/run, /tmp, /var/log, /var/tmp) or to userdata; the
+# store stays writable for updates. It is this mount that turns read-only, not the filesystem, which / and the
+# store share. The slot's tree is reachable through the store as well, so that path is made read-only too.
+# A start is never lost for this: without userdata, or where the kernel refuses, / stays writable and the log
+# says so.
+t5_root_ro() {
+	local n=0 d
+	$BB grep -q ' /data ' /proc/mounts || { say "userdata is not mounted; the root filesystem stays writable"; return 1; }
+	until $BB mount -o remount,bind,ro / 2>/dev/null; do
+		n=$((n + 1))
+		[ $n -lt 5 ] || { say "the root filesystem could not be made read-only; it stays writable"; return 1; }
+		$BB sleep 1
+	done
+	say "root filesystem read-only"
+	d=$S/slots/$SLOT
+	[ -n "$SLOT" ] && [ -d $d ] || return 0
+	{ $BB mount -o bind $d $d && $BB mount -o remount,bind,ro $d; } 2>/dev/null ||
+		say "slot $SLOT stays writable through the store"
+}
+t5_root_ro
 
 # --- Everything the daemon needs is there: let it start (techo5-run waits on this).
 $BB touch /run/techo5/ready

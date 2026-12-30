@@ -116,6 +116,28 @@ If you land in Fire OS, you don't need to reinstall:
 - Hold **+** as you plug it in.
 - Or run `adb reboot recovery`, if Fire OS has `adb` over USB.
 
+## Read-only root filesystem
+
+Once a slot has started, `/` is read-only, as on TECHO5's Shows. The start itself writes what it has to first: program
+links, the services' users, the system bus's machine id.
+
+| What is written while it runs | Where it goes |
+| --- | --- |
+| `/etc/resolv.conf` (a link to `/run/resolv.conf`), logs, temporary files, sockets | RAM |
+| SSH keys, Wi-Fi settings, Bluetooth pairings, time zone, add-on data, downloads | userdata (`/data`) |
+| Slot states, updates into the other slot, Rescue Mode's files | the store (`/store`), which stays writable |
+
+The running slot is read-only through the store too (`/store/techo5/slots/a` or `b`). Your own `rc.local` on userdata
+can't write to `/`.
+
+To change a file by hand until the next restart:
+
+```
+mount -o remount,bind,rw /
+```
+
+If the read-only mount fails, or userdata isn't mounted, the Echo starts anyway with `/` writable and says so in `dmesg`.
+
 ## Going back to TWRP or Fire OS
 
 Reverbox lives where TWRP was, and asks for it on every start. So holding **+** at power-on starts Reverbox, not TWRP.
