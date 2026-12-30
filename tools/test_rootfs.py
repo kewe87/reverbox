@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -505,7 +506,7 @@ ECC: No errors detected
 
 
 class CrashRecords(unittest.TestCase):
-    """What boot.sh keeps of pstore."""
+    """What boot.sh keeps of pstore, and how long techo5-logs keeps the daemon's log."""
 
     def test_boot_drops_the_console_of_a_clean_restart(self):
         boot = read(BOOT_SH)
@@ -535,6 +536,50 @@ class CrashRecords(unittest.TestCase):
             # Each as <date>-<time>-<name>, all of one start under one time.
             self.assertEqual(sorted(n[16:] for n in left), sorted(n for n, (_, kept) in cases.items() if kept))
             self.assertEqual(len({n[:15] for n in left}), 1)
+
+    def test_the_daemons_log_holds_a_week(self):
+        script = read(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-logs')
+        day = 86400
+        with tempfile.TemporaryDirectory() as d:
+            ntp = os.path.join(d, 'ntp-set')
+            log, other = os.path.join(d, 'echod.log'), os.path.join(d, 'net.log')
+
+            def write(path, text):
+                with open(path, 'w') as f:
+                    f.write(text)
+
+            def run(begun=None):
+                """One turn of the loop, with the logs begun this long ago."""
+                if begun is not None:
+                    for path in (log, other):
+                        write(path + '.since', '%d\n' % (int(time.time()) - begun))
+                s = (script.replace('BB=/bin/busybox.static', 'BB=')
+                     .replace('DIR=/data/techo5-linux', 'DIR=' + d.replace('\\', '/'))
+                     .replace('NTP=/run/techo5/ntp-set', 'NTP=' + ntp.replace('\\', '/'))
+                     .replace('$BB sleep 600', 'exit 0'))
+                r = subprocess.run(['sh', '-c', s], capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stderr), (0, ''))
+
+            write(log, 'one\n')
+            write(other, 'net\n')
+            run(begun=5 * day)  # the clock is not set
+            self.assertFalse(os.path.exists(log + '.1'))
+            write(ntp, '')
+            run(begun=3 * day)
+            self.assertFalse(os.path.exists(log + '.1'))
+            run(begun=4 * day)
+            self.assertEqual(read(log + '.1'), 'one\n')
+            self.assertIn('emptied', read(log))
+            self.assertLess(time.time() - int(read(log + '.since')), 60)
+            run(begun=8 * day)
+            self.assertFalse(os.path.exists(log + '.1'), 'a copy older than a week is kept')
+            self.assertFalse(os.path.exists(other + '.1'), 'only the daemon\'s log goes by age')
+            os.remove(log + '.since')
+            run()
+            self.assertTrue(os.path.exists(log + '.since'))
+            write(log, 'x' * 1048577)
+            run()
+            self.assertEqual(os.path.getsize(log + '.1'), 1048577)
 
 
 class ReleaseSource(unittest.TestCase):

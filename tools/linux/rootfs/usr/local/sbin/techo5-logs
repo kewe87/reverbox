@@ -5,16 +5,41 @@
 # Emptied rather than moved: the daemon and the network tools hold their logs open, and every one of
 # them was opened for appending (>>), so after the truncation their next write lands at the new end
 # instead of leaving a hole the size of the old file. At most ~2 MB per log, whatever the uptime.
+#
+# The daemon's log holds no more than a week: it is also copied and emptied three and a half days after
+# it was begun, which is kept in echod.log.since, and the copy goes where that is a week ago. Only once
+# the clock is set.
 BB=/bin/busybox.static
 DIR=/data/techo5-linux
+NTP=/run/techo5/ntp-set
 MAX=1048576
+TURN=302400
+KEEP=604800
 while true; do
+	now=
+	[ -e $NTP ] && now=$($BB date +%s)
 	for f in $DIR/*.log; do
 		[ -f "$f" ] || continue
 		size=$($BB stat -c %s "$f" 2>/dev/null || echo 0)
-		if [ "$size" -gt $MAX ]; then
+		age=0
+		if [ -n "$now" ] && [ "${f##*/}" = echod.log ]; then
+			since=$($BB cat "$f.since" 2>/dev/null)
+			case "$since" in '' | *[!0-9]*) since=0 ;; esac
+			# None yet, or one from a clock two days ahead of this one: begun now.
+			if [ "$since" -eq 0 ] || [ $((since - now)) -gt 172800 ]; then
+				since=$now
+				echo "$now" > "$f.since"
+			fi
+			age=$((now - since))
+		fi
+		if [ "$size" -gt $MAX ] || [ "$age" -ge $TURN ]; then
 			$BB cp -f "$f" "$f.1" && : > "$f"
 			echo "techo5-logs: $f was $size bytes; kept as $f.1 and emptied" >> "$f"
+			if [ -n "$now" ] && [ "${f##*/}" = echod.log ]; then
+				echo "$now" > "$f.since"
+				# The unit was off, or nothing ran this: what was copied is too old to keep.
+				[ "$age" -lt $KEEP ] || $BB rm -f "$f.1"
+			fi
 		fi
 	done
 	$BB sleep 600
