@@ -7,7 +7,8 @@
   A unit's daemon follows this repository's releases (TECHO5 echod internal/update/releases_dot.go).
 
   Built from a TECHO5 checkout of radar-fw (or main, or the commit -Techo5Commit names) with -tags dot:
-    reverbox-echod-arm                the daemon (also what a unit takes as a binary update)
+    reverbox-echod-arm                the daemon (also what a unit takes as a binary update; with
+                                      -tags dot,reverbox)
     reverbox-rootfs-<version>.tar.gz  the whole root filesystem for a slot (tools/linux/build-rootfs.py)
     reverbox-kernel-618.zImage-dtb    the Linux 6.18 kernel, based on LibreEcho's
                                       (tools/linux/build-kernel-61.sh --linux-618; GPL-2.0), what
@@ -186,7 +187,7 @@ Write-Host "== building reverbox-echod-arm $Version (TECHO5 $commit)"
 $env:GOOS = 'linux'; $env:GOARCH = 'arm'; $env:GOARM = '7'; $env:CGO_ENABLED = '0'
 try {
     Push-Location (Join-Path $Techo5 'echod')
-    & $Go build -tags dot -trimpath -ldflags $ldflags -o (Join-Path $out 'reverbox-echod-arm') ./cmd/echod
+    & $Go build -tags 'dot,reverbox' -trimpath -ldflags $ldflags -o (Join-Path $out 'reverbox-echod-arm') ./cmd/echod
     if ($LASTEXITCODE -ne 0) { throw 'daemon build failed' }
     Pop-Location
 } finally {

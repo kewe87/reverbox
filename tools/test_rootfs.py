@@ -621,6 +621,11 @@ class Release(unittest.TestCase):
         self.assertIn("(Join-Path $vwDir 'exec-flags.txt')", self.src)
         self.assertIn("& $Go build -trimpath -ldflags '-s -w' @execFlags -o $execBuilt ./cmd/vendorwake-exec", self.src)
 
+    def test_its_daemon_is_built_as_reverbox(self):
+        # Without the reverbox tag the daemon is TECHO5's build, not the one that was tried on a unit.
+        self.assertIn("& $Go build -tags 'dot,reverbox' -trimpath -ldflags $ldflags "
+                      "-o (Join-Path $out 'reverbox-echod-arm') ./cmd/echod", self.src)
+
     def test_its_daemon_is_told_which_techo5_it_is_made_from(self):
         self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.117'])
         flags = self.src[self.src.index('$ldflags = '):self.src.index('Write-Host "== building reverbox-echod-arm')]
