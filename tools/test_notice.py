@@ -52,6 +52,17 @@ class Notice(unittest.TestCase):
         name, _, source = self.bundled[-1]
         self.assertEqual(missing(self.notice.replace(source, ''), self.modules, self.bundled), [name])
 
+    def test_names_every_listed_package_with_its_version(self):
+        # The image has no package database: NOTICE says which versions it is made of. build-rootfs.py also
+        # holds the base's packages to this, which needs the inputs.
+        words = set(self.notice.split())
+        linux = os.path.join(HERE, 'linux')
+        listed = [line.strip()[:-len('.apk')] for name in ('rescue', 'bt', 'rootfs', 'hotspot')
+                  for line in read(linux, 'packages-%s.txt' % name).splitlines()
+                  if line.strip().endswith('.apk') and not line.lstrip().startswith('#')]
+        self.assertTrue(listed)
+        self.assertEqual([p for p in listed if p not in words], [])
+
     def test_every_module_has_its_license_file(self):
         for module, _, _ in self.modules:
             d = os.path.join(LICENSES, 'go', *module.split('/'))

@@ -1,6 +1,7 @@
 """Tests for the root filesystem's build (linux/mkrootfs.py, linux/build-rootfs.py), what goes in it
 and the release script, with no inputs fetched. Run: python3 -m unittest tools/test_rootfs.py"""
 import gzip
+import hashlib
 import importlib.util
 import io
 import os
@@ -102,6 +103,27 @@ class PackageDirs(unittest.TestCase):
                 self.assertIsNotNone(name, f)
                 self.assertNotIn(name, seen, '%s in packages-%s.txt and packages-%s.txt' % (name, lst, seen.get(name)))
                 seen[name] = lst
+
+    def test_the_checksum_list_covers_the_lists(self):
+        # Every listed package and busybox.static has a sum, and the list holds nothing else.
+        sums = build.read_checksums(os.path.join(HERE, 'linux', 'packages.sha256'))
+        want = {'busybox.static'}
+        for lst, _ in build.PACKAGE_DIRS:
+            want.update(build.apk_list(os.path.join(HERE, 'linux', 'packages-%s.txt' % lst)))
+        self.assertEqual(set(sums), want)
+        for name, value in sums.items():
+            self.assertRegex(value, r'^[0-9a-f]{64}$', name)
+
+    def test_a_file_the_checksum_list_does_not_name_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, 'a-1-r0.apk'), os.path.join(d, 'b-1-r0.apk')
+            for p in (a, b):
+                with open(p, 'wb') as f:
+                    f.write(b'x')
+            good = hashlib.sha256(b'x').hexdigest()
+            self.assertEqual(build.checksum_problem({'a-1-r0.apk': good, 'b-1-r0.apk': good}, [a, b]), '')
+            self.assertIn('b-1-r0.apk is not in the checksum list', build.checksum_problem({'a-1-r0.apk': good}, [a, b]))
+            self.assertIn('a-1-r0.apk is not the file', build.checksum_problem({'a-1-r0.apk': '0' * 64}, [a]))
 
     def test_the_hotspots_dnsmasq(self):
         # The sign-in hotspot's dnsmasq, which drops root for techo5-dns (uid 90), in inet (echod feature/portal).
@@ -375,6 +397,12 @@ class Image(unittest.TestCase):
                 self.assertIn(build.wpa_fixed.__globals__['WPA_FIXED_MARK'],
                               tf.extractfile(members['sbin/wpa_supplicant']).read())
                 self.assertEqual(members['sbin/wpa_supplicant'].mode, 0o755)
+                for rel, data in (('sbin/wpa_cli', b'wpa_cli'), ('sbin/wpa_passphrase', b'wpa_passphrase'),
+                                  ('usr/bin/shairport-sync', b'shairport-sync')):
+                    self.assertEqual(tf.extractfile(members[rel]).read(), data, rel)
+                    self.assertEqual(members[rel].mode, 0o755, rel)
+                # The package database would name the base's versions, not what was unpacked.
+                self.assertEqual([n for n, m in members.items() if n.startswith('lib/apk/db/') and not m.isdir()], [])
                 release = tf.extractfile(members['etc/techo5-release']).read().decode('utf-8')
                 self.assertTrue(release.startswith('reverbox v0.0.0-test ('), release)
                 # The boot images of installed units look for the old name; a person types the new one.
@@ -647,23 +675,34 @@ def dot_argv(d):
                 extra = (('etc/avahi/services/ssh.service', b'<service-group/>'),
                          ('etc/avahi/services/sftp-ssh.service', b'<service-group/>'))
             elif apk.startswith('wpa_supplicant-'):
-                extra = (('sbin/wpa_supplicant', b"Alpine's"),)
+                extra = (('sbin/wpa_supplicant', b"Alpine's"), ('sbin/wpa_cli', b"Alpine's"),
+                         ('sbin/wpa_passphrase', b"Alpine's"))
+            elif apk.startswith('alpine-release-'):
+                extra = (('lib/apk/db/installed', b'P:musl\nV:0-r0\n'),)
             make_targz(os.path.join(apkdir, apk), extra)
     with open(os.path.join(inputs, 'busybox.static'), 'wb') as f:
         f.write(b'busybox')
     files = {}
     for name in ('echod', 'wmtup', 'bluealsa', 'pryon_stream', 'vendorwake-exec', 'techo5-shairport-sync',
-                 'techo5-nqptp'):
+                 'techo5-nqptp', 'shairport-sync', 'wpa_cli', 'wpa_passphrase'):
         files[name] = os.path.join(d, name)
         with open(files[name], 'wb') as f:
             f.write(b'echod/cmd/internal/btbridge legacy-advertising' if name == 'echod' else name.encode())
     files['wpa_supplicant'] = os.path.join(d, 'wpa_supplicant')
     with open(files['wpa_supplicant'], 'wb') as f:
         f.write(b'our wpa_supplicant: ' + build.wpa_fixed.__globals__['WPA_FIXED_MARK'])
+    # The made-up files' own checksum list, as packages.sha256 is the real ones'.
+    sums = os.path.join(d, 'packages.sha256')
+    with open(sums, 'w') as out:
+        for path in [os.path.join(inputs, 'busybox.static')] + [os.path.join(inputs, sub, n)
+                     for _, sub in build.PACKAGE_DIRS for n in os.listdir(os.path.join(inputs, sub))]:
+            with open(path, 'rb') as f:
+                out.write('%s  %s\n' % (hashlib.sha256(f.read()).hexdigest(), os.path.basename(path)))
     return ['--daemon', files['echod'], '--inputs', inputs, '--wmtup', files['wmtup'], '--wpa-supplicant',
             files['wpa_supplicant'], '--bluealsa',
             files['bluealsa'], '--pryon-stream', files['pryon_stream'], '--vendorwake-exec', files['vendorwake-exec'],
-            '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp']]
+            '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp'],
+            '--shairport-classic', files['shairport-sync'], '--checksums', sums]
 
 
 def make_targz(path, files=()):

@@ -156,16 +156,29 @@ def built_sources(techo5):
     if ffv != script_value(sps, 'FF_VERSION'):
         raise Problem('build-ffmpeg.sh and build-shairport-sync.sh name different FFmpegs')
     bv = script_value(blue, 'PKGVER')
-    return [
-        ('ffmpeg-%s.tar.xz' % ffv, 'https://ffmpeg.org/releases/ffmpeg-%s.tar.xz' % ffv,
-         'sha256', script_value(ff, 'SHA256')),
-        ('shairport-sync-%s.tar.gz' % sv, 'https://github.com/mikebrady/shairport-sync/archive/refs/tags/%s.tar.gz' % sv,
-         'sha256', script_value(sps, 'SPS_SHA256')),
+    classic = os.path.join(HERE, 'build-shairport-classic.sh')
+
+    def ffmpeg(version, sha256):
+        return ('ffmpeg-%s.tar.xz' % version, 'https://ffmpeg.org/releases/ffmpeg-%s.tar.xz' % version, 'sha256', sha256)
+
+    def shairport(version, sha256):
+        return ('shairport-sync-%s.tar.gz' % version,
+                'https://github.com/mikebrady/shairport-sync/archive/refs/tags/%s.tar.gz' % version, 'sha256', sha256)
+
+    out = [
+        ffmpeg(ffv, script_value(ff, 'SHA256')),
+        shairport(sv, script_value(sps, 'SPS_SHA256')),
         ('nqptp-%s.tar.gz' % nq, 'https://github.com/mikebrady/nqptp/archive/refs/tags/%s.tar.gz' % nq,
          'sha256', script_value(sps, 'NQPTP_SHA256')),
         ('bluez-alsa-%s.tar.gz' % bv, script_value(blue, 'SRC_URL').replace('$PKGVER', bv),
          'sha512', script_value(blue, 'SRC_SHA512')),
     ]
+    # The classic receiver is built here: where its versions are not TECHO5's, their sources are carried too.
+    for source in (ffmpeg(script_value(classic, 'FF_VERSION'), script_value(classic, 'FF_SHA256')),
+                   shairport(script_value(classic, 'SPS_VERSION'), script_value(classic, 'SPS_SHA256'))):
+        if source not in out:
+            out.append(source)
+    return out
 
 
 def digest(data, algorithm):
@@ -266,12 +279,13 @@ with the patches in patches/ applied. Each source archive is the one the build s
 Their licenses are in licenses/ (bluez-alsa's, MIT, is in its archive).
 
 - techo5-shairport-sync (/usr/local/bin): Shairport Sync, the AirPlay 2 receiver. MIT; see
-  licenses/shairport-sync (its files name their own licenses). Built with FFmpeg's libraries. Changed by
-  patches/shairport-sync-stdout-delay.patch, then patches/shairport-sync-ssrc0-fallback.patch and then
-  patches/shairport-sync-ma-format.patch.
+  licenses/shairport-sync (its files name their own licenses). Built with FFmpeg's libraries. Changed by the
+  patches/shairport-sync-*.patch files, applied in the order its build script gives.
+- shairport-sync (/usr/bin): Shairport Sync, the classic AirPlay receiver, unchanged, built by
+  build-scripts/build-shairport-classic.sh with FFmpeg's libraries.
 - techo5-nqptp (/usr/local/bin): nqptp, the clock AirPlay 2 needs. GPL-2.0; see licenses/nqptp. Changed by
   patches/nqptp-run-as-user.patch (adds -u <user>), which is GPL-2.0 too.
-- FFmpeg's libraries in techo5-shairport-sync: built without its GPL or nonfree parts, so under the LGPL
+- FFmpeg's libraries in both receivers: built without its GPL or nonfree parts, so under the LGPL
   2.1 or later; see licenses/ffmpeg.
 - /usr/bin/bluealsa: bluez-alsa (MIT), with patches/bluealsa applied.
 
@@ -291,16 +305,20 @@ def build_archive(out, techo5, packages, cache, version):
     for name, url, algorithm, want in built_sources(techo5):
         members['sources/' + name] = download([url], cache, name, algorithm, want)
     linux = os.path.join(techo5, 'tools', 'linux')
-    for name in ('shairport-sync-stdout-delay.patch', 'shairport-sync-ssrc0-fallback.patch',
-                 'shairport-sync-ma-format.patch', 'nqptp-run-as-user.patch'):
-        members['patches/' + name] = text_of(os.path.join(linux, name))
+    # Which shairport-sync patches there are depends on the release TECHO5 builds (5.6 needed one more than 5.9).
+    patches = sorted(glob.glob(os.path.join(linux, 'shairport-sync-*.patch')))
+    if not patches:
+        raise Problem('no shairport-sync patches in %s' % linux)
+    for p in patches + [os.path.join(linux, 'nqptp-run-as-user.patch')]:
+        members['patches/' + os.path.basename(p)] = text_of(p)
     blue = sorted(glob.glob(os.path.join(HERE, 'bluealsa-patches', '*.patch')))
     if not blue:
         raise Problem('no patches in bluealsa-patches')
     for p in blue:
         members['patches/bluealsa/' + os.path.basename(p)] = text_of(p)
     for script in (os.path.join(linux, 'build-ffmpeg.sh'), os.path.join(linux, 'build-shairport-sync.sh'),
-                   os.path.join(HERE, 'build-bluealsa.sh')):
+                   os.path.join(HERE, 'build-bluealsa.sh'), os.path.join(HERE, 'build-shairport-classic.sh'),
+                   os.path.join(HERE, 'alpine-root.sh')):
         members['build-scripts/' + os.path.basename(script)] = text_of(script)
     for name in ('ffmpeg', 'shairport-sync', 'nqptp'):
         files = sorted(glob.glob(os.path.join(linux, 'licenses', name, '*')))

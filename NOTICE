@@ -84,18 +84,19 @@ Linux kernel, https://git.kernel.org (GPL-2.0)
       and says how to run it.
 
 Shairport Sync and nqptp
-  The root filesystem carries both, built by TECHO5's tools/linux scripts for 32-bit ARM, with their
-  license files in /usr/share/licenses and in tools/linux/licenses here:
-    - Shairport Sync 5.6.3, https://github.com/mikebrady/shairport-sync, the AirPlay 2 receiver, as
-      /usr/local/bin/techo5-shairport-sync. MIT, with parts under BSD and ISC licenses (its LICENSES
-      file). Copyright (c) 2014-2026 Mike Brady and the other authors it names. Changed by TECHO5's
-      tools/linux/shairport-sync-stdout-delay.patch (a delay() for its stdout output), MIT too,
-      tools/linux/shairport-sync-ssrc0-fallback.patch (iVolt1's, so Music Assistant's buffered stream plays)
-      and tools/linux/shairport-sync-ma-format.patch (upstream's own fix, development commit deb83848, for
-      Music Assistant's newer sender, which sends ALAC 44.1 kHz/16-bit as SSRC 0x12000000).
-      FFmpeg's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
-      linked in statically, with FFmpeg's license files in /usr/share/licenses/ffmpeg, and TECHO5's
-      tools/linux/build-shairport-sync.sh rebuilds or relinks it.
+  The root filesystem carries both, built for 32-bit ARM, with their license files in
+  /usr/share/licenses and in tools/linux/licenses here:
+    - Shairport Sync 5.9, https://github.com/mikebrady/shairport-sync, twice: the AirPlay 2 receiver, as
+      /usr/local/bin/techo5-shairport-sync, built by TECHO5's tools/linux/build-shairport-sync.sh, and the
+      classic AirPlay receiver, unchanged, as /usr/bin/shairport-sync, built by
+      tools/linux/build-shairport-classic.sh. MIT, with parts under BSD and ISC licenses (its LICENSES
+      file). Copyright (c) 2014-2026 Mike Brady and the other authors it names. The AirPlay 2 receiver is
+      changed by TECHO5's tools/linux/shairport-sync-stdout-delay.patch (a delay() for its stdout output),
+      MIT too, and tools/linux/shairport-sync-ssrc0-fallback.patch (iVolt1's, so Music Assistant's buffered
+      stream plays).
+      FFmpeg 8.1.4's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
+      linked into both statically, with FFmpeg's license files in /usr/share/licenses/ffmpeg, and the
+      build scripts above rebuild or relink them.
     - nqptp 1.2.9, https://github.com/mikebrady/nqptp, the clock AirPlay 2 needs, as
       /usr/local/bin/techo5-nqptp. GPL-2.0. Changed by TECHO5's tools/linux/nqptp-run-as-user.patch
       (adds -u <user>), which is GPL-2.0 too.
@@ -103,11 +104,12 @@ Shairport Sync and nqptp
   (reverbox-third-party-sources.tar.gz), made by tools/linux/reverbox-sources.py.
 
 wpa_supplicant, https://w1.fi/wpa_supplicant/ (BSD 3-Clause)
-  The root filesystem and Rescue Mode carry wpa_supplicant 2.11, built by tools/linux/build-wpa-supplicant.sh
-  in place of Alpine's: Alpine's build files and patches, and upstream's later updates
-  (tools/linux/wpa-patches, each naming its upstream commit and author).
+  The root filesystem carries wpa_supplicant 2.12.2 (wpa_supplicant, wpa_cli and wpa_passphrase), built by
+  tools/linux/build-wpa-supplicant.sh in place of Alpine's, with Alpine's build configuration and patches
+  (tools/linux/wpa-patches, each naming its author). A Rescue Mode image the installer builds from a release
+  takes that release's wpa_supplicant.
 
-  Copyright (c) 2002-2024, Jouni Malinen <j@w1.fi> and contributors
+  Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors
   All Rights Reserved.
 
   Redistribution and use in source and binary forms, with or without
@@ -416,8 +418,29 @@ Go modules
 
 Alpine Linux, https://alpinelinux.org
   The release root filesystems are assembled from Alpine 3.24 packages (armv7), unmodified except
-  bluealsa and wpa_supplicant; each package keeps its own license (several GPL, among them e2fsprogs and iptables), and
-  its source is published by Alpine. Reverbox's releases also carry it, in
+  bluealsa and wpa_supplicant, whose programs are built here; each package keeps its own license (several GPL,
+  among them e2fsprogs and iptables), and its source is published by Alpine. The image has no package
+  database; these are the packages, each as name-version (tools/linux/build-rootfs.py checks the list):
+
+    alpine-baselayout-3.7.2-r1 alpine-baselayout-data-3.7.2-r1 alpine-keys-2.6-r0 alpine-release-3.24.4-r0
+    alsa-lib-1.2.15.3-r0 apk-tools-3.0.15-r0 avahi-0.9_rc4-r0 avahi-libs-0.9_rc4-r0 bluez-5.86-r2
+    bluez-alsa-4.3.1-r0 bluez-btmgmt-5.86-r2 bluez-btmon-5.86-r2 bluez-libs-5.86-r2 busybox-1.37.0-r35
+    busybox-binsh-1.37.0-r35 ca-certificates-bundle-20261020-r0 dbus-1.16.6-r0 dbus-libs-1.16.6-r0
+    dnsmasq-2.92_p2-r0 dropbear-2026.95-r0 e2fsprogs-1.47.4-r0 e2fsprogs-libs-1.47.4-r0 eudev-libs-3.2.14-r6
+    fdk-aac-2.0.2-r4 glib-2.88.4-r1 iptables-1.8.13-r0 iptables-legacy-1.8.13-r0 json-c-0.18-r1 libapk-3.0.15-r0
+    libblkid-2.42.3-r1 libcap2-2.78-r0 libcom_err-1.47.4-r0 libconfig-1.8.2-r0 libcrypto3-3.5.10-r0
+    libdaemon-0.14-r6 libeconf-0.8.3-r0 libevent-2.1.13-r0 libexpat-2.11.0-r0 libffi-3.8.3-r0
+    libfreeaptx-0.2.2-r0 libgcc-15.2.0-r5 libgcrypt-1.12.2-r0 libgomp-15.2.0-r5 libgpg-error-1.61-r0
+    libintl-1.0-r0 libip4tc-1.8.13-r0 libip6tc-1.8.13-r0 libjpeg-turbo-3.1.3-r0 liblc3-1.0.4-r0
+    libldac-2.0.2.3-r1 libmnl-1.0.5-r2 libmount-2.42.3-r1 libncursesw-6.6_p20260516-r0 libnftnl-1.3.1-r0
+    libnl3-3.11.0-r0 libplist-2.7.0-r1 libsharpyuv-1.6.0-r0 libsodium-1.0.22-r0 libssl3-3.5.10-r0
+    libuuid-2.42.3-r1 libwebp-1.6.0-r0 libxtables-1.8.13-r0 mpg123-libs-1.33.5-r0 musl-1.2.6-r5
+    musl-utils-1.2.6-r5 ncurses-terminfo-base-6.6_p20260516-r0 opus-1.6.1-r0 pcre2-10.49-r0
+    pcsc-lite-libs-2.4.0-r4 popt-1.19-r4 readline-8.3.3-r1 sbc-2.1-r0 scanelf-1.3.9-r1 skalibs-libs-2.15.0.0-r0
+    soxr-0.1.3-r7 spandsp-0.0.6-r5 ssl_client-1.37.0-r35 tiff-4.7.2-r0 tzdata-2026f-r0 utmps-libs-0.1.3.3-r0
+    wpa_supplicant-2.11-r4 zlib-1.4-r0 zstd-libs-1.6.0-r1
+
+  Reverbox's releases also carry their source, in
   reverbox-third-party-sources.tar.gz, for every Alpine package under the GPL, LGPL, AGPL or MPL in the root
   filesystem and in the rescue packages: the package's build files and patches from Alpine's aports
   (https://gitlab.alpinelinux.org/alpine/aports) at the commit it was built from, and the source archives
