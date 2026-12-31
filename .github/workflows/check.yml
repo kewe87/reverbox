@@ -44,7 +44,10 @@ jobs:
         run: |
           sudo apt-get install -y -q busybox-static || { sudo apt-get update -q && sudo apt-get install -y -q busybox-static; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          python3 tools/test_root_ro.py
+          # The start the read-only test runs needs flock, which Ubuntu's busybox leaves out: it gets Alpine's,
+          # as the unit does.
+          python3 -c 'import importlib, sys; sys.path.insert(0, "tools"); f = importlib.import_module("fetch-inputs"); f.from_apk(f.get_apk("busybox-static-1.37.0-r35.apk", "/tmp/bb", arch="x86_64"), "bin/busybox.static", "/tmp/bb/busybox")'
+          T5_BUSYBOX=/tmp/bb/busybox python3 tools/test_root_ro.py
           python3 tools/rescue_tests.py --quick
 
   # Reverbox.cmd runs only on Windows: the job above skips its tests, and would stay green with it broken.
