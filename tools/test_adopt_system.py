@@ -1,6 +1,6 @@
 """Host tests for how the Echo Dot 2nd gen and Echo 2nd gen take Fire OS's files from the unit's own system
-partitions (techo5-dot#178): the shared root filesystem's boot.sh, the rescue's init and
-techo5-vendor-wake-adopt. The real script blocks run against made-up partitions, which are folders here; mount
+partitions (techo5-dot#178): the shared root filesystem's boot.sh and the rescue's init. The real script
+blocks run against made-up partitions, which are folders here; mount
 and umount are fakes that log. Nothing here mounts anything. Run: python3 tools/test_adopt_system.py"""
 import os
 import re
@@ -12,7 +12,6 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOT = os.path.join(HERE, 'linux', 'rootfs', 'etc', 'techo5', 'boot.sh')
 INIT = os.path.join(HERE, 'linux', 'init')
-WAKE = os.path.join(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-vendor-wake-adopt')
 RAM = 'WIFI_RAM_CODE_8163'
 FIRMWARE = (RAM, 'WMT_SOC.cfg', 'ROMv2_lm_patch_1_0_hdr.bin', 'ROMv2_lm_patch_1_1_hdr.bin')
 
@@ -306,46 +305,6 @@ class Rescue(Unit):
         s = read(INIT)
         self.assertIn('mknod -m 600 $SYSTEM_A b 179 $SYSTEM_A_DEV', s)
         self.assertIn('SYSTEM_A_DEV=13', s)
-
-
-class VendorWake(Unit):
-    def adopt(self):
-        s = read(WAKE)
-        self.write('exec', '#!/bin/sh\necho "exec $*"\n')
-        os.chmod(self.p('exec'), 0o755)
-        for old, new in (('BB=/bin/busybox.static', 'BB=' + self.p('bb')),
-                         ('S=/store/techo5', 'S=' + self.p('store/techo5')),
-                         ('/run/techo5', self.p('run/techo5')),
-                         ('[ -b "$dev" ] || continue', ':'),
-                         ('/usr/local/lib/techo5/vendorwake-exec', self.p('exec'))):
-            self.assertIn(old, s)
-            s = s.replace(old, new)
-        r = subprocess.run(['sh', '-c', s], capture_output=True, text=True, timeout=30,
-                           env=dict(os.environ, T=self.d))
-        self.assertFalse(os.path.exists(self.p('faults')))
-        self.assertFalse(os.path.lexists(self.p('run/techo5/vw-system')), 'left mounted')
-        return r
-
-    def test_system_a_when_system_b_has_no_engine(self):
-        self.flat(14)
-        self.fire_os(13)
-        r = self.adopt()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('--system %s/system ' % self.p('run/techo5/vw-system'), r.stdout)
-
-    def test_an_engine_that_is_a_link_out_is_passed_over(self):
-        self.write('live/libpryon.so')
-        self.partition(14, 'system/build.prop')
-        os.makedirs(self.p('parts/p14/system/lib'))
-        os.symlink(self.p('live/libpryon.so'), self.p('parts/p14/system/lib/libpryon.so'))
-        self.assertEqual(self.adopt().returncode, 6)
-        self.fire_os(13)
-        self.assertEqual(self.adopt().returncode, 0)
-
-    def test_the_two_refusals_keep_their_codes(self):
-        self.assertEqual(self.adopt().returncode, 5)
-        self.flat(14)
-        self.assertEqual(self.adopt().returncode, 6)
 
 
 if __name__ == '__main__':

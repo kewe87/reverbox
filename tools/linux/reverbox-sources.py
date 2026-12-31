@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The source archive a Reverbox release attaches: reverbox-third-party-sources.tar.gz.
 
-    python3 tools/linux/reverbox-sources.py --techo5 ../techo5 --inputs inputs --out build/reverbox-third-party-sources.tar.gz
-    python3 tools/linux/reverbox-sources.py --techo5 ../techo5 --inputs inputs --check build/reverbox-third-party-sources.tar.gz
+    python3 tools/linux/reverbox-sources.py --inputs inputs --out build/reverbox-third-party-sources.tar.gz
+    python3 tools/linux/reverbox-sources.py --inputs inputs --check build/reverbox-third-party-sources.tar.gz
 
 It holds the sources of the programs built from others' sources (FFmpeg, Shairport Sync, nqptp, with their
-versions and checksums read from TECHO5's build scripts, and bluez-alsa from build-bluealsa.sh), and, for
+versions and checksums read from the build scripts in tools/linux, and bluez-alsa from build-bluealsa.sh), and, for
 every Alpine package under the GPL, LGPL, AGPL or MPL in the Echo 2nd gen's root filesystem or the rescue
 packages, the package's directory in Alpine's aports at the commit it was built from, plus the source
 archives its APKBUILD names, checked against the sha512sums there.
@@ -186,7 +186,7 @@ def built_sources(techo5):
         ('bluez-alsa-%s.tar.gz' % bv, script_value(blue, 'SRC_URL').replace('$PKGVER', bv),
          'sha512', script_value(blue, 'SRC_SHA512')),
     ]
-    # The classic receiver is built here: where its versions are not TECHO5's, their sources are carried too.
+    # The classic receiver: where its versions are not the AirPlay 2 build's, their sources are carried too.
     for source in (ffmpeg(script_value(classic, 'FF_VERSION'), script_value(classic, 'FF_SHA256')),
                    shairport(script_value(classic, 'SPS_VERSION'), script_value(classic, 'SPS_SHA256'))):
         if source not in out:
@@ -334,7 +334,7 @@ def build_archive(out, techo5, packages, cache, version):
     for name, url, algorithm, want in built_sources(techo5):
         members['sources/' + name] = download([url], cache, name, algorithm, want)
     linux = os.path.join(techo5, 'tools', 'linux')
-    # Which shairport-sync patches there are depends on the release TECHO5 builds (5.6 needed one more than 5.9).
+    # Which shairport-sync patches there are depends on the release that is built (5.6 needed one more than 5.9).
     patches = sorted(glob.glob(os.path.join(linux, 'shairport-sync-*.patch')))
     if not patches:
         raise Problem('no shairport-sync patches in %s' % linux)
@@ -428,7 +428,6 @@ def check_archive(archive, packages, built):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--techo5', required=True, help='a TECHO5 checkout: its build scripts, patches and licenses')
     ap.add_argument('--inputs', default=os.environ.get('REVERBOX_INPUTS') or os.environ.get('TECHO5_INPUTS')
                     or os.path.join(REPO, 'inputs'),
                     help='the inputs the root filesystem is built from')
@@ -444,8 +443,8 @@ def main(argv=None):
         archive = a.check or a.out
         packages = image_packages(a.inputs, busybox_package(a.inputs, a.cache, a.busybox_apk))
         if not a.check:
-            build_archive(a.out, a.techo5, packages, a.cache, a.version)
-        n = check_archive(archive, packages, built_sources(a.techo5))
+            build_archive(a.out, REPO, packages, a.cache, a.version)
+        n = check_archive(archive, packages, built_sources(REPO))
     except Problem as e:
         sys.exit(str(e))
     print('%s: %d bytes, sources of %d copyleft Alpine packages' % (archive, os.path.getsize(archive), n))

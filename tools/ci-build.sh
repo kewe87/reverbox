@@ -4,13 +4,13 @@
 #
 #   tools/ci-build.sh kernel-key 61|618    # what a cached kernel is valid for
 #   tools/ci-build.sh kernel 61|618        # -> build/kernel-61 or build/kernel-618
-#   tools/ci-build.sh techo5 DIR           # DIR: a checkout of TECHO5 at $TECHO5_COMMIT
 #   tools/ci-build.sh package              # -> $CI_OUT (default build/dist), with SHA256SUMS
 #
-# package takes VERSION, TECHO5 (the checkout), TECHO5_COMMIT and TECHO5_BASE (tools/release.env), both
-# kernels from the folders above, Go and pwsh on PATH, and SOURCE_DATE_EPOCH for the times in the files
-# (default: the commit's). CI_WORK (default build/ci) holds downloads and inputs; NDK names an
-# android-ndk-r28c already there.
+# package builds the voice software of this repository (echod/) and takes VERSION and TECHO5_BASE
+# (tools/release.env), both kernels from the folders above, Go and pwsh on PATH, and SOURCE_DATE_EPOCH for
+# the times in the files (default: the commit's). CI_WORK (default build/ci) holds downloads and inputs.
+# The programs built from others' sources need what tools/linux/alpine-root.sh and
+# build-shairport-sync.sh name (qemu-user with binfmt, user namespaces, autotools, xxd, plistutil).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
@@ -27,14 +27,22 @@ ARM_TC_SHA256=560267bdecf966b7a48467d0af6c81a85b906ef7b0a9b9dd91f506184b940281
 K61_SOURCE_URL=https://github.com/kewe87/reverbox/releases/download/v2026.12.3/reverbox-kernel-61-source.tar.xz
 K61_SOURCE_SHA256=809a2cd49ab09fd244ca0bc47fbc199e1d570be4bad75d77a426acc459f3b7e4
 K61_SHA256=b7c424d768438c527b20f3982f71d45d901accf06355fa8f3f3830aedb8930e9
-NDK_NAME=android-ndk-r28c
-NDK_SHA1=a7b54a5de87fecd125a17d54f73c446199e72a64 # dl.google.com/android/repository/repository2-3.xml
-# bluez-alsa, Shairport Sync and nqptp as the official TECHO5 Dot release carries them.
+# The cross compiler of the AirPlay 2 receiver and nqptp (tools/linux/build-shairport-sync.sh).
+ZIG=zig-x86_64-linux-0.17.1
+ZIG_URL=https://ziglang.org/download/0.17.1/$ZIG.tar.xz
+ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+# bluez-alsa as the official TECHO5 Dot release carries it.
 DOT_RELEASE=dot-v1.0.115
 DOT_ROOTFS=techo5-dot-rootfs-v1.0.115.tar.gz
 DOT_ROOTFS_SHA256=a61edfb4e50a26d4853b0d7df404234c9ad2b28858aa68a82a363741f18f0b75
 
 die() { echo "ci-build.sh: $*" >&2; exit 1; }
+
+# The voice software is part of this repository: without it nothing is built, and nothing is fetched instead.
+voice_software() {
+	[ -f "$ROOT/echod/go.mod" ] && [ -f "$ROOT/echod/cmd/echod/main.go" ] ||
+		die "no voice software in $ROOT/echod: this repository carries it, so check out a complete copy (nothing is fetched in its place)"
+}
 
 # fetch URL FILE sha1|sha256 SUM
 fetch() {
@@ -99,53 +107,48 @@ kernel() {
 		die "the 6.1 kernel built from its published source is not the released one"
 }
 
-techo5() {
-	[ -n "${TECHO5_COMMIT:-}" ] || die "TECHO5_COMMIT is not set"
-	git init -q "$1"
-	git -C "$1" fetch -q --depth 1 https://github.com/kewe87/techo5 "$TECHO5_COMMIT"
-	git -C "$1" checkout -q --detach FETCH_HEAD
-	[ "$(git -C "$1" rev-parse HEAD)" = "$TECHO5_COMMIT" ] || die "$1 is not at $TECHO5_COMMIT"
-}
-
 package() {
 	local v
-	for v in VERSION TECHO5 TECHO5_COMMIT TECHO5_BASE; do
+	voice_software
+	for v in VERSION TECHO5_BASE; do
 		[ -n "${!v:-}" ] || die "$v is not set"
 	done
 	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
-	local out=${CI_OUT:-$ROOT/build/dist} inputs=$CI_WORK/inputs ndk=${NDK:-$CI_WORK/$NDK_NAME} k
+	local out=${CI_OUT:-$ROOT/build/dist} inputs=$CI_WORK/inputs k
 	for k in 61 618; do
 		[ -f "$ROOT/build/kernel-$k/reverbox-kernel-$k.zImage-dtb" ] || die "no kernel in build/kernel-$k"
 	done
 
-	if [ ! -f "$ndk/source.properties" ]; then
-		fetch "https://dl.google.com/android/repository/$NDK_NAME-linux.zip" "$CI_WORK/dl/ndk.zip" sha1 "$NDK_SHA1"
-		unzip -q "$CI_WORK/dl/ndk.zip" -d "$CI_WORK"
-		rm "$CI_WORK/dl/ndk.zip"
-	fi
+	python3 "$HERE/fetch-inputs.py" --device dot --dot "$ROOT" --out "$inputs"
+	# For the builds below that compile against Alpine's libraries.
+	export REVERBOX_INPUTS="$inputs" TECHO5_INPUTS="$inputs" APK="$inputs/apk.static"
 
-	python3 "$TECHO5/tools/fetch-inputs.py" --device dot --dot "$ROOT" --out "$inputs"
-
-	# The programs the release takes ready-built.
+	# The one program the release takes ready-built.
 	fetch "https://github.com/HuskerMinion/techo5-dot/releases/download/$DOT_RELEASE/$DOT_ROOTFS" \
 		"$CI_WORK/dl/$DOT_ROOTFS" sha256 "$DOT_ROOTFS_SHA256"
 	mkdir -p "$CI_WORK/prebuilt" "$ROOT/bin" "$ROOT/build/bluealsa"
-	tar -xzf "$CI_WORK/dl/$DOT_ROOTFS" -C "$CI_WORK/prebuilt" \
-		usr/bin/bluealsa usr/local/bin/techo5-shairport-sync usr/local/bin/techo5-nqptp
+	tar -xzf "$CI_WORK/dl/$DOT_ROOTFS" -C "$CI_WORK/prebuilt" usr/bin/bluealsa
 	install -m 755 "$CI_WORK/prebuilt/usr/bin/bluealsa" "$ROOT/build/bluealsa/bluealsa"
-	install -m 755 "$CI_WORK/prebuilt/usr/local/bin/techo5-shairport-sync" "$ROOT/bin/techo5-shairport-sync"
-	install -m 755 "$CI_WORK/prebuilt/usr/local/bin/techo5-nqptp" "$ROOT/bin/techo5-nqptp"
 
+	# AirPlay 2's receiver and its clock, the classic receiver and wpa_supplicant, each from its project's
+	# release.
+	fetch "$ZIG_URL" "$CI_WORK/dl/$ZIG.tar.xz" sha256 "$ZIG_SHA256"
+	[ -d "$CI_WORK/$ZIG" ] || tar -xJf "$CI_WORK/dl/$ZIG.tar.xz" -C "$CI_WORK"
+	PATH="$CI_WORK/$ZIG:$PATH" WORK="$CI_WORK/shairport-sync" \
+		bash "$HERE/linux/build-shairport-sync.sh" -o "$CI_WORK/airplay2"
+	install -m 755 "$CI_WORK/airplay2/techo5-shairport-sync-arm" "$ROOT/bin/techo5-shairport-sync"
+	install -m 755 "$CI_WORK/airplay2/techo5-nqptp-arm" "$ROOT/bin/techo5-nqptp"
+	WORK="$CI_WORK/shairport-classic" bash "$HERE/linux/build-shairport-classic.sh" -o "$ROOT/build/shairport-classic"
 	WORK="$CI_WORK/wpa" bash "$HERE/linux/build-wpa-supplicant.sh" -o "$ROOT/build/wpa_supplicant-radar"
 
 	local third=$ROOT/build/reverbox-third-party-sources.tar.gz
-	python3 "$HERE/linux/reverbox-sources.py" --techo5 "$TECHO5" --inputs "$inputs" --version "$VERSION" \
+	python3 "$HERE/linux/reverbox-sources.py" --inputs "$inputs" --version "$VERSION" \
 		--cache "$CI_WORK/sources-cache" --out "$third"
 
 	local release=$ROOT/bin/release/$VERSION k61=$ROOT/build/kernel-61 k618=$ROOT/build/kernel-618
 	rm -rf "$release"
 	pwsh -NoProfile -NonInteractive -File "$HERE/release.ps1" -Unsigned -Version "$VERSION" -Notes 'unsigned build' \
-		-Techo5 "$TECHO5" -Techo5Commit "$TECHO5_COMMIT" -Techo5Base "$TECHO5_BASE" -Inputs "$inputs" -Ndk "$ndk" \
+		-Techo5Base "$TECHO5_BASE" -Inputs "$inputs" \
 		-KernelRadar61 "$k61/reverbox-kernel-61.zImage-dtb" -KernelRadar61Source "$k61/reverbox-kernel-61-source.tar.xz" \
 		-KernelRadar61Sha256 "$K61_SHA256" \
 		-KernelRadar618 "$k618/reverbox-kernel-618.zImage-dtb" \
@@ -171,7 +174,6 @@ command=${1:-}
 case "$command" in
 kernel-key) kernel_key "${1:-}" ;;
 kernel) kernel "${1:-}" ;;
-techo5) techo5 "${1:?usage: ci-build.sh techo5 DIR}" ;;
 package) package ;;
-*) die "usage: ci-build.sh kernel-key|kernel 61|618, techo5 DIR, or package" ;;
+*) die "usage: ci-build.sh kernel-key|kernel 61|618, or package" ;;
 esac

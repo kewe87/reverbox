@@ -505,7 +505,6 @@ if [ ! -e $FW/WIFI_RAM_CODE_8163 ]; then
 fi
 adopt_system_etc audio_device.xml
 adopt_system_etc VolumeCurves.xml
-adopt_vendor_wake
 if [ -e $FW/WIFI_RAM_CODE_8163 ]; then
 	[ -L /etc/firmware ] || $BB rm -rf /etc/firmware
 	$BB ln -sfn $FW /etc/firmware

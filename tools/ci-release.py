@@ -3,7 +3,7 @@
 comparison of two builds.
 
     python3 tools/ci-release.py compare DIR OTHER       # OTHER: a folder, or a release tag such as v2026.12.3
-    python3 tools/ci-release.py settings                # version and TECHO5 commit from tools/release.env
+    python3 tools/ci-release.py settings                # version and TECHO5 base from tools/release.env
     python3 tools/ci-release.py gate --tag TAG          # may this tag be released?
     python3 tools/ci-release.py rehearse --dir DIR --mkmanifest BIN      # sign with a throwaway key, publish nothing
     python3 tools/ci-release.py sign|verify|publish ... # the release workflow's last job
@@ -120,15 +120,12 @@ def check_sums(folder, names):
 
 # ------------------------------------------------------------------------------------------ settings
 
-def settings(env_file, version='', commit=''):
+def settings(env_file, version=''):
     """tools/release.env, with what a run of the build was given in place of it."""
     values = dict(re.findall(r'^([A-Z0-9_]+)=(\S+)$', read_text(env_file), re.M))
     if version:
         values['VERSION'] = version
-    if commit:
-        values['TECHO5_COMMIT'] = commit
-    for key, pattern in (('VERSION', VERSION), ('TECHO5_COMMIT', re.compile(r'[0-9a-f]{40}')),
-                         ('TECHO5_BASE', re.compile(r'v\d+\.\d+\.\d+(\.\d+)?'))):
+    for key, pattern in (('VERSION', VERSION), ('TECHO5_BASE', re.compile(r'v\d+\.\d+\.\d+(\.\d+)?'))):
         if not pattern.fullmatch(values.get(key, '')):
             raise Problem('%s is %r in %s or in the run\'s inputs' % (key, values.get(key, ''), env_file))
     return values
@@ -495,8 +492,7 @@ def main(argv=None):
         if a.command == 'gate':
             values = gate(ROOT, a.tag)
         else:
-            values = settings(os.path.join(HERE, 'release.env'), os.environ.get('INPUT_VERSION', ''),
-                              os.environ.get('INPUT_TECHO5_COMMIT', ''))
+            values = settings(os.path.join(HERE, 'release.env'), os.environ.get('INPUT_VERSION', ''))
         lines = ''.join('%s=%s\n' % (k.lower(), v) for k, v in values.items())
         print(lines, end='')
         if os.environ.get('GITHUB_OUTPUT'):

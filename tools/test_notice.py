@@ -3,9 +3,8 @@ go into the image. Run: python3 tools/test_notice.py
 
 licenses/DEPENDENCIES.tsv lists the Go modules (path, version, license), licenses/BUNDLED.tsv the code and
 files copied into the programs or the image (path or names, license, source). Bring both up to date with the
-daemon: in TECHO5's echod, GOOS=linux GOARCH=arm GOARM=7 go list -tags dot,reverbox -deps ./cmd/echod and
--tags dot -deps ./cmd/vendorwake-exec ./cmd/techo5-rescue (and GOOS=js GOARCH=wasm for
-./cmd/vendorwake-wasm)."""
+daemon: in echod/, GOOS=linux GOARCH=arm GOARM=7 go list -tags dot,reverbox -deps ./cmd/echod and
+-tags dot -deps ./cmd/techo5-rescue."""
 import importlib.util
 import os
 import re

@@ -99,19 +99,12 @@ class Pinned(unittest.TestCase):
         self.assertEqual(set(lib.RELEASE_KEYS), {OURS})
 
     def test_ours_is_the_daemons(self):
-        # Read from a TECHO5 checkout whose daemon follows this project (release.ps1 builds from one):
-        # $TECHO5, else ../techo5 beside this repository.
-        update = os.path.join(os.environ.get('TECHO5') or os.path.join(HERE, '..', '..', 'techo5'),
-                              'echod', 'internal', 'update')
-        try:
-            with open(os.path.join(update, 'releases_dot.go'), encoding='utf-8') as f:
-                follows = f.read()
-            with open(os.path.join(update, 'trust.go'), encoding='utf-8') as f:
-                trust = f.read()
-        except OSError:
-            self.skipTest('no TECHO5 checkout: set TECHO5')
-        if 'github.com/%s/releases' % OURS not in follows:
-            self.skipTest('the TECHO5 checkout follows another project: set TECHO5 to one that follows ' + OURS)
+        # The voice software of this repository, which a release is built from.
+        update = os.path.join(HERE, '..', 'echod', 'internal', 'update')
+        with open(os.path.join(update, 'releases_dot.go'), encoding='utf-8') as f:
+            self.assertIn('github.com/%s/releases' % OURS, f.read())
+        with open(os.path.join(update, 'trust.go'), encoding='utf-8') as f:
+            trust = f.read()
         self.assertEqual(lib.RELEASE_KEYS[OURS], re.search(r'^var releaseKey = "([^"]+)"', trust, re.M).group(1))
 
 

@@ -28,7 +28,6 @@ mkrootfs = load('mkrootfs', os.path.join(HERE, 'linux', 'mkrootfs.py'))
 build = load('build_rootfs', os.path.join(HERE, 'linux', 'build-rootfs.py'))
 
 BOOT_SH = os.path.join(HERE, 'linux', 'rootfs', 'etc', 'techo5', 'boot.sh')
-ADOPT = os.path.join(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-vendor-wake-adopt')
 FIREWALL = os.path.join(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-firewall')
 
 
@@ -263,118 +262,6 @@ class Image(unittest.TestCase):
             self.assertEqual(r2.returncode, 0)
             self.assertTrue(os.path.exists(calls), 'prefix neighbor in /proc/mounts must not block fsck')
 
-    def test_vendor_wake_adopt_script(self):
-        with open(ADOPT, 'rb') as f:
-            raw = f.read()
-        self.assertTrue(raw.startswith(b'#!/bin/sh\n'))
-        self.assertNotIn(b'\r\n', raw)
-        r = subprocess.run(['sh', '-n', ADOPT], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        text = raw.decode('utf-8')
-        for marker in (
-            'SYSTEMS="14 13"',
-            'mount -t ext4 -o ro,noatime',
-            'LOCK=/run/techo5/vw-adopt.lock',
-            'MNT=/run/techo5/vw-system',
-            'vendor-wake.on',
-            'libpryon.so',
-            'no Fire OS system on this unit',
-            "no Amazon wake engine in this unit's Fire OS",
-            'timeout -s KILL 120 /usr/local/lib/techo5/vendorwake-exec adopt',
-            'flock -n 9',
-            'chmod go-w',
-            "trap 'cleanup' EXIT",
-        ):
-            self.assertIn(marker, text)
-
-    def test_vendor_wake_adopt_arg_and_locale_validation(self):
-        bad_argvs = (
-            ['--unknown'],
-            ['extra'],
-            ['--locales'],
-            ['--locales', ''],
-            ['--locales='],
-            ['--locales', 'en-US', 'extra'],
-            ['--locales', 'en-US', '--locales', 'en-GB'],
-            ['--locales', '../etc'],
-            ['--locales', 'en_US'],
-            ['--locales', 'en-1'],
-            ['--locales', 'en-123456789'],
-            ['--locales', '12-US'],
-            ['--locales', 'e'],
-            ['--locales', 'engl'],
-            ['--locales', 'en-US,'],
-            ['--locales', ',en-US'],
-            ['--locales', 'en-US,,en-GB'],
-            ['--locales', 'en--US'],
-            ['--locales', 'en-'],
-            ['--locales', '-en'],
-            ['--locales', 'en-US\nfoo'],
-        )
-        good_locales = ('en', 'en-US', 'en-US,en-GB', 'fil-PH,es-419,zh-Hans-CN', 'de-DE-1996')
-        for argv in bad_argvs:
-            r = subprocess.run(['sh', ADOPT] + argv, capture_output=True, text=True)
-            self.assertEqual(r.returncode, 2, '%r -> rc=%d stderr=%r' % (argv, r.returncode, r.stderr))
-        m = re.search(r'(?ms)^valid_locales\(\) \{\n.*?\n\}', read(ADOPT))
-        self.assertIsNotNone(m)
-        fn = m.group(0)
-        for loc in good_locales:
-            r = subprocess.run(['sh', '-c', 'LC_ALL=C\n' + fn + '\nvalid_locales "$1"', 'sh', loc],
-                               capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, 'valid locale %r failed' % loc)
-        if hasattr(os, 'geteuid') and os.geteuid() != 0:
-            r = subprocess.run(['sh', ADOPT, '--locales', 'en-US,en-GB'], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 2)
-            self.assertIn('must run as root', r.stderr)
-
-    def test_vendorwake_reader_data(self):
-        """The setup page's reader goes in from beside pryon_stream when built, and is left out when not."""
-        with tempfile.TemporaryDirectory() as d:
-            ps = os.path.join(d, 'pryon_stream')
-            open(ps, 'wb').close()
-            self.assertEqual(build.vendorwake_reader_data(ps), [])
-            for n in build.VENDORWAKE_READER:
-                open(os.path.join(d, n), 'wb').close()
-            self.assertEqual(build.vendorwake_reader_data(ps), [
-                '--data', os.path.join(d, 'vendorwake.wasm.gz') + '=/usr/local/lib/techo5/vendorwake.wasm.gz',
-                '--data', os.path.join(d, 'wasm_exec.js') + '=/usr/local/lib/techo5/wasm_exec.js'])
-
-    def test_vendor_wake_helpers_go_in_image(self):
-        import sys
-        with tempfile.TemporaryDirectory() as d:
-            ps = os.path.join(d, 'pryon_stream')
-            ve = os.path.join(d, 'vendorwake-exec')
-            with open(ps, 'wb') as f:
-                f.write(b'\x7fELFps')
-            with open(ve, 'wb') as f:
-                f.write(b'\x7fELFve')
-            self.assertEqual(
-                build.vendorwake_adds(ps, ve),
-                ['--add', ps + '=/usr/local/lib/techo5/pryon_stream',
-                 '--add', ve + '=/usr/local/lib/techo5/vendorwake-exec'],
-            )
-            with self.assertRaises(SystemExit) as e:
-                build.vendorwake_adds(os.path.join(d, 'missing'), ve)
-            self.assertIn('NDK', str(e.exception.code))
-
-            if sys.platform.startswith('linux'):
-                saved_repo = build.REPO
-                build.REPO = os.path.join(d, 'here')
-                self.addCleanup(setattr, build, 'REPO', saved_repo)
-                t5 = os.path.join(d, 'techo5')
-                vw = os.path.join(t5, 'tools', 'vendorwake')
-                os.makedirs(vw)
-                with open(os.path.join(vw, 'build.sh'), 'w', encoding='utf-8') as f:
-                    f.write('#!/usr/bin/env bash\necho "error: NDK clang not found" >&2\nexit 1\n')
-                with self.assertRaises(SystemExit) as e:
-                    build.resolve_vendorwake(techo5=t5)
-                self.assertIn('NDK', str(e.exception.code))
-
-        rsrc = read(HERE, 'release.ps1')
-        self.assertIn('pryon_stream', rsrc)
-        self.assertIn('vendorwake-exec', rsrc)
-        self.assertIn('techo5-vendor-wake-adopt', rsrc)
-
     def test_the_built_image(self):
         """The whole build over made-up inputs: what goes in, with its mode, and the licenses."""
         import tarfile
@@ -383,8 +270,7 @@ class Image(unittest.TestCase):
             build.main(dot_argv(d) + ['--release', 'v0.0.0-test', '--out', out])
             with tarfile.open(out, 'r:gz') as tf:
                 members = {m.name.rstrip('/'): m for m in tf.getmembers()}
-                for rel in ('usr/local/lib/techo5/pryon_stream', 'usr/local/lib/techo5/vendorwake-exec',
-                            'usr/local/sbin/techo5-vendor-wake-adopt', 'usr/local/bin/techo5-shairport-sync',
+                for rel in ('usr/local/bin/techo5-shairport-sync',
                             'usr/local/bin/techo5-nqptp', 'usr/share/licenses/reverbox/NOTICE',
                             'usr/share/techo5/models/hey_echo.tflite', 'etc/techo5/boot.sh'):
                     self.assertIn(rel, members)
@@ -392,8 +278,10 @@ class Image(unittest.TestCase):
                     self.assertEqual(members[rel].mode & 0o022, 0, rel)
                 for lic in ('shairport-sync', 'ffmpeg', 'nqptp'):
                     self.assertTrue([n for n in members if n.startswith('usr/share/licenses/%s/' % lic)], lic)
-                with open(ADOPT, 'rb') as f:
-                    self.assertEqual(tf.extractfile(members['usr/local/sbin/techo5-vendor-wake-adopt']).read(), f.read())
+                # Amazon's wake word is left out, and with it its helpers, and boot.sh no longer asks for them.
+                self.assertEqual([n for n in members if re.search(r'pryon|vendor-?wake|wasm_exec', n)], [])
+                boot = tf.extractfile(members['etc/techo5/boot.sh']).read().decode('utf-8')
+                self.assertNotRegex(boot, r'(?m)^\s*adopt_vendor_wake\s*$')
                 # Ours, not the package's.
                 self.assertIn(build.wpa_fixed.__globals__['WPA_FIXED_MARK'],
                               tf.extractfile(members['sbin/wpa_supplicant']).read())
@@ -617,9 +505,11 @@ class Release(unittest.TestCase):
                       self.src)
         self.assertIn('$program.Contains("https://github.com/$repo/releases")', self.src)
 
-    def test_the_vendor_wake_reader_is_built_for_size(self):
-        self.assertIn("(Join-Path $vwDir 'exec-flags.txt')", self.src)
-        self.assertIn("& $Go build -trimpath -ldflags '-s -w' @execFlags -o $execBuilt ./cmd/vendorwake-exec", self.src)
+    def test_it_builds_the_voice_software_of_this_repository(self):
+        self.assertIn("$echod = Join-Path $root 'echod'", self.src)
+        self.assertNotRegex(self.src, r'(?i)-Techo5\b|\$env:TECHO5\b|\$Techo5Commit|kewe87/techo5')
+        # Nothing of Amazon's wake word is built any more.
+        self.assertNotRegex(self.src, r'(?i)pryon|vendor-?wake|\$Ndk\b')
 
     def test_its_daemon_is_built_as_reverbox(self):
         # Without the reverbox tag the daemon is TECHO5's build, not the one that was tried on a unit.
@@ -627,7 +517,9 @@ class Release(unittest.TestCase):
                       "-o (Join-Path $out 'reverbox-echod-arm') ./cmd/echod", self.src)
 
     def test_its_daemon_is_told_which_techo5_it_is_made_from(self):
-        self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.117'])
+        self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.6.91'])
+        # The same one tools/release.env gives the workflows.
+        self.assertIn('\nTECHO5_BASE=v1.6.91\n', read(HERE, 'release.env').replace('\r', ''))
         flags = self.src[self.src.index('$ldflags = '):self.src.index('Write-Host "== building reverbox-echod-arm')]
         self.assertIn("$ldflags += \" -X '$pkg.TECHO5Base=$Techo5Base' $product\"", flags)
         # What a person reads names the product: the daemon and the rescue program are both told it.
@@ -775,8 +667,8 @@ def dot_argv(d):
     with open(os.path.join(inputs, 'busybox.static'), 'wb') as f:
         f.write(b'busybox')
     files = {}
-    for name in ('echod', 'wmtup', 'bluealsa', 'pryon_stream', 'vendorwake-exec', 'techo5-shairport-sync',
-                 'techo5-nqptp', 'shairport-sync', 'wpa_cli', 'wpa_passphrase'):
+    for name in ('echod', 'wmtup', 'bluealsa', 'techo5-shairport-sync', 'techo5-nqptp', 'shairport-sync',
+                 'wpa_cli', 'wpa_passphrase'):
         files[name] = os.path.join(d, name)
         with open(files[name], 'wb') as f:
             f.write(b'echod/cmd/internal/btbridge legacy-advertising' if name == 'echod' else name.encode())
@@ -792,8 +684,7 @@ def dot_argv(d):
                 out.write('%s  %s\n' % (hashlib.sha256(f.read()).hexdigest(), os.path.basename(path)))
     return ['--daemon', files['echod'], '--inputs', inputs, '--wmtup', files['wmtup'], '--wpa-supplicant',
             files['wpa_supplicant'], '--bluealsa',
-            files['bluealsa'], '--pryon-stream', files['pryon_stream'], '--vendorwake-exec', files['vendorwake-exec'],
-            '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp'],
+            files['bluealsa'], '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp'],
             '--shairport-classic', files['shairport-sync'], '--checksums', sums]
 
 

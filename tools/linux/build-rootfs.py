@@ -8,10 +8,10 @@ no Home Assistant identity, so it can be published. The boot image is not in it:
 per unit. Inputs (docs/building.md): the Alpine base, busybox.static, apks-dot/, apks-bt-dot/,
 apks-rootfs-dot/ and apks-hotspot-dot/ in REVERBOX_INPUTS (default inputs/), and bin/wmtup,
 build/bluealsa/bluealsa, wpa_supplicant, wpa_cli and wpa_passphrase in build/wpa_supplicant-radar
-(build-wpa-supplicant.sh; they take the place of the package's), build/shairport-classic/shairport-sync
-(build-shairport-classic.sh) and the vendor-wake helpers (pryon_stream and vendorwake-exec, built by TECHO5's
-tools/vendorwake/build.sh with the Android NDK); bin/techo5-shairport-sync and bin/techo5-nqptp (AirPlay 2)
-when both are. packages.sha256 names the sha256 of every package and of busybox.static.
+(build-wpa-supplicant.sh; they take the place of the package's) and build/shairport-classic/shairport-sync
+(build-shairport-classic.sh); bin/techo5-shairport-sync and bin/techo5-nqptp (AirPlay 2, from
+build-shairport-sync.sh) when both are. packages.sha256 names the sha256 of every package and of
+busybox.static.
 
 btbridge is echod itself: /usr/local/bin/btbridge is a hard link to /usr/local/bin/echod, which runs as the
 program it is named for (TECHO5's echod/cmd/internal/multicall), so the image carries one Go runtime rather
@@ -202,87 +202,6 @@ def licenses_data():
     return out
 
 
-# The sandboxed Pryon wake-word helper and its launcher, installed root-owned 0755 for echod.
-VENDORWAKE_DESTS = (
-    ('pryon_stream', '/usr/local/lib/techo5/pryon_stream'),
-    ('vendorwake-exec', '/usr/local/lib/techo5/vendorwake-exec'),
-)
-
-
-def default_techo5(techo5=None):
-    """The TECHO5 checkout beside this repository (or TECHO5 in the environment)."""
-    return techo5 or os.environ.get('TECHO5') or os.path.join(os.path.dirname(REPO), 'techo5')
-
-
-def resolve_vendorwake(pryon_stream=None, vendorwake_exec=None, techo5=None, build_missing=True):
-    """Find pryon_stream and vendorwake-exec in bin/ or <techo5>/tools/vendorwake/out/, building them
-    from <techo5>/tools/vendorwake/build.sh on Linux when neither location has them yet. Explicit
-    paths are used as given without running build.sh."""
-    j = os.path.join
-    t5 = default_techo5(techo5)
-    t5_out = j(t5, 'tools', 'vendorwake', 'out')
-
-    def pick(given, name):
-        if given is not None:
-            return given
-        in_bin = j(REPO, 'bin', name)
-        if os.path.exists(in_bin):
-            return in_bin
-        in_t5 = j(t5_out, name)
-        if os.path.exists(in_t5):
-            return in_t5
-        return in_bin
-
-    ps = pick(pryon_stream, 'pryon_stream')
-    ve = pick(vendorwake_exec, 'vendorwake-exec')
-    need_build = ((pryon_stream is None and not os.path.exists(ps)) or
-                  (vendorwake_exec is None and not os.path.exists(ve)))
-    if need_build and build_missing and sys.platform.startswith('linux'):
-        build_sh = j(t5, 'tools', 'vendorwake', 'build.sh')
-        if os.path.exists(build_sh):
-            rc = subprocess.run(['bash', build_sh]).returncode
-            if rc != 0:
-                sys.exit('building vendor-wake helpers failed (%s): Android NDK is required '
-                         '(set NDK=/path/to/ndk)' % build_sh)
-            if pryon_stream is None:
-                ps = j(t5_out, 'pryon_stream')
-            if vendorwake_exec is None:
-                ve = j(t5_out, 'vendorwake-exec')
-    return ps, ve
-
-
-# The setup page's reader (TECHO5 cmd/vendorwake-wasm and Go's loader for it), served from beside the
-# helpers: a Fire OS file is read on the owner's computer instead of the unit (0644).
-VENDORWAKE_READER = ('vendorwake.wasm.gz', 'wasm_exec.js')
-
-
-def vendorwake_reader_data(pryon_stream):
-    """mkrootfs.py --data arguments for the setup page's reader, from beside pryon_stream (build.sh
-    writes them there). A build without them still works: the page reads files on the unit instead."""
-    out = []
-    for name in VENDORWAKE_READER:
-        src = os.path.join(os.path.dirname(os.path.abspath(pryon_stream)), name)
-        if os.path.isfile(src):
-            out += ['--data', '%s=/usr/local/lib/techo5/%s' % (src, name)]
-    return out
-
-
-def vendorwake_adds(pryon_stream, vendorwake_exec):
-    """mkrootfs.py --add arguments (mode 0755, root-owned) for pryon_stream and vendorwake-exec.
-    Stops the build with a clear message if either helper binary is missing."""
-    pairs = ((pryon_stream, VENDORWAKE_DESTS[0][1]), (vendorwake_exec, VENDORWAKE_DESTS[1][1]))
-    missing = [src for src, _ in pairs if not src or not os.path.isfile(src)]
-    if missing:
-        sys.exit('missing vendor-wake helper(s): %s\n'
-                 'Build them from TECHO5 with tools/vendorwake/build.sh (requires Android NDK; '
-                 'set NDK=/path/to/ndk) and copy to bin/, or pass --pryon-stream and --vendorwake-exec.'
-                 % ', '.join(missing))
-    out = []
-    for src, dest in pairs:
-        out += ['--add', '%s=%s' % (src, dest)]
-    return out
-
-
 # Each package list and the inputs folder that holds it.
 PACKAGE_DIRS = (('rescue', 'apks-dot'), ('bt', 'apks-bt-dot'), ('rootfs', 'apks-rootfs-dot'),
                 # The sign-in hotspot's dnsmasq.
@@ -307,7 +226,7 @@ def apkdir_problem(list_path, d):
         names[name] = f
     have = set(n for n in os.listdir(d) if n.endswith('.apk')) if os.path.isdir(d) else set()
     if set(want) != have:
-        return ('%s does not match %s (missing: %s; not listed: %s); tools/fetch-inputs.py in TECHO5'
+        return ('%s does not match %s (missing: %s; not listed: %s); tools/fetch-inputs.py'
                 % (d, os.path.basename(list_path), ' '.join(sorted(set(want) - have)) or '-',
                    ' '.join(sorted(have - set(want))) or '-'))
     return ''
@@ -362,15 +281,9 @@ def main(argv=None):
     ap.add_argument('--daemon', required=True, help='echod built with -tags dot')
     ap.add_argument('--release', required=True, help='the version this root filesystem is, e.g. v2026.1.1')
     ap.add_argument('--wmtup', default=j(REPO, 'bin', 'wmtup'))
-    ap.add_argument('--techo5', default=None,
-                    help='TECHO5 checkout (default: $TECHO5 or ../techo5), used to find or build the vendor-wake helpers')
-    ap.add_argument('--pryon-stream', default=None,
-                    help='vendor-wake Pryon helper binary (default: bin/pryon_stream, else <techo5>/tools/vendorwake/out/pryon_stream)')
-    ap.add_argument('--vendorwake-exec', default=None,
-                    help='vendor-wake sandbox launcher binary (default: bin/vendorwake-exec, else <techo5>/tools/vendorwake/out/vendorwake-exec)')
     ap.add_argument('--shairport', default=j(REPO, 'bin', 'techo5-shairport-sync'),
-                    help="AirPlay 2's receiver (default: bin/techo5-shairport-sync): TECHO5's "
-                         "tools/linux/build-shairport-sync.sh writes it as bin/techo5-shairport-sync-arm there; "
+                    help="AirPlay 2's receiver (default: bin/techo5-shairport-sync): "
+                         "tools/linux/build-shairport-sync.sh writes it as bin/techo5-shairport-sync-arm; "
                          "with --nqptp, left out when either is missing")
     ap.add_argument('--nqptp', default=j(REPO, 'bin', 'techo5-nqptp'),
                     help="the clock AirPlay 2 needs, from the same build")
@@ -399,8 +312,6 @@ def main(argv=None):
             sys.exit('missing %s (docs/building.md says how to fetch or build it)' % f)
     if not wpa_fixed(wpa):
         sys.exit("%s lacks upstream's security fixes: build it with tools/linux/build-wpa-supplicant.sh" % wpa)
-    pryon_stream, vendorwake_exec = resolve_vendorwake(a.pryon_stream, a.vendorwake_exec, a.techo5)
-    vw_adds = vendorwake_adds(pryon_stream, vendorwake_exec) + vendorwake_reader_data(pryon_stream)
     # btbridge: echod, through a hard link.
     programs = ['btbridge']
     links = multicall_links(a.daemon, programs)
@@ -409,10 +320,10 @@ def main(argv=None):
     models = [m for m in sorted(glob.glob(j(a.inputs, 'models', '*.tflite')) + glob.glob(j(a.inputs, 'models', '*.json')))
               if os.path.basename(m) not in ('terminator.tflite', 'terminator.json')]
     if not any(m.endswith('.tflite') for m in models):
-        sys.exit('no wake word models in %s (tools/fetch-inputs.py in TECHO5)' % j(a.inputs, 'models'))
+        sys.exit('no wake word models in %s (tools/fetch-inputs.py)' % j(a.inputs, 'models'))
     alpine = sorted(glob.glob(j(a.inputs, 'alpine-minirootfs-*-armv7.tar.gz')))
     if not alpine:
-        sys.exit('no Alpine armv7 minirootfs in %s (tools/fetch-inputs.py in TECHO5)' % a.inputs)
+        sys.exit('no Alpine armv7 minirootfs in %s (tools/fetch-inputs.py)' % a.inputs)
     # One base only: with an old one beside a new one, the first would be taken, and apk add does not
     # upgrade the packages a base already has.
     if len(alpine) > 1:
@@ -438,7 +349,7 @@ def main(argv=None):
     cmd = [sys.executable, j(HERE, 'mkrootfs.py'), '--rootfs', alpine[0]]
     for _, d in PACKAGE_DIRS:
         cmd += ['--apkdir', j(a.inputs, d)]
-    cmd += ['--add', busybox + '=/bin/busybox.static', '--add', a.daemon + '=/usr/local/bin/echod'] + vw_adds + links + [
+    cmd += ['--add', busybox + '=/bin/busybox.static', '--add', a.daemon + '=/usr/local/bin/echod'] + links + [
             # One busybox: the static one, which boot.sh, init and slotctl run by name, under Alpine's
             # name too, which the applet symlinks point at (it has every applet Alpine's has).
             '--link', '/bin/busybox=/bin/busybox.static',

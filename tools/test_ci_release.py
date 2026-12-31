@@ -31,7 +31,6 @@ ci = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci)
 
 VERSION = 'v2026.12.3'
-COMMIT = 'a' * 40
 
 
 def put(path, data):
@@ -44,7 +43,7 @@ def put(path, data):
 def a_repo(tmp, version=VERSION, changelog='## 2026.12.3\n'):
     root = os.path.join(tmp, 'repo')
     put(os.path.join(root, 'tools', 'release.env'),
-        '# c\r\nVERSION=%s\r\nTECHO5_COMMIT=%s\r\nTECHO5_BASE=v1.0.117\r\n' % (version, COMMIT))
+        '# c\r\nVERSION=%s\r\nTECHO5_BASE=v1.0.117\r\n' % version)
     put(os.path.join(root, 'tools', 'release.ps1'), ci.read_text(os.path.join(HERE, 'release.ps1')))
     put(os.path.join(root, 'CHANGELOG.md'), changelog)
     put(os.path.join(root, 'docs', 'releases', version + '.en.md'), 'English [here](docs/details.md#x)\n')
@@ -97,18 +96,43 @@ class Temp(unittest.TestCase):
 class Settings(Temp):
     def test_file_and_overrides(self):
         env = os.path.join(a_repo(self.tmp), 'tools', 'release.env')
-        self.assertEqual(ci.settings(env)['TECHO5_COMMIT'], COMMIT)
-        self.assertEqual(ci.settings(env, 'v2027.1.2', 'b' * 40)['VERSION'], 'v2027.1.2')
+        self.assertEqual(ci.settings(env)['TECHO5_BASE'], 'v1.0.117')
+        self.assertEqual(ci.settings(env, 'v2027.1.2')['VERSION'], 'v2027.1.2')
 
-    def test_refuses_what_is_not_a_version_or_commit(self):
+    def test_refuses_what_is_not_a_version(self):
         env = os.path.join(a_repo(self.tmp), 'tools', 'release.env')
-        for version, commit in (('v1.2.3', ''), ('v2026.13.1', ''), ('v2026.12.3\nX=1', ''), ('', 'abc123'),
-                                ('', 'radar-fw')):
-            with self.assertRaises(ci.Problem, msg=(version, commit)):
-                ci.settings(env, version, commit)
+        for version in ('v1.2.3', 'v2026.13.1', 'v2026.12.3\nX=1'):
+            with self.assertRaises(ci.Problem, msg=version):
+                ci.settings(env, version)
 
-    def test_the_repository_names_a_version_and_commit(self):
+    def test_refuses_a_file_without_the_base(self):
+        env = put(os.path.join(self.tmp, 'release.env'), 'VERSION=%s\n' % VERSION)
+        with self.assertRaises(ci.Problem):
+            ci.settings(env)
+
+    def test_the_repository_names_a_version_and_base(self):
         ci.settings(os.path.join(HERE, 'release.env'))
+
+    def test_nothing_that_builds_names_another_source_of_the_voice_software(self):
+        for name in ('release.ps1', 'ci-build.sh', 'ci-release.py', 'linux/reverbox-sources.py', 'release.env',
+                     '../.github/workflows/build.yml', '../.github/workflows/release.yml',
+                     '../.github/workflows/check.yml'):
+            text = ci.read_text(os.path.join(HERE, name))
+            self.assertIsNone(re.search(r'kewe87/techo5|TECHO5_COMMIT|techo5_commit', text), name)
+
+    def test_without_the_voice_software_the_package_step_stops(self):
+        bash = shutil.which('bash')
+        if os.name == 'nt' or not bash:
+            self.skipTest('runs on Linux')
+        tools = os.path.join(self.tmp, 'repo', 'tools')
+        os.makedirs(tools)
+        shutil.copy(os.path.join(HERE, 'ci-build.sh'), tools)
+        done = subprocess.run([bash, os.path.join(tools, 'ci-build.sh'), 'package'], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('no voice software', done.stdout)
+        self.assertNotIn('fetching', done.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, 'repo', 'build')), 'it fetched or built something')
 
 
 class Gate(Temp):
