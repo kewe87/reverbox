@@ -153,6 +153,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q bc bison flex libssl-dev libelf-dev cpio kmod gcc-aarch64-linux-gnu
+          # The Show 8's kernel is built in a user namespace (tools/ci-build-show.sh).
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bash tools/ci-build-show.sh kernel "$BOARD"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

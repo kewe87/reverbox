@@ -104,7 +104,11 @@ kernel() {
 	local out=$ROOT/build/kernel-$1 work=$CI_WORK/kernel-$1
 	mkdir -p "$out" "$work"
 	if [ "$1" = athena ]; then
-		WORK=$work OUT=$work/out bash "$SHOW/tools/linux/athena/kernel/build.sh"
+		# The check of the source archive for this computer's user name also matches file names the kernel
+		# itself has ("runner.sh", and GitHub's user is "runner"). Built as root in a user namespace of its own,
+		# there is no name to match; the checks for paths stay.
+		WORK=$work OUT=$work/out USER=root SUDO_USER= unshare --map-root-user \
+			bash "$SHOW/tools/linux/athena/kernel/build.sh"
 		cp "$work/out/boot-athena.img" "$out/boot-athena.img"
 		cp "$work/out/kernel.config" "$out/reverbox-kernel-athena-618.config"
 		cp "$work"/out/linux-*-techo5-athena-source.tar.xz "$out/reverbox-kernel-athena-618-source.tar.xz"
