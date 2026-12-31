@@ -43,8 +43,7 @@ Andere Echo-Geräte werden nicht unterstützt. Reverbox ist für alle, die Home 
 > getestet.** Er hat außen keine USB-Buchse: Du öffnest ihn und lötest drei Drähte an. Das Entsperren nutzt eine Lücke
 > im Bootloader und kann den Lautsprecher dauerhaft unbrauchbar machen. Nimm nur ein Gerät, dessen Verlust du
 > verschmerzt. Ein Echo mit Reverbox aktualisiert sich über WLAN. Ein Echo mit
-> [TECHO5 Dot](docs/install.md#coming-from-techo5-dot) wechselt über WLAN zu Reverbox; auch das ist noch nicht an einem
-> echten Gerät getestet.
+> [TECHO5 Dot](docs/install.md#coming-from-techo5-dot) wechselt über WLAN zu Reverbox.
 
 ## Voraussetzungen
 
@@ -110,7 +109,6 @@ Was sich in jeder Version geändert hat, steht im Änderungsprotokoll:
   der Rettungsmodus auch nicht.
 - Eine Neuinstallation mit dem aktuellen Installationsprogramm ist noch nicht an einem Gerät getestet.
 - Die Ersteinrichtung eines Echo der 2. Generation über das USB-Kabel ist noch nicht an einem echten Gerät getestet.
-- Der Wechsel von TECHO5 Dot über WLAN ist noch nicht an einem echten Gerät getestet.
 - Das eigene WLAN des Rettungsmodus ist noch nicht an einem Gerät getestet.
 - Echo 2. Generation: Das WLAN über Bluetooth zu ändern, ist mit Linux 6.18 noch nicht getestet.
 - Echo 2. Generation: AirPlay 2 und Musik über Bluetooth sind mit Linux 6.x noch nicht getestet.

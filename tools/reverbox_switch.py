@@ -291,15 +291,13 @@ texts({
         'Etwa 30 Minuten, der Echo startet dabei mehrmals neu. Name, WLAN, Home-Assistant-Schlüssel und\n'
         'Einstellungen bleiben. Bitte lass ihn am Strom. Fällt der Strom doch aus und der Echo meldet sich\n'
         'danach fünf Minuten lang nicht: Stecker ziehen und wieder einstecken. Hilft das nicht, noch einmal,\n'
-        'dabei die Lauter-Taste gedrückt halten.\n'
-        'Dieser Weg ist noch nicht an einem echten Gerät getestet.',
+        'dabei die Lauter-Taste gedrückt halten.',
         'This Echo runs TECHO5 Dot %(version)s. Reverbox goes on over Wi-Fi, without the USB cable.\n'
         'First the Echo is backed up to this computer, then come the software, Rescue Mode and the kernel.\n'
         'About 30 minutes; the Echo restarts several times. Its name, Wi-Fi, Home Assistant key and\n'
         'settings stay. Please leave it powered. If the power does fail and the Echo does not show up for\n'
         'five minutes afterwards: unplug it and plug it in again. If that does not help, once more while\n'
-        'holding volume up.\n'
-        'This way has not been tested on a real device yet.'),
+        'holding volume up.'),
     'switch_ask': ('Soll ich Reverbox darauf einrichten?', 'Set up Reverbox on it?'),
     'switch_backup': ('Zuerst sichere ich den Echo auf diesen Computer (einige Minuten) ...',
                       'First the Echo is backed up to this computer (some minutes) ...'),

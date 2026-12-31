@@ -21,8 +21,8 @@ Reverbox stays close to the projects it is built on.
 - **It helps other devices too:** please send it to [TECHO5](https://github.com/HuskerMinion/techo5). Reverbox gets it
   from there.
 - **It is only about the Echo 2nd gen or Reverbox:** send it here.
-- **It changes the voice software of Reverbox:** that is developed in [kewe87/techo5](https://github.com/kewe87/techo5),
-  branch `radar-fw`.
+- **It changes the voice software of Reverbox:** it is in this repository, in `echod/` (it began as TECHO5's). Send it
+  here; if it helps TECHO5's devices too, send it there as well.
 
 ## Send a pull request
 
@@ -61,8 +61,8 @@ Reverbox bleibt nah an den Projekten, auf denen es aufbaut.
 - **Sie hilft auch anderen Geräten:** Reiche sie bitte bei [TECHO5](https://github.com/HuskerMinion/techo5) ein.
   Reverbox übernimmt sie von dort.
 - **Sie betrifft nur den Echo der 2. Generation oder Reverbox:** Reiche sie hier ein.
-- **Sie ändert die Sprachsoftware von Reverbox:** Die wird in [kewe87/techo5](https://github.com/kewe87/techo5)
-  entwickelt, im Branch `radar-fw`.
+- **Sie ändert die Sprachsoftware von Reverbox:** Die liegt in diesem Repository, in `echod/` (sie ging aus TECHO5s
+  Software hervor). Reiche sie hier ein; hilft sie auch TECHO5s Geräten, zusätzlich dort.
 
 ## Einen Pull Request schicken
 

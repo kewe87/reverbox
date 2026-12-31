@@ -13,7 +13,7 @@ Everything is Go, Python 3 and bash. The kernel and bluez-alsa build on Linux.
 sudo apt install git python3 build-essential bc bison flex libssl-dev curl xz-utils bzip2 pkgconf
 ```
 
-and Go 1.26 or later from [go.dev/dl](https://go.dev/dl/) (distribution packages are often older).
+and Go 1.27.5 or later from [go.dev/dl](https://go.dev/dl/) (distribution packages are often older).
 
 **Windows:** install [Git for Windows](https://git-scm.com/download/win) (Git Bash runs the `.sh`
 scripts), [Go](https://go.dev/dl/) and [Python 3](https://www.python.org/downloads/). For the kernel
@@ -24,11 +24,10 @@ it. On Windows, type `python` where this page says `python3`.
 kernel and bluez-alsa builds on macOS; for those two, use a Linux machine or virtual machine, or the
 release's kernel and root filesystem.
 
-Get the code. The daemon lives in TECHO5 (Reverbox builds it from the `radar-fw` branch of its fork), so both
-repositories go side by side:
+Get the code. Everything is in this repository; the voice software (the daemon) is in `echod/`, which began as
+[TECHO5](https://github.com/HuskerMinion/techo5)'s:
 
 ```
-git clone -b radar-fw https://github.com/kewe87/techo5
 git clone https://github.com/kewe87/reverbox
 cd reverbox
 ```
@@ -36,7 +35,7 @@ cd reverbox
 ## 2. Fetch the inputs
 
 ```
-python3 ../techo5/tools/fetch-inputs.py --device dot --dot . --out inputs
+python3 tools/fetch-inputs.py --device dot --dot . --out inputs
 ```
 
 That fills `inputs/` (git-ignored) with Alpine's base image, `busybox.static`, the wake word models, and
@@ -64,32 +63,27 @@ In bash (Linux, macOS, or Git Bash on Windows):
 ```
 export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0
 L=github.com/HuskerMinion/techo5/echod/internal/layout
-(cd ../techo5/echod && go build -tags dot -trimpath -ldflags "-s -w -X '$L.Product=Reverbox'" \
-  -o ../../reverbox/bin/reverbox-echod-arm ./cmd/echod)
+(cd echod && go build -tags dot,reverbox -trimpath -ldflags "-s -w -X '$L.Product=Reverbox'" \
+  -o ../bin/reverbox-echod-arm ./cmd/echod)
 go build -o bin/wmtup ./cmd/wmtup
 unset GOOS GOARCH GOARM CGO_ENABLED
 ```
 
 `layout.Product` is the name the daemon gives itself; without it, it says TECHO5.
 
-The root filesystem carries no `btbridge` of its own: echod is it too (TECHO5's `echod/cmd/internal/multicall`),
+The root filesystem carries no `btbridge` of its own: echod is it too (`echod/cmd/internal/multicall`),
 and `build-rootfs.py` makes `/usr/local/bin/btbridge` a hard link to `/usr/local/bin/echod`, stopping when the
 daemon does not carry it. It also leaves out what the packages bring that nothing on the unit uses
 (`DROP_UNUSED`: `eapol_test`, `btmon`, the GObject introspection files and a few libraries no program loads),
 makes `/bin/busybox` a hard link to the static busybox, and reads the tarball back to check that every library a
 program needs is in it (`tools/linux/elfdeps.py`).
 
-The vendor-wake helpers (`pryon_stream` and `vendorwake-exec`, installed at `/usr/local/lib/techo5/`) are built
-in TECHO5 with the Android NDK (`NDK=/path/to/ndk bash ../techo5/tools/vendorwake/build.sh`), writing to
-`../techo5/tools/vendorwake/out/`; `build-rootfs.py` looks in `bin/` and there (and runs `build.sh` on Linux when
-they are missing, failing if the NDK is absent).
+AirPlay 2 comes from `tools/linux/build-shairport-sync.sh` (Linux or WSL, with zig; its first lines name the
+packages it needs), which writes `bin/techo5-shairport-sync-arm` and `bin/techo5-nqptp-arm`. Copy them to
+`bin/techo5-shairport-sync` and `bin/techo5-nqptp`; without them the image has the classic AirPlay receiver only,
+and `tools/release.ps1` refuses to publish it.
 
-AirPlay 2 comes from TECHO5's `tools/linux/build-shairport-sync.sh` (Linux or WSL, with zig), which writes
-`bin/techo5-shairport-sync-arm` and `bin/techo5-nqptp-arm` there. Copy them into this repository's `bin/` as
-`techo5-shairport-sync` and `techo5-nqptp`; without them the image has the classic AirPlay receiver only, and
-`tools/release.ps1` refuses to publish it.
-
-The classic AirPlay receiver and `wpa_supplicant` are built here too, in an Alpine armv7 root under QEMU, so on
+The classic AirPlay receiver and `wpa_supplicant` are built in an Alpine armv7 root under QEMU, so on
 Linux (or WSL) with `qemu-user-binfmt`, user namespaces (`unshare --map-auto`) and Alpine's `apk.static` as
 `~/apk/apk.static` (or `APK=`):
 
@@ -198,7 +192,7 @@ On a unit already running Reverbox (SSH switched on in Home Assistant, with a ke
 ## Your own builds from a custom update server
 
 A daemon built with a custom update server asks that server for updates before this repository's
-releases (TECHO5's `echod/internal/update/custom.go`): a fleet controller, for example, that hands your
+releases (`echod/internal/update/custom.go`): a fleet controller, for example, that hands your
 units builds of your own. Its public key and address are stamped in at build time, and the server's
 manifest is believed only with that key's signature, as a release's is with the release key's:
 
@@ -206,10 +200,10 @@ manifest is believed only with that key's signature, as a release's is with the 
 export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0
 U=github.com/HuskerMinion/techo5/echod/internal/update
 L=github.com/HuskerMinion/techo5/echod/internal/layout
-(cd ../techo5/echod && go build -tags dot -trimpath \
+(cd echod && go build -tags dot,reverbox -trimpath \
   -ldflags "-s -w -X '$U.customKey=<base64 ed25519 public key>' -X '$U.customURL=http://<server>:<port>' \
     -X '$L.Product=Reverbox' -X '$L.Version=v2026.12.1.1-custom.1'" \
-  -o ../../reverbox/bin/reverbox-echod-arm ./cmd/echod)
+  -o ../bin/reverbox-echod-arm ./cmd/echod)
 unset GOOS GOARCH GOARM CGO_ENABLED
 ```
 
@@ -261,7 +255,7 @@ with each release, and the lists are brought up to date (and tested) before a re
 ## Releases (maintainer)
 
 ```
-pwsh ./tools/release.ps1 -Version v2026.12.1 -Notes "..." -Techo5 ../techo5 -DryRun
+pwsh ./tools/release.ps1 -Version v2026.12.1 -Notes "..." -DryRun
 ```
 
 A PowerShell script for the maintainer's Windows machine. The version is the year, the month and a count within
@@ -269,11 +263,11 @@ that month: `v2026.12.1`, then `v2026.12.2` for the second release of the same m
 TECHO5 version the daemon is made from is given with `-Techo5Base` and named in `CHANGELOG.md`. A version whose
 `CHANGELOG.md` heading says `(Beta)` has that in its title too.
 
-It builds the daemon from the TECHO5 checkout (`radar-fw` or `main`), `wmtup` and the root filesystem, and
-publishes them with the Linux 6.1 kernel, the kernel's source, the rescue packages and the Rescue Mode program
-`reverbox-rescue-arm`, which it also builds from the TECHO5 checkout. The daemon has to take its updates from
-this repository, which the script checks in the built file. It needs `-KernelRadar61` and
-`-KernelRadar61Source` (or what step 4 left in `build/kernel-61/`), the Android NDK and the programs in `bin/`.
+It builds the daemon from `echod/`, `wmtup` and the root filesystem, and publishes them with the Linux 6.1 kernel,
+the kernel's source, the rescue packages and the Rescue Mode program `reverbox-rescue-arm`, which it also builds
+from `echod/`. The daemon has to take its updates from this repository, which the script checks in the built file.
+It needs `-KernelRadar61` and `-KernelRadar61Source` (or what step 4 left in `build/kernel-61/`) and the programs
+in `bin/`.
 
 It also packs the program as `Reverbox-<version>.zip` ([tools/program-zip.py](../tools/program-zip.py)): what it needs
 while it runs, `LICENSE`, `NOTICE` and a short start guide, taken from the committed files. The same commit and
@@ -291,7 +285,7 @@ the binaries, made from the inputs of [step 2](#2-fetch-the-inputs) and publishe
 `reverbox-third-party-sources.tar.gz`:
 
 ```
-python3 tools/linux/reverbox-sources.py --techo5 ../techo5 --inputs inputs --version v2026.12.1
+python3 tools/linux/reverbox-sources.py --inputs inputs --version v2026.12.1
 ```
 
 It writes `build/reverbox-third-party-sources.tar.gz` and needs `git`.
@@ -300,12 +294,12 @@ It writes `build/reverbox-third-party-sources.tar.gz` and needs `git`.
 
 [build.yml](../.github/workflows/build.yml) builds every file of a release but the signed manifest from public
 sources, with `SHA256SUMS` and a build provenance attestation (`gh attestation verify <file> --repo
-kewe87/reverbox`). It takes the version and the TECHO5 commit from [tools/release.env](../tools/release.env); run it
+kewe87/reverbox`). It takes the version from [tools/release.env](../tools/release.env); run it
 from the Actions tab to build without releasing. Its last job rehearses the release with a key of its own.
 
 [release.yml](../.github/workflows/release.yml) releases on a tag. Before you push one, `main` needs:
 
-- the version and the public TECHO5 commit in `tools/release.env`;
+- the version in `tools/release.env`;
 - the release texts `docs/releases/<version>.en.md` and `.de.md`;
 - a version that is not published yet. A beta says `(Beta)` in its `CHANGELOG.md` heading.
 
@@ -325,10 +319,9 @@ gh run download <run> -n reverbox-v2026.12.4 -D build/from-github
 python3 tools/ci-release.py compare build/from-github v2026.12.4     # or a folder, such as bin/release/v2026.12.4
 ```
 
-The daemon and the Rescue Mode program come out the same, on Windows and Linux, from the same TECHO5 commit, Go
-version and `SOURCE_DATE_EPOCH` (the daemon carries its build date). GitHub takes the time of the Reverbox commit;
-set the same before a local build. The root filesystem still differs between the two systems: the vendor-wake
-launcher and the setup page's reader are built by TECHO5's scripts, with a build id of the system.
+The daemon and the Rescue Mode program come out the same, on Windows and Linux, from the same commit, Go
+version and `SOURCE_DATE_EPOCH` (the daemon carries its build date). GitHub takes the time of the commit; set the
+same before a local build. The programs built from others' sources can differ between computers.
 
 ## Where things default
 

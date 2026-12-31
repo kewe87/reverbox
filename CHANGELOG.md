@@ -5,6 +5,50 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
+## 2026.12.5
+
+Released 31 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
+
+This version is based on TECHO5 v1.6.91 with Reverbox's own changes. The voice software is now part of Reverbox and
+in this repository. Compared with 2026.12.4:
+
+### ⚠️ Good to know before you update
+
+- 🔇 **Wake word during replies is off after the update.** To turn it on again, use the switch *Wake word during
+  replies* in Home Assistant.
+- 🗣️ **Amazon's wake word is gone.** If you had chosen it, the Echo now listens for the built-in word of the same name,
+  for example Alexa. If there is none, another word takes its place and *Wake word problem* in Home Assistant says so.
+  You can choose a different word there at any time.
+- 🧩 **Add-ons that use the network need Linux 6.18.** If your Echo still runs Linux 6.1, start the Reverbox program on
+  your computer: it puts 6.18 on the Echo over Wi-Fi. The add-on's card tells you when this is the case.
+- ↩️ **Going back to 2026.12.4?** If you have updated an add-on that uses the network in the meantime, install it
+  again in its old version.
+
+### 🧹 Removed
+
+These are no longer part of Reverbox, and their entries in Home Assistant disappear with them:
+
+- Snapcast
+- the baby monitor
+- remote access to the Echo's controls from other programs
+- sharing settings between Echos
+- answers without Home Assistant
+- Amazon's wake word
+
+### 🔧 Changed
+
+- 🎵 **AirPlay** is newer: Shairport Sync 5.9.
+- 📶 **Wi-Fi** sign-in is newer: wpa_supplicant 2.12.2.
+- 🔒 **The system is read-only while it runs.** Your settings and data are kept as before.
+- ♻️ **A new version is only kept once the Echo is back on your network.** If it cannot get there, it returns to the
+  previous version.
+- 🗒️ The daemon's log holds at most a week.
+- 🔒 **Security and stability updates.**
+
+### ✅ Tested
+
+- 📶 Changing from TECHO5 Dot to Reverbox over Wi-Fi has now worked on a real Echo 2nd gen.
+
 ## 2026.12.4
 
 Released 29 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.4)

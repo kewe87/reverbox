@@ -42,8 +42,7 @@ Other Echo devices are not supported. Reverbox is for people who run Home Assist
 > **Setting up a new Echo 2nd gen takes soldering, and it is not yet tested on a real device.** It has no USB socket
 > outside, so you open it and solder three wires to it. The unlock uses a bootloader exploit and can leave the speaker
 > permanently unusable. Only use a device you can afford to lose. An Echo that already runs Reverbox updates over Wi-Fi.
-> An Echo with [TECHO5 Dot](docs/install.md#coming-from-techo5-dot) changes to Reverbox over Wi-Fi; that way is not yet
-> tested on a real device either.
+> An Echo with [TECHO5 Dot](docs/install.md#coming-from-techo5-dot) changes to Reverbox over Wi-Fi.
 
 ## Requirements
 
@@ -111,7 +110,6 @@ What changed in each version is in the changelog:
   Rescue Mode.
 - A new installation with the current installer has not been tested on a device yet.
 - Setting up a new Echo 2nd gen with the program, over the USB cable, has not been tested on a real device yet.
-- Changing from TECHO5 Dot over Wi-Fi has not been tested on a real device yet.
 - Rescue Mode's own Wi-Fi network has not been tested on a device yet.
 - Echo 2nd gen: changing the Wi-Fi over Bluetooth has not been tested with Linux 6.18 yet.
 - Echo 2nd gen: AirPlay 2 and Bluetooth music have not been tested with Linux 6.x yet.

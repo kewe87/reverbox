@@ -244,8 +244,7 @@ You're back on the last image that started healthy.
 
 ## Changing from TECHO5 Dot over Wi-Fi
 
-What the program does ([Coming from TECHO5 Dot](install.md#coming-from-techo5-dot) is the guide; not yet tested on a
-real device). The signature check on updates does not apply to what root does over SSH, so no cable is needed.
+What the program does ([Coming from TECHO5 Dot](install.md#coming-from-techo5-dot) is the guide). The signature check on updates does not apply to what root does over SSH, so no cable is needed.
 
 1. It reads only: the TECHO5 Dot release (1.0.19 to 1.0.119), the partitions, the loader's slot (`_b`), and whether the
    image in p12 is TECHO5 Dot's own build for this board and the one its store keeps as `linux.img`.

@@ -9,7 +9,7 @@ download it, double-click, follow the instructions. The wiki has the same guide 
 > **Setting up a new Echo takes soldering, and it is not yet tested on a real device.** The Echo 2nd gen has no USB
 > socket outside: you open it and solder three wires. An Echo that already runs Reverbox needs no cable; it
 > [updates over Wi-Fi](#updates). An Echo with TECHO5 Dot [changes over](#coming-from-techo5-dot) over Wi-Fi too,
-> without a cable; that way is not yet tested on a real device either.
+> without a cable.
 >
 > Unlocking uses a bootloader exploit and can make the Echo permanently unusable. Opening and soldering can damage it
 > too. Use one you can live without, and don't pull the power or the USB cable while anything is being written.
@@ -273,7 +273,7 @@ See [Giving it to someone else](details.md#giving-it-to-someone-else).
 ## Coming from TECHO5 Dot
 
 An Echo that runs [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot) changes to Reverbox **over Wi-Fi**: no USB
-cable, and you don't open it. **This way has not been tested on a real device yet.** Home Assistant alone can't do it,
+cable, and you don't open it. Home Assistant alone can't do it,
 as each system only takes updates signed with its own key, so you use [the program](#install-with-the-program):
 
 1. Start it, without any switches. It finds the Echo on your network; if it does not, type the Echo's address.
@@ -357,7 +357,6 @@ Leave out your Wi-Fi password, the Home Assistant key, the rescue password and t
 
 - A new installation with the current installer has not been tested on a device yet.
 - Setting up a new Echo with the program, over the USB cable, has not been tested on a real device yet.
-- Changing from TECHO5 Dot over Wi-Fi has not been tested on a real device yet.
 - The first setup of a given-away Echo over Bluetooth has not been tested with Linux 6.x yet.
 - Linux 6.1 and 6.18 have no USB console.
 

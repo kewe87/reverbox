@@ -10,8 +10,7 @@ Python 3.8 or newer.
 
 Keep this folder. The program saves your Echo's backup and keys in "backups" here. Keep that folder private.
 
-Not tested yet on a real Echo: setting up a new Echo over the USB cable with this program, and switching from
-TECHO5 Dot to Reverbox over Wi-Fi with this program.
+Not tested yet on a real Echo: setting up a new Echo over the USB cable with this program.
 
 Guide: https://github.com/kewe87/reverbox/wiki/Installation
 
@@ -29,8 +28,7 @@ brauchen Python 3.8 oder neuer.
 Bewahre diesen Ordner auf. Das Programm speichert darin unter "backups" die Sicherung und die Schlüssel deines Echos.
 Gib diesen Ordner nicht weiter.
 
-Noch nicht an einem echten Echo getestet: einen neuen Echo mit diesem Programm per USB-Kabel einrichten, und mit
-diesem Programm per WLAN von TECHO5 Dot zu Reverbox wechseln.
+Noch nicht an einem echten Echo getestet: einen neuen Echo mit diesem Programm per USB-Kabel einrichten.
 
 Anleitung: https://github.com/kewe87/reverbox/wiki/Installation-Deutsch
 
