@@ -5,7 +5,8 @@ comparison of two builds.
     python3 tools/ci-release.py compare DIR OTHER       # OTHER: a folder, or a release tag such as v2026.12.3
     python3 tools/ci-release.py settings                # version and TECHO5 base from tools/release.env
     python3 tools/ci-release.py gate --tag TAG          # may this tag be released?
-    python3 tools/ci-release.py rehearse --dir DIR --mkmanifest BIN      # sign with a throwaway key, publish nothing
+    python3 tools/ci-release.py rehearse --dir DIR --mkmanifest BIN --mkrescue BIN
+                                                        # sign with a throwaway key, publish nothing
     python3 tools/ci-release.py sign|verify|publish ... # the release workflow's last job
 
 compare prints one line per file and, for archives that differ, the members that do. It needs Python 3
@@ -39,7 +40,16 @@ ASSETS = ('reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb',
           'reverbox-rescue-apks.tar', 'reverbox-rescue-arm')
 # Attached by the workflow besides what release.ps1 builds (tools/ci-build.sh), not named in the manifest.
 NOTICES = ('NOTICE', 'reverbox-licenses.zip')
-# In the collapsed part of the release text, after the paragraph on the kernels.
+# The Echo Shows (tools/ci-build-show.sh): {board in the manifest's key: board the rescue package names}.
+SHOWS = {'athena': 'athena', 'cronos618': 'cronos'}
+# In the collapsed part of the release text, after the paragraph on the Echo 2nd gen's kernels.
+SHOW_PARAGRAPH = (
+    'The Echo Show 5 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71 with TECHO5\'s patches (GPL-2.0). The '
+    'complete sources of their kernels are attached as reverbox-kernel-athena-618-source.tar.xz and '
+    'reverbox-kernel-cronos618-source.tar.xz, the source of the Show 5\'s Wi-Fi driver as '
+    'reverbox-wifi-cronos618-source.tar.xz and those of the other programs as '
+    'reverbox-show-third-party-sources.tar.gz. Their authors and licenses are in the attached `NOTICE-show`.')
+# And after that one.
 LICENSE_PARAGRAPH = (
     'Authors and licenses of everything Reverbox carries are in the attached `NOTICE` and `reverbox-licenses.zip`. '
     'The signal tones are from [Home Assistant Voice](https://github.com/esphome/home-assistant-voice-pe/tree/dev/sounds) '
@@ -61,17 +71,52 @@ def assets(version):
     return ASSETS + (program_zip(version),)
 
 
-def unsigned_names(version):
-    """The release's files as the build makes them, in the order SHA256SUMS lists them."""
+def show_rootfs(board, version):
+    return 'reverbox-rootfs-%s-%s.tar.gz' % (board, version)
+
+
+def show_rescue(board):
+    """The rescue package of a Show: what the build makes, and the manifest and signature the release job adds."""
+    name = 'reverbox-show-rescue-%s' % board
+    return name + '.tar.gz', name + '.manifest.json', name + '.manifest.json.sig'
+
+
+def show_names(version):
+    """The Echo Shows' files as the build makes them."""
+    return ([show_rootfs(b, version) for b in SHOWS] +
+            ['reverbox-kernel-athena-618-source.tar.xz', 'reverbox-kernel-athena-618.config',
+             'reverbox-kernel-cronos618-source.tar.xz', 'reverbox-kernel-cronos618.config',
+             'reverbox-wifi-cronos618-source.tar.xz'] +
+            [show_rescue(b)[0] for b in SHOWS] +
+            ['reverbox-show-third-party-sources.tar.gz', 'NOTICE-show'])
+
+
+def signed_names():
+    """What the release job makes and the manifest names."""
+    return [n for b in SHOWS for n in show_rescue(b)[1:]]
+
+
+def echo_names(version):
+    """The Echo 2nd gen's files as the build makes them (tools/ci-build.sh)."""
     return ['reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version,
             'reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-618-source.tar.xz', 'reverbox-kernel-618.config',
             'reverbox-kernel-61.zImage-dtb', 'reverbox-kernel-61-source.tar.xz', 'reverbox-rescue-apks.tar',
             'reverbox-rescue-arm', program_zip(version), 'reverbox-third-party-sources.tar.gz'] + list(NOTICES)
 
 
+def unsigned_names(version):
+    """The release's files as the build makes them, in the order SHA256SUMS lists them."""
+    return echo_names(version) + show_names(version)
+
+
 def release_names(version):
     names = unsigned_names(version)
-    return names[:2] + ['manifest.json', 'manifest.json.sig'] + names[2:]
+    return names[:2] + ['manifest.json', 'manifest.json.sig'] + names[2:] + signed_names()
+
+
+def manifest_assets(version):
+    """Every file the manifest names besides the daemon and the root filesystems."""
+    return list(assets(version)) + [n for b in SHOWS for n in show_rescue(b)]
 
 
 def read_text(path):
@@ -158,7 +203,9 @@ def kernel_paragraph(root):
     paragraph = re.search(r'^\s*\$Notes \+= "`n`n(This release is for the Echo 2nd gen only\..*)"\s*$', script, re.M)
     if not kernels or not paragraph:
         raise Problem("release.ps1's paragraph on the kernels was not found")
-    return paragraph.group(1).replace('$linux61', kernels.group(1))
+    # release.ps1 builds the Echo 2nd gen's files alone and says so; the workflow's release has the Shows' too.
+    only = 'This release is for the Echo 2nd gen only. Its kernels'
+    return paragraph.group(1).replace(only, 'The Echo 2nd gen\'s kernels').replace('$linux61', kernels.group(1))
 
 
 def release_body(root, version):
@@ -171,7 +218,7 @@ def release_body(root, version):
         '<a id="deutsch"></a>\n<a href="#user-content-english">%s</a> &nbsp; %s' % (gb, german),
         heading, de, '---',
         '<details><summary>\U0001F4C4 Sources and licenses / Quellen und Lizenzen</summary>',
-        kernel_paragraph(root), LICENSE_PARAGRAPH, '</details>')) + '\n'
+        kernel_paragraph(root), SHOW_PARAGRAPH, LICENSE_PARAGRAPH, '</details>')) + '\n'
 
 
 def manifest_notes(root, version):
@@ -231,14 +278,32 @@ def manifest_command(mkmanifest, folder, root, version, key_file, repo=REPO):
            '-from', 'https://github.com/%s/releases/download/%s' % (repo, version),
            '-arm-dot', path('reverbox-echod-arm'), '-rootfs-arm-dot', path('reverbox-rootfs-%s.tar.gz' % version),
            '-expires', EXPIRES]
-    for name in assets(version):
+    for board in SHOWS:  # the Shows run from slots: a root filesystem each, no program of its own
+        cmd += ['-rootfs-arm-%s' % board, path(show_rootfs(board, version))]
+    for name in manifest_assets(version):
         cmd += ['-asset', path(name)]
     return cmd + ['-out', path('manifest.json'), '-sign-key', key_file]
 
 
-def sign(mkmanifest, folder, root, version, key):
-    """Writes manifest.json and its signature. key, the base64 seed, is on disk only while mkmanifest
-    reads it, in a folder of this user alone, and in no argument or environment of it."""
+def sign_rescue(mkrescue, folder, version, key_file, private, env):
+    """Each Show's rescue package gets the manifest and signature its loader checks (show/echod/cmd/mkrescue)."""
+    for board, loader in SHOWS.items():
+        tarball, manifest, signature = (os.path.join(folder, n) for n in show_rescue(board))
+        out = os.path.join(private, 'rescue-' + board)
+        r = subprocess.run([mkrescue, '-package', tarball, '-version', version, '-boards', loader, '-key', key_file,
+                            '-out', out], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode != 0:
+            return 'mkrescue', r.stderr
+        for name, path in (('manifest.json', manifest), ('manifest.json.sig', signature)):
+            with open(os.path.join(out, name), 'rb') as f, open(path, 'wb') as g:
+                g.write(f.read())
+    return '', b''
+
+
+def sign(mkmanifest, mkrescue, folder, root, version, key):
+    """Writes the rescue packages' manifests, then manifest.json, each with its signature. key, the base64 seed,
+    is on disk only while the two programs read it, in a folder of this user alone, and in no argument or
+    environment of them."""
     if not key or not key.strip():
         raise Problem('no signing key: REVERBOX_SIGN_KEY is empty')
     check_sums(folder, unsigned_names(version))
@@ -247,11 +312,14 @@ def sign(mkmanifest, folder, root, version, key):
         key_file = os.path.join(private, 'sign.key')
         with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
             f.write(key.strip())
-        r = subprocess.run(manifest_command(mkmanifest, folder, root, version, key_file), env=env,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if r.returncode != 0:
-        said = r.stderr.decode('utf-8', 'replace').replace(key.strip(), '***')
-        raise Problem('mkmanifest failed: %s' % said.strip())
+        failed, said = sign_rescue(mkrescue, folder, version, key_file, private, env)
+        if not failed:
+            r = subprocess.run(manifest_command(mkmanifest, folder, root, version, key_file), env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            failed, said = ('mkmanifest', r.stderr) if r.returncode != 0 else ('', b'')
+    if failed:
+        said = said.decode('utf-8', 'replace').replace(key.strip(), '***')
+        raise Problem('%s failed: %s' % (failed, said.strip()))
 
 
 def verify(folder, root, version, public_key=None, repo=REPO):
@@ -281,15 +349,43 @@ def verify(folder, root, version, public_key=None, repo=REPO):
             if not os.path.isfile(path) or os.path.getsize(path) != entry['size'] or sha256(path) != entry['sha256']:
                 raise Problem('%s is not what the manifest names' % name)
             named[name] = True
-    want = {'reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version} | set(assets(version))
+    want = {'reverbox-echod-arm', 'reverbox-rootfs-%s.tar.gz' % version} | set(manifest_assets(version))
+    want |= {show_rootfs(b, version) for b in SHOWS}
     if set(named) != want:
         raise Problem('the manifest names %s, not %s' % (', '.join(sorted(named)), ', '.join(sorted(want))))
+    # Each device takes the entry under its own key: a swapped one would put one board's system on another.
+    rootfs = {key: entry['url'].rsplit('/', 1)[-1] for key, entry in (manifest.get('rootfs') or {}).items()}
+    keys = {'arm-dot': 'reverbox-rootfs-%s.tar.gz' % version}
+    keys.update(('arm-' + b, show_rootfs(b, version)) for b in SHOWS)
+    if rootfs != keys:
+        raise Problem('the manifest\'s root filesystems are %s, not %s' % (rootfs, keys))
+    for board, loader in SHOWS.items():
+        verify_rescue(folder, board, loader, version, key)
     before = read_sums(os.path.join(folder, 'SHA256SUMS'))
     for name in unsigned_names(version):
         if before.get(name) != sha256(os.path.join(folder, name)):
             raise Problem('%s does not match the SHA256SUMS of the build' % name)
     write_sums(folder, release_names(version))
     check_sums(folder, release_names(version))
+
+
+def verify_rescue(folder, board, loader, version, key):
+    """A rescue package's manifest: signed with key, naming this package, this version and this board only."""
+    tarball, manifest, signature = (os.path.join(folder, n) for n in show_rescue(board))
+    with open(manifest, 'rb') as f:
+        raw = f.read()
+    with open(signature, 'rb') as f:
+        try:
+            sig = base64.b64decode(f.read().strip(), validate=True)
+        except ValueError:
+            sig = b''
+    if len(sig) != 64 or not reverboxlib.ed25519_verify(key, raw, sig):
+        raise Problem('%s is not signed by the manifest\'s key' % os.path.basename(manifest))
+    m = json.loads(raw.decode('utf-8'))
+    want = {'kind': 'reverbox-rescue', 'format': 1, 'version': version, 'boards': [loader],
+            'sha256': sha256(tarball), 'size': os.path.getsize(tarball)}
+    if m != want:
+        raise Problem('%s does not name its package: %s' % (os.path.basename(manifest), m))
 
 
 def throwaway_key(folder):
@@ -366,11 +462,11 @@ def publish(folder, root, version, repo=REPO, gh=gh):
     print('published %s; dev channel moved from %s' % (version, dev or 'nothing'))
 
 
-def rehearse(mkmanifest, folder, root, version):
+def rehearse(mkmanifest, mkrescue, folder, root, version):
     """Everything the release job does to the files, with a key made here and nothing sent anywhere."""
     with tempfile.TemporaryDirectory() as tmp:
         seed, public = throwaway_key(tmp)
-    sign(mkmanifest, folder, root, version, seed)
+    sign(mkmanifest, mkrescue, folder, root, version, seed)
     verify(folder, root, version, public_key=public)
     try:
         verify(folder, root, version)
@@ -485,6 +581,7 @@ def main(argv=None):
         p.add_argument('--dir', required=True)
         if name in ('rehearse', 'sign'):
             p.add_argument('--mkmanifest', required=True)
+            p.add_argument('--mkrescue', required=True)
     a = ap.parse_args(argv)
     if a.command == 'compare':
         return 1 if compare(a.first, a.second) else 0
@@ -501,9 +598,9 @@ def main(argv=None):
         return 0
     version = settings(os.path.join(HERE, 'release.env'), os.environ.get('INPUT_VERSION', ''))['VERSION']
     if a.command == 'rehearse':
-        rehearse(a.mkmanifest, a.dir, ROOT, version)
+        rehearse(a.mkmanifest, a.mkrescue, a.dir, ROOT, version)
     elif a.command == 'sign':
-        sign(a.mkmanifest, a.dir, ROOT, version, os.environ.get('REVERBOX_SIGN_KEY', ''))
+        sign(a.mkmanifest, a.mkrescue, a.dir, ROOT, version, os.environ.get('REVERBOX_SIGN_KEY', ''))
         print('manifest.json signed')
     elif a.command == 'verify':
         verify(a.dir, ROOT, version)

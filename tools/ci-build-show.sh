@@ -1,0 +1,272 @@
+#!/bin/bash
+# ci-build-show.sh — the Echo Shows' part of .github/workflows/build.yml: every file of a release for the Echo
+# Show 5 2nd gen (cronos618) and the Echo Show 8 2nd gen (athena), from public sources. Linux only; needs no
+# key and writes nothing anywhere but into the folders below (and ~/apk/apk.static, where it is missing).
+#
+#   tools/ci-build-show.sh kernel-key athena|cronos618    # what a cached kernel is valid for
+#   tools/ci-build-show.sh kernel athena|cronos618        # -> build/kernel-athena or build/kernel-cronos618
+#   tools/ci-build-show.sh package                        # -> $CI_OUT (default build/dist-show), with SHA256SUMS
+#
+# Their source is in show/ (tools/import-show.py). package takes VERSION and TECHO5_BASE (tools/release.env),
+# both kernels from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times (default: the commit's).
+# CI_WORK (default build/ci) holds downloads and everything in between; its path has to be without spaces.
+# The kernels need an aarch64 cross gcc, bc, bison, flex, libssl-dev, libelf-dev and cpio; package needs qemu-user
+# with binfmt, user namespaces (uidmap), autotools, xxd and plistutil.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(dirname "$HERE")
+SHOW=$ROOT/show
+CI_WORK=${CI_WORK:-$ROOT/build/ci}
+export PYTHONDONTWRITEBYTECODE=1
+
+# Everything fetched is pinned here by its checksum.
+# What is taken ready-built, from TECHO5's release of the base this is built on: the echo canceller, the GPU
+# helper and its Mesa, the video and JPEG decoders. Their sources are in show/tools and, for Mesa and
+# libjpeg-turbo, in the Shows' source archive. librespot and tailscaled are taken only so that the root
+# filesystem builder finds them; tools/reverbox_rootfs.py takes them out again.
+BASE_RELEASE=v1.6.91
+BASE_URL=https://github.com/HuskerMinion/techo5/releases/download/$BASE_RELEASE
+ATHENA_ROOTFS_SHA256=82db992689f1d799904f31dc423054091aaa6658b885d6dc1a717625daacda14
+CRONOS618_ROOTFS_SHA256=ab8728131191427e9d61cdf88b826a43740c94bdbe627be3e737bf3c24a03bdc
+# MediaTek's MT7668 Wi-Fi driver, from Amazon's GPL source release for the Echo Show 5, as TECHO5 publishes it
+# with its patches applied: they are taken off again, and the result has to be Amazon's tree.
+WIFI_TAR=mt76x8-wlan-techo5-cronos618-$BASE_RELEASE-source.tar.xz
+WIFI_TAR_SHA256=4bcd038aafc3733b01c0bfb4da09421bbbb168e84a977d248ac4f6130c1498c0
+WIFI_TREE_SHA256=77f3a667bfbe47bfaf3eb05ef0ddd2b12dd5c0c8082051633a4d4c5317e09cd7
+# The cross compiler of the AirPlay 2 receiver and nqptp, the one tools/ci-build.sh takes.
+ZIG=zig-x86_64-linux-0.17.1
+ZIG_URL=https://ziglang.org/download/0.17.1/$ZIG.tar.xz
+ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+
+die() { echo "ci-build-show.sh: $*" >&2; exit 1; }
+
+show_software() {
+	[ -f "$SHOW/echod/go.mod" ] && [ -f "$SHOW/echod/cmd/echod/main.go" ] ||
+		die "no Echo Show source in $SHOW: this repository carries it, so check out a complete copy (nothing is fetched in its place)"
+}
+
+# fetch URL FILE SHA256
+fetch() {
+	if [ ! -f "$2" ]; then
+		echo "== fetching $1"
+		mkdir -p "$(dirname "$2")"
+		python3 -B "$HERE/linux/netfetch.py" "$1" "$2.part"
+		mv "$2.part" "$2"
+	fi
+	echo "$3  $2" | sha256sum -c --quiet - || die "checksum mismatch: $2"
+}
+
+board() { [ "$1" = athena ] || [ "$1" = cronos618 ] || die "the board is athena or cronos618, not '$1'"; }
+
+# The files a kernel is made of.
+kernel_key() {
+	board "$1"
+	local dir=show/tools/linux/athena/kernel
+	[ "$1" = athena ] || dir=show/tools/linux/mt8163/kernel
+	(cd "$ROOT" && { find "$dir" show/tools/linux/mainline -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
+		sha256sum tools/ci-build-show.sh; }) | sha256sum | cut -d' ' -f1
+}
+
+# What the Shows' scripts fetch: Alpine's base, busybox.static, apk.static and the wake word models.
+inputs() {
+	INPUTS=$CI_WORK/show-inputs
+	python3 "$SHOW/tools/fetch-inputs.py" --device show --out "$INPUTS"
+	export TECHO5_INPUTS=$INPUTS
+}
+
+# Amazon's Wi-Fi driver as it left their source release, into $1.
+wifi_source() {
+	local tar=$CI_WORK/dl/$WIFI_TAR dir=$1 patch file line lines=() sum
+	fetch "$BASE_URL/$WIFI_TAR" "$tar" "$WIFI_TAR_SHA256"
+	rm -rf "$dir" "$dir.unpack"
+	mkdir -p "$dir.unpack"
+	tar -xJf "$tar" -C "$dir.unpack"
+	mv "$dir.unpack/mt76x8_wlan-cronos-source/driver" "$dir"
+	rm -rf "$dir.unpack" "$dir/.config"
+	for patch in $(ls "$SHOW"/tools/linux/mainline/mt7668/patches/*.patch | LC_ALL=C sort -r); do
+		patch -d "$dir" -p1 -R --batch --fuzz=0 --no-backup-if-mismatch -s -i "$patch"
+	done
+	# The one change the module build makes without a patch file (WPA3), back on the lines it touches.
+	file=$dir/os/linux/gl_cfg80211.c
+	for line in 1039 1040 1064 1065 1066 1070 1071 1074; do
+		lines+=(-e "${line}s/auth_data/sae_data/g")
+	done
+	sed "${lines[@]}" "$file" > "$file.new"
+	cat "$file.new" > "$file"
+	rm "$file.new"
+	sum=$( (cd "$dir" && find . -path ./config -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)
+	[ "$sum" = "$WIFI_TREE_SHA256" ] || die "the Wi-Fi driver is not Amazon's tree: $sum, expected $WIFI_TREE_SHA256"
+}
+
+kernel() {
+	board "$1"
+	show_software
+	local out=$ROOT/build/kernel-$1 work=$CI_WORK/kernel-$1
+	mkdir -p "$out" "$work"
+	if [ "$1" = athena ]; then
+		WORK=$work OUT=$work/out bash "$SHOW/tools/linux/athena/kernel/build.sh"
+		cp "$work/out/boot-athena.img" "$out/boot-athena.img"
+		cp "$work/out/kernel.config" "$out/reverbox-kernel-athena-618.config"
+		cp "$work"/out/linux-*-techo5-athena-source.tar.xz "$out/reverbox-kernel-athena-618-source.tar.xz"
+		return
+	fi
+	inputs
+	wifi_source "$CI_WORK/mt76x8"
+	BOARD=cronos WORK=$work OUT=$work/out AMZSRC=$CI_WORK/mt76x8 BUSYBOX=$INPUTS/busybox.static \
+		bash "$SHOW/tools/linux/mt8163/kernel/build.sh"
+	cp "$work/out/boot-cronos.img" "$work/out/rootfs-modules-cronos.tar.gz" "$out/"
+	cp "$work/out/kernel.config" "$out/reverbox-kernel-cronos618.config"
+	cp "$work"/out/linux-*-techo5-mt8163-source.tar.xz "$out/reverbox-kernel-cronos618-source.tar.xz"
+	cp "$work/out/mt76x8_wlan-cronos-source.tar.xz" "$out/reverbox-wifi-cronos618-source.tar.xz"
+}
+
+# The programs built from others' sources, the same for both boards, into $1.
+programs() {
+	local out=$1
+	mkdir -p "$HOME/apk" "$out"
+	[ -x "$HOME/apk/apk.static" ] || install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
+	fetch "$ZIG_URL" "$CI_WORK/dl/$ZIG.tar.xz" "$ZIG_SHA256"
+	[ -d "$CI_WORK/$ZIG" ] || tar -xJf "$CI_WORK/dl/$ZIG.tar.xz" -C "$CI_WORK"
+	PATH="$CI_WORK/$ZIG:$PATH" WORK="$CI_WORK/show-shairport" APK="$HOME/apk/apk.static" \
+		bash "$SHOW/tools/linux/build-shairport-sync.sh" -o "$out"
+	CAST_SDK="$CI_WORK/show-ffmpeg" bash "$SHOW/tools/linux/build-ffmpeg.sh" -o "$out/techo5-ffmpeg-arm"
+	CROSS_SDK="$CI_WORK/show-ffmpeg64" bash "$SHOW/tools/linux/build-ffmpeg-arm64.sh" -o "$out/techo5-ffmpeg-arm64"
+	WPA_SDK="$CI_WORK/show-wpa" bash "$SHOW/tools/linux/build-wpa-supplicant-show.sh" -o "$out"
+}
+
+# The ready-built programs of board $1, out of TECHO5's root filesystem for it, into $2.
+prebuilt() {
+	local b=$1 out=$2 sum=$ATHENA_ROOTFS_SHA256 tar
+	[ "$b" = athena ] || sum=$CRONOS618_ROOTFS_SHA256
+	tar=$CI_WORK/dl/techo5-rootfs-$b-$BASE_RELEASE.tar.gz
+	fetch "$BASE_URL/techo5-rootfs-$b-$BASE_RELEASE.tar.gz" "$tar" "$sum"
+	mkdir -p "$out"
+	python3 - "$tar" "$out" "$b" <<'PY'
+import gzip, os, re, sys, tarfile
+
+source, out, board = sys.argv[1:]
+programs = {'usr/local/bin/techo5-aec': 'techo5-aec-arm', 'usr/local/bin/techo5-gpu': 'techo5-gpu-arm',
+            'usr/local/bin/techo5-librespot': 'techo5-librespot-arm', 'usr/local/bin/tailscaled': 'tailscaled-arm64',
+            'usr/share/licenses/tailscale/LICENSE': 'tailscaled-arm64.LICENSE'}
+if board == 'athena':
+    programs['usr/local/bin/techo5-jpeg'] = 'techo5-jpeg-arm'
+else:
+    programs['usr/local/bin/techo5-vdec'] = 'techo5-vdec-arm'
+mesa = re.compile(r'usr/lib/(gbm/|libEGL\.so|libGLESv2\.so|libgallium-|libgbm\.so)|usr/share/drirc\.d/')
+found = []
+with tarfile.open(source, 'r:gz') as t, open(os.path.join(out, 'techo5-mesa-arm.tar.gz'), 'wb') as raw:
+    with gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode='w', format=tarfile.GNU_FORMAT) as o:
+            for m in t:
+                name = m.name[2:] if m.name.startswith('./') else m.name
+                if name in programs:
+                    with open(os.path.join(out, programs[name]), 'wb') as f:
+                        f.write(t.extractfile(m).read())
+                    os.chmod(os.path.join(out, programs[name]), 0o755)
+                    found.append(name)
+                elif mesa.match(name) and not m.isdir():
+                    m.name = name
+                    o.addfile(m, t.extractfile(m) if m.isfile() else None)
+                    found.append(name)
+missing = sorted(set(programs) - set(found))
+if missing or not any('libgallium-' in n for n in found):
+    sys.exit('%s lacks %s' % (source, ', '.join(missing) or 'Mesa'))
+print('taken from %s: %d files' % (os.path.basename(source), len(found)))
+PY
+}
+
+# The Go programs, with the flags tools/release.ps1 gives the Echo 2nd gen's.
+daemons() {
+	local out=$1 pkg=github.com/HuskerMinion/techo5/echod/internal/layout commit date product
+	commit=$(git -C "$ROOT" rev-parse --short HEAD)
+	date=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
+	grep -Eq '^\s*Product\s*=' "$SHOW/echod/internal/layout/build.go" || die "show/echod has no layout.Product"
+	grep -Eq '^\s*TECHO5Base\s*=' "$SHOW/echod/internal/layout/build.go" || die "show/echod has no layout.TECHO5Base"
+	product="-X $pkg.Product=Reverbox -buildid="
+	(cd "$SHOW/echod" && export GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 &&
+		go build -tags reverbox -trimpath -ldflags "-s -w -X $pkg.Version=$VERSION -X $pkg.GitCommit=$commit \
+			-X $pkg.BuildDate=$date -X $pkg.TECHO5Base=$TECHO5_BASE $product" -o "$out/echod-arm" ./cmd/echod &&
+		go build -tags reverbox -trimpath -ldflags "-s -w $product" -o "$out/techo5-rescue" ./cmd/techo5-rescue)
+	# The daemon takes its updates from this repository's releases and nowhere else.
+	grep -aq 'https://github.com/kewe87/reverbox/releases' "$out/echod-arm" ||
+		die "the Echo Shows' daemon does not name this repository's releases"
+}
+
+# rootfs BOARD OUT WORK: the finished root filesystem of one board.
+rootfs() {
+	local b=$1 out=$2 work=$3 extra='' modules=''
+	rm -rf "$SHOW/bin"
+	mkdir -p "$SHOW/bin"
+	cp "$work"/programs/* "$work/prebuilt-$b"/* "$SHOW/bin/"
+	[ "$b" != athena ] || extra=busybox-extras
+	local image=$ROOT/build/kernel-athena/boot-athena.img
+	if [ "$b" = cronos618 ]; then
+		image=$ROOT/build/kernel-cronos618/boot-cronos.img
+		modules=$ROOT/build/kernel-cronos618/rootfs-modules-cronos.tar.gz
+	fi
+	BUILD_TAGS=reverbox DEVICE_OVERLAY="$SHOW/tools/linux/$b/overlay" EXTRA_PACKAGES="$extra" \
+		KERNEL_IMAGE="$image" MODULES_TGZ="$modules" TRIAL_NEEDS_NETWORK=1 \
+		BUILD_DATE="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)" \
+		TECHO5_BUILD_DIR="$CI_WORK/show-root-$b" \
+		bash "$SHOW/tools/linux/deploy-rootfs.sh" --out "$work/base-$b.tar.gz" --version "$VERSION"
+	rm -f "$work/trimmed-$b.tar.gz" "$out"
+	python3 "$SHOW/tools/reverbox_rootfs.py" "$work/base-$b.tar.gz" "$work/trimmed-$b.tar.gz"
+	# The release's daemon goes in, and what the Rescue Mode needs; the daemon is run to ask for its version.
+	python3 - "$SHOW/tools" "$work/trimmed-$b.tar.gz" "$work/echod-arm" "$out" "$VERSION" "$SOURCE_DATE_EPOCH" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import repack_show
+base, daemon, out, version, now = sys.argv[2:]
+repack_show.repack(base, daemon, out, version, now=int(now))
+print('written ' + out)
+PY
+}
+
+package() {
+	local v b
+	show_software
+	for v in VERSION TECHO5_BASE; do
+		[ -n "${!v:-}" ] || die "$v is not set"
+	done
+	[ "$TECHO5_BASE" = "$BASE_RELEASE" ] ||
+		die "release.env names TECHO5 $TECHO5_BASE, the ready-built programs here are from $BASE_RELEASE"
+	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
+	for b in athena cronos618; do
+		[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||
+			die "no kernel in build/kernel-$b"
+	done
+	local out=${CI_OUT:-$ROOT/build/dist-show} work=$CI_WORK/show
+	rm -rf "$work" "$out"
+	mkdir -p "$work" "$out"
+	inputs
+	programs "$work/programs"
+	daemons "$work"
+
+	for b in athena cronos618; do
+		prebuilt "$b" "$work/prebuilt-$b"
+		rootfs "$b" "$out/reverbox-rootfs-$b-$VERSION.tar.gz" "$work"
+		python3 "$SHOW/tools/build-rescue-show.py" --rootfs "$out/reverbox-rootfs-$b-$VERSION.tar.gz" \
+			--program "$work/techo5-rescue" -o "$out/reverbox-show-rescue-$b.tar.gz"
+		tar -xzOf "$out/reverbox-rootfs-$b-$VERSION.tar.gz" ./usr/share/licenses/techo5/NOTICE > "$work/NOTICE-$b"
+		[ -s "$work/NOTICE-$b" ] || die "the $b root filesystem has no NOTICE"
+	done
+	cmp "$work/NOTICE-athena" "$work/NOTICE-cronos618" || die "the two root filesystems carry different NOTICEs"
+	cp "$work/NOTICE-athena" "$out/NOTICE-show"
+
+	cp "$ROOT"/build/kernel-athena/reverbox-* "$ROOT"/build/kernel-cronos618/reverbox-* "$out/"
+	python3 "$HERE/linux/reverbox-sources.py" --version "$VERSION" --cache "$CI_WORK/sources-cache" \
+		--show "$out/reverbox-rootfs-athena-$VERSION.tar.gz" "$out/reverbox-rootfs-cronos618-$VERSION.tar.gz" \
+		--out "$out/reverbox-show-third-party-sources.tar.gz"
+	rm -rf "$SHOW/bin"
+	(cd "$out" && sha256sum -- * > "$work/SHA256SUMS")
+	cp "$work/SHA256SUMS" "$out/SHA256SUMS"
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case "$command" in
+kernel-key) kernel_key "${1:-}" ;;
+kernel) kernel "${1:-}" ;;
+package) package ;;
+*) die "usage: ci-build-show.sh kernel-key|kernel athena|cronos618, or package" ;;
+esac

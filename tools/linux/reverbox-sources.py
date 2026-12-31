@@ -3,6 +3,8 @@
 
     python3 tools/linux/reverbox-sources.py --inputs inputs --out build/reverbox-third-party-sources.tar.gz
     python3 tools/linux/reverbox-sources.py --inputs inputs --check build/reverbox-third-party-sources.tar.gz
+    python3 tools/linux/reverbox-sources.py --show athena.tar.gz cronos618.tar.gz \\
+        --out build/reverbox-show-third-party-sources.tar.gz
 
 It holds the sources of the programs built from others' sources (FFmpeg, Shairport Sync, nqptp, with their
 versions and checksums read from the build scripts in tools/linux, and bluez-alsa from build-bluealsa.sh), and, for
@@ -14,6 +16,9 @@ The packages are read from what the image is built from: the Alpine base's own d
 package lists name (build-rootfs.py) and the busybox-static package busybox.static comes from. The
 finished archive is read back and compared against that list; anything missing stops it. --check does only
 that comparison, on an archive made earlier. APKBUILDs are read as text, never run.
+
+With --show it makes reverbox-show-third-party-sources.tar.gz for the Echo Shows: the programs their build scripts
+in show/tools name, and the packages in the databases of the finished root filesystems given.
 Needs Python 3 and git.
 """
 import argparse
@@ -329,6 +334,95 @@ notices are in https://github.com/kewe87/reverbox (LICENSE, NOTICE).
 """
 
 
+SHOW_README = """Third-party sources of the Reverbox %(version)s images (Echo Show 5 2nd gen and Echo Show 8 2nd gen)
+
+The root filesystems carry programs built from the sources in sources/ by the scripts in build-scripts/, with the
+patches in patches/ applied. Each source archive is the one the build script names and checks. Their licenses are
+in licenses/.
+
+- techo5-shairport-sync: Shairport Sync, the AirPlay 2 receiver. MIT, with parts under BSD and ISC licenses; with
+  FFmpeg's libraries. Changed by patches/shairport-sync-*.patch.
+- techo5-nqptp: nqptp. GPL-2.0. Changed by patches/nqptp-run-as-user.patch, GPL-2.0 too.
+- techo5-ffmpeg and, on the Echo Show 8, techo5-ffmpeg64: FFmpeg, built under the LGPL 2.1 or later, with one
+  change to libavformat/rtsp.c that build-scripts/build-ffmpeg.sh applies.
+- wpa_supplicant, wpa_cli, wpa_passphrase: wpa_supplicant (BSD), with patches/wpa.
+- Mesa's libraries (MIT, parts under other licenses), with patches/mesa.
+- techo5-jpeg (Echo Show 8): libjpeg-turbo (IJG and modified BSD licenses) linked into Reverbox's helper, whose
+  source is in show/tools/jpeg of the repository.
+
+The root filesystems also carry unmodified Alpine Linux packages. For each one under the GPL, LGPL, AGPL or MPL,
+alpine/<origin>-<commit>/ holds its build files and patches from Alpine's aports
+(https://gitlab.alpinelinux.org/alpine/aports, mirrored at https://github.com/alpinelinux/aports) at the commit
+the package was built from, and the source archives its APKBUILD names, checked against the sha512sums there.
+PACKAGES.tsv lists each package, its version, license, origin, commit and source files.
+
+The kernels' and the Wi-Fi driver's sources are separate assets of the same release. The rest is in
+https://github.com/kewe87/reverbox (show/, LICENSE, NOTICE).
+"""
+
+
+def show_built_sources(show):
+    """[(file name, url, hash name, sum)] of the programs built from others' sources for the Echo Shows."""
+    linux = os.path.join(show, 'tools', 'linux')
+    ff = os.path.join(linux, 'build-ffmpeg.sh')
+    sps = os.path.join(linux, 'build-shairport-sync.sh')
+    wpa = os.path.join(linux, 'build-wpa-supplicant-show.sh')
+    mesa = os.path.join(linux, 'build-mesa.sh')
+    jpeg = os.path.join(show, 'tools', 'jpeg', 'build.sh')
+    ffv, sv, nq = script_value(ff, 'FFVER'), script_value(sps, 'SPS_VERSION'), script_value(sps, 'NQPTP_VERSION')
+    if ffv != script_value(sps, 'FF_VERSION'):
+        raise Problem('build-ffmpeg.sh and build-shairport-sync.sh name different FFmpegs')
+    wv, mv, jv = script_value(wpa, 'PKGVER'), script_value(mesa, 'VERSION'), script_value(jpeg, 'VERSION')
+    return [
+        ('ffmpeg-%s.tar.xz' % ffv, 'https://ffmpeg.org/releases/ffmpeg-%s.tar.xz' % ffv,
+         'sha256', script_value(ff, 'SHA256')),
+        ('shairport-sync-%s.tar.gz' % sv,
+         'https://github.com/mikebrady/shairport-sync/archive/refs/tags/%s.tar.gz' % sv,
+         'sha256', script_value(sps, 'SPS_SHA256')),
+        ('nqptp-%s.tar.gz' % nq, 'https://github.com/mikebrady/nqptp/archive/refs/tags/%s.tar.gz' % nq,
+         'sha256', script_value(sps, 'NQPTP_SHA256')),
+        ('wpa_supplicant-%s.tar.gz' % wv, 'https://w1.fi/releases/wpa_supplicant-%s.tar.gz' % wv,
+         'sha512', script_value(wpa, 'SHA512')),
+        ('mesa-%s.tar.xz' % mv, 'https://mesa.freedesktop.org/archive/mesa-%s.tar.xz' % mv,
+         'sha512', script_value(mesa, 'SHA512')),
+        ('libjpeg-turbo-%s.tar.gz' % jv,
+         'https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/%s/libjpeg-turbo-%s.tar.gz' % (jv, jv),
+         'sha512', script_value(jpeg, 'SHA512')),
+    ]
+
+
+def show_packages(rootfs):
+    """Every Alpine package the Echo Shows' finished root filesystems have, from their databases."""
+    return sorted(set(p for tarball in rootfs for p in installed_packages(tarball)))
+
+
+def show_members(show, cache, version):
+    members = {'README.txt': (SHOW_README % {'version': version}).encode()}
+    for name, url, algorithm, want in show_built_sources(show):
+        members['sources/' + name] = download([url], cache, name, algorithm, want)
+    linux = os.path.join(show, 'tools', 'linux')
+
+    def put(folder, pattern):
+        found = sorted(glob.glob(pattern))
+        if not found:
+            raise Problem('nothing in %s' % pattern)
+        for f in found:
+            members['%s/%s' % (folder, os.path.basename(f))] = text_of(f)
+
+    put('patches', os.path.join(linux, 'shairport-sync-*.patch'))
+    put('patches', os.path.join(linux, 'nqptp-run-as-user.patch'))
+    put('patches/wpa', os.path.join(linux, 'wpa-show', '*.patch'))
+    put('patches/wpa', os.path.join(linux, 'wpa-show', 'alpine-config'))
+    put('patches/mesa', os.path.join(linux, 'patches', 'mesa', 'fixes', '*.patch'))
+    for name in ('build-ffmpeg.sh', 'build-ffmpeg-arm64.sh', 'build-shairport-sync.sh',
+                 'build-wpa-supplicant-show.sh', 'build-mesa.sh'):
+        put('build-scripts', os.path.join(linux, name))
+    members['build-scripts/build-jpeg.sh'] = text_of(os.path.join(show, 'tools', 'jpeg', 'build.sh'))
+    for name in ('ffmpeg', 'shairport-sync', 'nqptp', 'wpa_supplicant', 'mesa', 'libjpeg-turbo'):
+        put('licenses/' + name, os.path.join(linux, 'licenses', name, '*'))
+    return members
+
+
 def build_archive(out, techo5, packages, cache, version):
     members = {'README.txt': (README % {'version': version}).encode()}
     for name, url, algorithm, want in built_sources(techo5):
@@ -356,6 +450,12 @@ def build_archive(out, techo5, packages, cache, version):
         for f in files:
             members['licenses/%s/%s' % (name, os.path.basename(f))] = text_of(f)
 
+    add_packages(members, packages, cache)
+    write_archive(out, members)
+
+
+def add_packages(members, packages, cache):
+    """Alpine's build files and sources of every copyleft package, and PACKAGES.tsv."""
     rows = ['package\tversion\tlicense\torigin\tcommit\tsources']
     listed = {}
     for name, ver, licence, origin, commit in copyleft(packages):
@@ -376,6 +476,8 @@ def build_archive(out, techo5, packages, cache, version):
         rows.append('\t'.join((name, ver, licence, origin, commit, listed[folder])))
     members['PACKAGES.tsv'] = ('\n'.join(rows) + '\n').encode()
 
+
+def write_archive(out, members):
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     part = out + '.part'
     with open(part, 'wb') as f:
@@ -435,12 +537,25 @@ def main(argv=None):
     ap.add_argument('--cache', default=os.path.join(REPO, 'build', 'sources-cache'), help='downloads are kept here')
     ap.add_argument('--busybox-apk', help="the busybox-static package inputs/busybox.static comes from "
                     "(default: Alpine's current one, fetched)")
+    ap.add_argument('--show', nargs='+', metavar='ROOTFS',
+                    help="the Echo Shows' finished root filesystems: make their archive instead")
     group = ap.add_mutually_exclusive_group()
     group.add_argument('--out', default=os.path.join(REPO, 'build', 'reverbox-third-party-sources.tar.gz'))
     group.add_argument('--check', metavar='ARCHIVE', help='only compare an archive with the inputs')
     a = ap.parse_args(argv)
     try:
         archive = a.check or a.out
+        if a.show:
+            show = os.path.join(REPO, 'show')
+            packages = show_packages(a.show)
+            if not a.check:
+                members = show_members(show, a.cache, a.version)
+                add_packages(members, packages, a.cache)
+                write_archive(a.out, members)
+            n = check_archive(archive, packages, show_built_sources(show))
+            print('%s: %d bytes, sources of %d copyleft Alpine packages'
+                  % (archive, os.path.getsize(archive), n))
+            return
         packages = image_packages(a.inputs, busybox_package(a.inputs, a.cache, a.busybox_apk))
         if not a.check:
             build_archive(a.out, REPO, packages, a.cache, a.version)

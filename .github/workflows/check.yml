@@ -35,6 +35,7 @@ jobs:
           sh -n reverbox.sh
           python3 tools/test_reverbox_programm.py
           python3 tools/test_ci_release.py
+          python3 tools/test_import_show.py
       # The Echo 2nd gen's starts and everything that writes its boot image, on a model of the unit, with the power
       # cut at some of the places (all of them: tools/rescue_tests.py without --quick). It runs in user namespaces,
       # which Ubuntu 24.04 keeps from programs without an AppArmor profile. On a runner's four processors it takes
@@ -49,6 +50,33 @@ jobs:
           python3 -c 'import importlib, sys; sys.path.insert(0, "tools"); f = importlib.import_module("fetch-inputs"); f.from_apk(f.get_apk("busybox-static-1.37.0-r35.apk", "/tmp/bb", arch="x86_64"), "bin/busybox.static", "/tmp/bb/busybox")'
           T5_BUSYBOX=/tmp/bb/busybox python3 tools/test_root_ro.py
           python3 tools/rescue_tests.py --quick
+
+  # Both voice softwares, the Echo 2nd gen's (echod/) and the Echo Shows' (show/), and the Shows' own tools.
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Test the Echo 2nd gen's voice software
+        run: |
+          cd echod
+          go vet -tags dot,reverbox ./...
+          go test -tags dot,reverbox ./...
+      - name: Test the Echo Shows' voice software
+        run: |
+          (cd show/echod && go vet -tags reverbox ./... && go test -tags reverbox ./...)
+          (cd show && go vet ./... && go test ./...)
+      - name: Test the Echo Shows' tools
+        run: |
+          python3 tools/test_show.py
 
   # Reverbox.cmd runs only on Windows: the job above skips its tests, and would stay green with it broken.
   starter-windows:

@@ -59,23 +59,47 @@ def a_build(tmp):
     return folder
 
 
-def a_signed_manifest(folder, key_pem, change=None):
-    """manifest.json and .sig as mkmanifest writes them, signed with openssl."""
-    def entry(name):
-        path = os.path.join(folder, name)
-        return {'url': 'https://github.com/%s/releases/download/%s/%s' % (ci.REPO, VERSION, name),
-                'sha256': ci.sha256(path), 'size': os.path.getsize(path)}
-    manifest = {'version': VERSION, 'binaries': {'arm-dot': entry('reverbox-echod-arm')},
-                'rootfs': {'arm-dot': entry('reverbox-rootfs-%s.tar.gz' % VERSION)},
-                'assets': {n: entry(n) for n in ci.assets(VERSION)}}
-    if change:
-        change(manifest)
-    path = put(os.path.join(folder, 'manifest.json'), json.dumps(manifest))
+def signed(path, key_pem):
+    """path + '.sig' as the Go programs write it, signed with openssl."""
     subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', key_pem, '-in', path,
                     '-out', path + '.bin'], check=True)
     with open(path + '.bin', 'rb') as f:
         put(path + '.sig', base64.b64encode(f.read()))
     os.remove(path + '.bin')
+
+
+def a_rescue_manifest(folder, key_pem, board, loader, change=None):
+    """A rescue package's manifest and signature as mkrescue writes them, under the release's names."""
+    tarball, manifest, _ = (os.path.join(folder, n) for n in ci.show_rescue(board))
+    m = {'kind': 'reverbox-rescue', 'format': 1, 'version': VERSION, 'boards': [loader],
+         'sha256': ci.sha256(tarball), 'size': os.path.getsize(tarball)}
+    if change:
+        change(m)
+    signed(put(manifest, json.dumps(m)), key_pem)
+
+
+def a_signed_manifest(folder, key_pem, change=None, rescue=None):
+    """manifest.json and .sig as mkmanifest writes them, and the rescue packages' beside it."""
+    def entry(name):
+        path = os.path.join(folder, name)
+        return {'url': 'https://github.com/%s/releases/download/%s/%s' % (ci.REPO, VERSION, name),
+                'sha256': ci.sha256(path), 'size': os.path.getsize(path)}
+    for board, loader in ci.SHOWS.items():
+        a_rescue_manifest(folder, key_pem, board, loader, rescue if board == 'athena' else None)
+    rootfs = {'arm-dot': entry('reverbox-rootfs-%s.tar.gz' % VERSION)}
+    rootfs.update(('arm-' + b, entry(ci.show_rootfs(b, VERSION))) for b in ci.SHOWS)
+    manifest = {'version': VERSION, 'binaries': {'arm-dot': entry('reverbox-echod-arm')}, 'rootfs': rootfs,
+                'assets': {n: entry(n) for n in ci.manifest_assets(VERSION)}}
+    if change:
+        change(manifest)
+    signed(put(os.path.join(folder, 'manifest.json'), json.dumps(manifest)), key_pem)
+
+
+def a_signed_files(folder):
+    """Stand-ins for what the release job adds to a build."""
+    put(os.path.join(folder, 'manifest.json'), '{}')
+    for name in ['manifest.json.sig'] + ci.signed_names():
+        put(os.path.join(folder, name), 'sig')
 
 
 def a_key(tmp):
@@ -114,7 +138,8 @@ class Settings(Temp):
         ci.settings(os.path.join(HERE, 'release.env'))
 
     def test_nothing_that_builds_names_another_source_of_the_voice_software(self):
-        for name in ('release.ps1', 'ci-build.sh', 'ci-release.py', 'linux/reverbox-sources.py', 'release.env',
+        for name in ('release.ps1', 'ci-build.sh', 'ci-build-show.sh', 'ci-release.py', 'linux/reverbox-sources.py',
+                     'release.env',
                      '../.github/workflows/build.yml', '../.github/workflows/release.yml',
                      '../.github/workflows/check.yml'):
             text = ci.read_text(os.path.join(HERE, name))
@@ -162,13 +187,15 @@ class Text(Temp):
     def test_body(self):
         body = ci.release_body(a_repo(self.tmp), VERSION)
         order = ['<a id="english"></a>', '# \U0001F50A Reverbox 2026.12.3', 'English [here]', '<a id="deutsch"></a>',
-                 'Deutsch\n', '<details>', 'This release is for the Echo 2nd gen only.', 'LibreEcho-Linux, commit a3a6',
+                 'Deutsch\n', '<details>', "The Echo 2nd gen's kernels", 'LibreEcho-Linux, commit a3a6',
+                 'The Echo Show 5 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71', '`NOTICE-show`',
                  'in the attached `NOTICE` and `reverbox-licenses.zip`', 'CC BY 4.0', '</details>']
         places = [body.index(s, body.index(order[0])) for s in order]
         self.assertEqual(places, sorted(places))
         self.assertIn('flag-gb.svg', body)
         self.assertIn('](https://github.com/kewe87/reverbox/blob/main/docs/details.md#x)', body)
         self.assertNotIn('$linux61', body)
+        self.assertNotIn('2nd gen only', body)
 
     def test_title_says_beta_only_for_its_own_heading(self):
         root = a_repo(self.tmp, changelog='## 2026.12.3\n\n## 2026.12.2 (Beta)\n')
@@ -191,16 +218,50 @@ class LikeReleaseScript(unittest.TestCase):
     def test_file_names_and_order(self):
         block = self.script[self.script.index('\n$names = '):self.script.index('\nif ($ThirdPartySources) {\n    Copy')]
         names = [n.replace('$Version', VERSION) for n in re.findall(r'''['"]([^'"]+)['"]''', block)]
+        echo = ci.echo_names(VERSION)
         self.assertEqual(names + ['reverbox-third-party-sources.tar.gz', 'NOTICE', 'reverbox-licenses.zip'],
-                         ci.release_names(VERSION))
+                         echo[:2] + ['manifest.json', 'manifest.json.sig'] + echo[2:])
+        self.assertEqual(sorted(ci.release_names(VERSION)),
+                         sorted(echo + ['manifest.json', 'manifest.json.sig'] + ci.show_names(VERSION)
+                                + ci.signed_names()))
         # The two the workflow adds are made by ci-build.sh, and are not in the manifest.
         build = ci.read_text(os.path.join(HERE, 'ci-build.sh'))
         self.assertIn('sha256sum NOTICE reverbox-licenses.zip >> SHA256SUMS', build)
         self.assertEqual(set(ci.NOTICES) & set(ci.ASSETS), set())
 
+    def test_the_shows_files_are_those_their_build_makes(self):
+        build = ci.read_text(os.path.join(HERE, 'ci-build-show.sh'))
+        for name in ci.show_names(VERSION):
+            pattern = re.escape(name.replace(VERSION, '$VERSION'))
+            pattern = re.sub(r'athena|cronos618', r'(?:athena|cronos618|\\$b|\\$1)', pattern)
+            self.assertRegex(build, pattern, name)
+
+    def test_the_shows_build_pins_what_the_other_does(self):
+        build, show = (ci.read_text(os.path.join(HERE, n)) for n in ('ci-build.sh', 'ci-build-show.sh'))
+        for name in ('ZIG', 'ZIG_URL', 'ZIG_SHA256'):
+            line = re.search(r'^%s=.*$' % name, build, re.M).group(0)
+            self.assertIn('\n%s\n' % line, show)
+        base = ci.settings(os.path.join(HERE, 'release.env'))['TECHO5_BASE']
+        self.assertIn('\nBASE_RELEASE=%s\n' % base, show)
+
     def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
         self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
         self.assertIn('if (-not $Unsigned -and (-not $SignKey', self.script)
+
+
+# Stands for mkrescue: records the key file it was given and writes the three files.
+FAKE_MKRESCUE = """import os, sys
+args = sys.argv[1:]
+value = lambda name: args[args.index(name) + 1]
+with open(value('-key')) as f:
+    key = f.read()
+os.makedirs(value('-out'))
+for name, data in (('rescue.tar.gz', 'x'), ('manifest.json', value('-boards')), ('manifest.json.sig', 'sig')):
+    with open(os.path.join(value('-out'), name), 'w') as f:
+        f.write(data)
+if key == 'bad-rescue-key':
+    sys.exit('cannot sign with ' + key)
+"""
 
 
 # Stands for mkmanifest: records what it was run with and writes the two files.
@@ -220,15 +281,16 @@ if key == 'bad-key':
 
 class Sign(Temp):
     def sign(self, key):
-        fake = put(os.path.join(self.tmp, 'mkmanifest.py'), FAKE_MKMANIFEST)
+        fakes = {'mkmanifest': put(os.path.join(self.tmp, 'mkmanifest.py'), FAKE_MKMANIFEST),
+                 'mkrescue': put(os.path.join(self.tmp, 'mkrescue.py'), FAKE_MKRESCUE)}
         folder, root = a_build(self.tmp), a_repo(self.tmp)
         real = subprocess.run
 
         def run(args, **kwargs):
-            return real([sys.executable, fake] + args[1:] if args[0] == 'mkmanifest' else args, **kwargs)
+            return real([sys.executable, fakes[args[0]]] + args[1:] if args[0] in fakes else args, **kwargs)
         with mock.patch.object(ci.subprocess, 'run', run), \
                 mock.patch.dict(os.environ, {'REVERBOX_SIGN_KEY': key or 'x', 'GH_TOKEN': 't'}):
-            ci.sign('mkmanifest', folder, root, VERSION, key)
+            ci.sign('mkmanifest', 'mkrescue', folder, root, VERSION, key)
         with open(os.path.join(folder, 'manifest.json.seen')) as f:
             return json.load(f)
 
@@ -239,13 +301,25 @@ class Sign(Temp):
         self.assertNotIn('the-secret-seed', ' '.join(seen['args']))
         self.assertEqual(seen['env'], [])
         self.assertEqual([a for i, a in enumerate(seen['args']) if seen['args'][i - 1] == '-asset'],
-                         [os.path.join(self.tmp, 'dist', n) for n in ci.assets(VERSION)])
+                         [os.path.join(self.tmp, 'dist', n) for n in ci.manifest_assets(VERSION)])
+        for board, loader in ci.SHOWS.items():
+            at = seen['args'].index('-rootfs-arm-' + board)
+            self.assertEqual(seen['args'][at + 1], os.path.join(self.tmp, 'dist', ci.show_rootfs(board, VERSION)))
+            with open(os.path.join(self.tmp, 'dist', ci.show_rescue(board)[1])) as f:
+                self.assertEqual(f.read(), loader)
 
     def test_an_error_does_not_show_the_key(self):
         with self.assertRaises(ci.Problem) as caught:
             self.sign('bad-key')
         self.assertIn('***', str(caught.exception))
         self.assertNotIn('bad-key', str(caught.exception))
+
+    def test_a_rescue_package_that_is_not_signed_stops_without_showing_the_key(self):
+        with self.assertRaises(ci.Problem) as caught:
+            self.sign('bad-rescue-key')
+        self.assertIn('mkrescue failed', str(caught.exception))
+        self.assertNotIn('bad-rescue-key', str(caught.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, 'dist', 'manifest.json')))
 
     def test_no_key(self):
         with self.assertRaisesRegex(ci.Problem, 'no signing key'):
@@ -276,11 +350,31 @@ class Verify(Temp):
             (lambda m: m['assets'].pop('reverbox-rescue-arm'), 'the manifest names'),
             (lambda m: m['binaries']['arm-dot'].update(url='https://example.invalid/reverbox-echod-arm'), 'sends'),
             (lambda m: m['rootfs']['arm-dot'].update(sha256='0' * 64), 'not what the manifest names'),
+            (lambda m: m['rootfs'].update({'arm-athena': m['rootfs']['arm-cronos618'],
+                                           'arm-cronos618': m['rootfs']['arm-athena']}), 'root filesystems are'),
+            (lambda m: m['rootfs'].pop('arm-athena'), 'the manifest names'),
         )
         for change, why in cases:
             a_signed_manifest(self.folder, self.pem, change)
             with self.assertRaisesRegex(ci.Problem, why):
                 ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+
+    def test_stops_on_a_rescue_package_that_is_not_its_boards(self):
+        for change in (lambda m: m.update(boards=['cronos']), lambda m: m.update(version='v2026.12.4'),
+                       lambda m: m.update(sha256='0' * 64)):
+            a_signed_manifest(self.folder, self.pem, rescue=change)
+            with self.assertRaisesRegex(ci.Problem, 'does not name its package'):
+                ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+
+        def stale(m):  # signed by the right key, listed by the manifest, but changed after it was signed
+            path = os.path.join(self.folder, ci.show_rescue('athena')[1])
+            with open(path, 'ab') as f:
+                f.write(b' ')
+            name = os.path.basename(path)
+            m['assets'][name].update(sha256=ci.sha256(path), size=os.path.getsize(path))
+        a_signed_manifest(self.folder, self.pem, stale)
+        with self.assertRaisesRegex(ci.Problem, 'is not signed by'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
 
     def test_stops_on_a_changed_manifest_or_file(self):
         a_signed_manifest(self.folder, self.pem)
@@ -343,8 +437,7 @@ class FakeGitHub:
 class Publish(Temp):
     def publish(self, github):
         folder, root = a_build(self.tmp), a_repo(self.tmp)
-        put(os.path.join(folder, 'manifest.json'), '{}')
-        put(os.path.join(folder, 'manifest.json.sig'), 'sig')
+        a_signed_files(folder)
         ci.write_sums(folder, ci.release_names(VERSION))
         with redirect_stdout(io.StringIO()):
             ci.publish(folder, root, VERSION, gh=github)
@@ -364,8 +457,7 @@ class Publish(Temp):
         for name, change in (('changed', lambda p: put(p, 'the Reverbox-%s.zi!' % VERSION)), ('gone', os.remove)):
             g = FakeGitHub()
             folder, root = a_build(os.path.join(self.tmp, name)), a_repo(os.path.join(self.tmp, name))
-            put(os.path.join(folder, 'manifest.json'), '{}')
-            put(os.path.join(folder, 'manifest.json.sig'), 'sig')
+            a_signed_files(folder)
             ci.write_sums(folder, ci.release_names(VERSION))
             change(os.path.join(folder, ci.program_zip(VERSION)))
             with self.assertRaisesRegex(ci.Problem, 'missing or does not match'):

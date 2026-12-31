@@ -26,7 +26,7 @@ on:
     outputs:
       sums_sha256:
         description: sha256 of the artifact's SHA256SUMS
-        value: ${{ jobs.package.outputs.sums_sha256 }}
+        value: ${{ jobs.files.outputs.sums_sha256 }}
 
 permissions:
   contents: read
@@ -87,8 +87,6 @@ jobs:
   package:
     needs: [settings, kernel]
     runs-on: ubuntu-24.04
-    outputs:
-      sums_sha256: ${{ steps.sums.outputs.sha256 }}
     env:
       VERSION: ${{ needs.settings.outputs.version }}
       TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
@@ -118,12 +116,123 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           export CI_OUT="$RUNNER_TEMP/dist"
           bash tools/ci-build.sh package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: echo2-${{ needs.settings.outputs.version }}
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # The Echo Shows' kernels (tools/ci-build-show.sh), cached the same way. The Show 5's is built a second time from
+  # its source archive alone, which has to give the same bytes.
+  show-kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      matrix:
+        board: [athena, cronos618]
+    env:
+      BOARD: ${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: key
+        run: |
+          key=$(bash tools/ci-build-show.sh kernel-key "$BOARD")
+          echo "key=show-kernel-$BOARD-$key" >> "$GITHUB_OUTPUT"
+      - id: cache
+        if: ${{ inputs.no_cache != true }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/kernel-${{ matrix.board }}
+          key: ${{ steps.key.outputs.key }}
+      - name: Build the kernel and its source archives
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bc bison flex libssl-dev libelf-dev cpio kmod gcc-aarch64-linux-gnu
+          bash tools/ci-build-show.sh kernel "$BOARD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: show-kernel-${{ matrix.board }}
+          path: build/kernel-${{ matrix.board }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  show:
+    needs: [settings, show-kernel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      VERSION: ${{ needs.settings.outputs.version }}
+      TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-kernel-athena
+          path: build/kernel-athena
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-kernel-cronos618
+          path: build/kernel-cronos618
+      - name: Build the Echo Shows' daemon, root filesystems, Rescue Mode and sources
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-user-static binfmt-support uidmap autoconf automake libtool pkgconf xxd libplist-utils
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          export CI_OUT="$RUNNER_TEMP/dist-show"
+          bash tools/ci-build-show.sh package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: show-${{ needs.settings.outputs.version }}
+          path: ${{ runner.temp }}/dist-show
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # One release for all three devices: both sets of files with one SHA256SUMS.
+  files:
+    needs: [settings, package, show]
+    runs-on: ubuntu-24.04
+    outputs:
+      sums_sha256: ${{ steps.sums.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: echo2-${{ needs.settings.outputs.version }}
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-${{ needs.settings.outputs.version }}
+          path: show
+      - name: Put them together
+        run: |
+          (cd dist && sha256sum -c --quiet SHA256SUMS)
+          (cd show && sha256sum -c --quiet SHA256SUMS)
+          cat dist/SHA256SUMS show/SHA256SUMS > SHA256SUMS
+          twice=$(awk '{print $2}' SHA256SUMS | sort | uniq -d)
+          [ -z "$twice" ] || { echo "both builds made $twice"; exit 1; }
+          rm show/SHA256SUMS
+          mv show/* dist/
+          mv SHA256SUMS dist/SHA256SUMS
+          (cd dist && sha256sum -c --quiet SHA256SUMS)
       - id: sums
-        run: echo "sha256=$(sha256sum "$RUNNER_TEMP/dist/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "sha256=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reverbox-${{ needs.settings.outputs.version }}
-          path: ${{ runner.temp }}/dist
+          path: dist
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -131,7 +240,7 @@ jobs:
   # On its own, so that nothing that builds can sign for the repository. Check a downloaded file with
   # "gh attestation verify <file> --repo kewe87/reverbox".
   attest:
-    needs: [settings, package]
+    needs: [settings, files]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -144,7 +253,7 @@ jobs:
           path: dist
       - name: Check the files against the build
         env:
-          WANT: ${{ needs.package.outputs.sums_sha256 }}
+          WANT: ${{ needs.files.outputs.sums_sha256 }}
         run: |
           cd dist
           echo "$WANT  SHA256SUMS" | sha256sum -c -
@@ -156,7 +265,7 @@ jobs:
   # The release job's steps on these files with a key made on the spot: a manifest is signed and checked and the
   # release text written, and nothing is sent anywhere.
   rehearsal:
-    needs: [settings, package]
+    needs: [settings, files]
     runs-on: ubuntu-24.04
     env:
       INPUT_VERSION: ${{ needs.settings.outputs.version }}
@@ -176,5 +285,7 @@ jobs:
       - name: Sign with a throwaway key and check
         run: |
           (cd echod && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkmanifest" ./cmd/mkmanifest)
-          python3 tools/ci-release.py rehearse --dir dist --mkmanifest "$RUNNER_TEMP/mkmanifest" | tee "$RUNNER_TEMP/rehearsal.md"
+          (cd show/echod && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkrescue" ./cmd/mkrescue)
+          python3 tools/ci-release.py rehearse --dir dist --mkmanifest "$RUNNER_TEMP/mkmanifest" \
+            --mkrescue "$RUNNER_TEMP/mkrescue" | tee "$RUNNER_TEMP/rehearsal.md"
           cat "$RUNNER_TEMP/rehearsal.md" >> "$GITHUB_STEP_SUMMARY"

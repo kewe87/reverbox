@@ -68,16 +68,17 @@ jobs:
         with:
           name: reverbox-${{ needs.gate.outputs.version }}
           path: dist
-      - name: Check the files and build the signing tool
+      - name: Check the files and build the signing tools
         env:
           WANT: ${{ needs.build.outputs.sums_sha256 }}
         run: |
           (cd dist && echo "$WANT  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
           (cd echod && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkmanifest" ./cmd/mkmanifest)
-      - name: Sign the manifest
+          (cd show/echod && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkrescue" ./cmd/mkrescue)
+      - name: Sign the manifests
         env:
           REVERBOX_SIGN_KEY: ${{ secrets.REVERBOX_SIGN_KEY }}
-        run: python3 tools/ci-release.py sign --dir dist --mkmanifest "$RUNNER_TEMP/mkmanifest"
+        run: python3 tools/ci-release.py sign --dir dist --mkmanifest "$RUNNER_TEMP/mkmanifest" --mkrescue "$RUNNER_TEMP/mkrescue"
       - name: Check the signature and every checksum
         run: python3 tools/ci-release.py verify --dir dist
       - name: Publish
