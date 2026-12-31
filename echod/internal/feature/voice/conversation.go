@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3647,6 +3648,37 @@ func savedSlotIsAddon(s config.WakeWord) bool {
 	return s.Addon != "" || strings.HasPrefix(s.ID, wake.AddonPrefix)
 }
 
+// vendorNamesake is the built-in word of the same name as a saved word of Amazon's engine ("alexa" for
+// "vendor_alexa"). There is none where another slot has that word saved already: two slots on one word
+// answer as one of them by chance (#344).
+func vendorNamesake(models []wake.Model, saved []config.WakeWord, id string) (wake.Model, bool) {
+	name, ok := strings.CutPrefix(id, wake.VendorPrefix)
+	if !ok || slices.ContainsFunc(saved, func(s config.WakeWord) bool { return s.ID == name }) {
+		return wake.Model{}, false
+	}
+	m, ok := wake.Find(models, name)
+	return m, ok && m.Kind != wake.KindAddon && m.Kind != wake.KindVendor
+}
+
+// UnheardVendorWords is, slot by slot, each saved word of Amazon's engine that neither it nor a built-in
+// word of its name is here to be listened for; "" for every other slot.
+func UnheardVendorWords(models []wake.Model) []string {
+	saved := config.Get().Wake.Slots(wakeword.Slots)
+	out := make([]string, len(saved))
+	for i, sw := range saved {
+		if !strings.HasPrefix(sw.ID, wake.VendorPrefix) {
+			continue
+		}
+		if _, ok := wake.Find(models, sw.ID); ok {
+			continue
+		}
+		if _, ok := vendorNamesake(models, saved, sw.ID); !ok {
+			out[i] = sw.ID
+		}
+	}
+	return out
+}
+
 // activeWakeWords is the per-slot selection the user last made, filtered to the words the device has.
 // Home Assistant takes it as authoritative, so claiming a model that is not here would leave a slot
 // looking armed and deaf. A word that is not set up is still in it: the load leaves it out and says why.
@@ -3654,6 +3686,10 @@ func savedSlotIsAddon(s config.WakeWord) bool {
 // When slot 0's saved add-on word is currently offline, slot 0 falls back to a built-in model so the
 // device keeps hearing wakes while slot 1 stays in slot 1. Slot 1 being offline leaves slot 1 off.
 // When no add-on word is saved in slot 0, the fallback only runs if no saved slot matched at all.
+//
+// A saved word of Amazon's engine that is not here is listened for as the built-in word of the same name
+// (vendorNamesake). Without one it is treated in slot 0 as an offline add-on word is, so the second word
+// stays the second; the saved choice is left as it is (UnheardVendorWords says which).
 func activeWakeWords(models []wake.Model, slots int) []string {
 	saved := config.Get().Wake
 	slotIDs := make([]string, slots)
@@ -3664,6 +3700,9 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 			continue
 		}
 		m, ok := wake.Find(models, sw.ID)
+		if !ok {
+			m, ok = vendorNamesake(models, saved.Slots(slots), sw.ID)
+		}
 		if !ok {
 			continue
 		}
@@ -3680,7 +3719,7 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 
 	fallbackNeeded := false
 	if slots > 0 && slotIDs[0] == "" && !saved.NoneChosen {
-		if savedSlotIsAddon(saved.Slot(0)) || activeCount == 0 {
+		if savedSlotIsAddon(saved.Slot(0)) || strings.HasPrefix(saved.Slot(0).ID, wake.VendorPrefix) || activeCount == 0 {
 			fallbackNeeded = true
 		}
 	}

@@ -4,15 +4,18 @@ package detect
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
 // Amazon's wake word engine (vendor_backend.go in the original) is not in the Reverbox edition: no word
-// of it is offered or run. A device saved with one listens for another word in its place
-// (withoutNotSetUp), and the saved choice is left as it is.
+// of it is offered or run. A device saved with one listens for the built-in word of the same name, or for
+// another word in its place (voice.SavedWakeWords), and the saved choice is left as it is.
 
 var errVendorNotSetUp = errors.New("this edition does not carry Amazon's wake word engine")
 
@@ -43,6 +46,22 @@ func vendorMissing(ids []string) []wake.Model {
 	for _, id := range ids {
 		if strings.HasPrefix(id, wake.VendorPrefix) {
 			out = append(out, wake.Model{ID: id, Kind: wake.KindVendor, NotSetUp: true})
+		}
+	}
+	return out
+}
+
+// vendorReplaced says which saved words of Amazon's engine nothing here is listened for as, where ids is
+// the saved selection being loaded. A selection just chosen says nothing about the words it takes the
+// place of.
+func vendorReplaced(ids []string, models []wake.Model) []string {
+	if !slices.Equal(ids, voice.SavedWakeWords(models)) {
+		return nil
+	}
+	var out []string
+	for slot, id := range voice.UnheardVendorWords(models) {
+		if id != "" {
+			out = append(out, fmt.Sprintf("Wake word %d (%s): %s", slot+1, id, errVendorNotSetUp))
 		}
 	}
 	return out

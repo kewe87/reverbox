@@ -18,3 +18,6 @@ var errVendorNotSetUp = vendorwake.ErrNotSetUp
 
 // vendorMissing stands in for saved words no list holds; here the list is Amazon's own, or none.
 func vendorMissing([]string) []wake.Model { return nil }
+
+// vendorReplaced has nothing to say where the engine says itself why a word of its own does not listen.
+func vendorReplaced([]string, []wake.Model) []string { return nil }

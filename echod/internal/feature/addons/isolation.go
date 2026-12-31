@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -127,6 +128,7 @@ type isolation struct {
 	found   map[string][]netip.Addr // by name: its latest addresses
 	waiting bool                    // an address did not resolve
 	problem string                  // why the last start could not hold its network
+	remedy  string                  // what the card adds about a way out, or ""
 	// recent is the listed internet hosts' addresses and when each was last seen (netdeclared.go).
 	recent map[string]map[netip.Addr]time.Time
 	// stamps is, by tool and refused address, the times the kernel has listed for it that were counted.
@@ -136,7 +138,7 @@ type isolation struct {
 }
 
 // unheld is a start that must not happen: the add-on's network cannot be held.
-type unheld struct{ reason string }
+type unheld struct{ reason, remedy string }
 
 func (e *unheld) Error() string { return e.reason }
 
@@ -195,7 +197,7 @@ func (i *isolation) start(sp spec) (process, error) {
 // begin prepares one start: the rules go in before the program runs. An error is a start that must not
 // happen.
 func (i *isolation) begin() (err error) {
-	i.problem = ""
+	i.problem, i.remedy = "", ""
 	if switchedOff(i.id) {
 		i.lf.Note("NETWORK RESTRICTION SWITCHED OFF by " + offFile + ": it runs without it until that file is gone")
 		slog.Warn("addons: an add-on's network restriction is switched off on the device", "id", i.id, "file", offFile)
@@ -216,18 +218,19 @@ func (i *isolation) begin() (err error) {
 		if err != nil {
 			// Not known is not the same as not there: it does not start on it, and is tried again.
 			if needed {
-				return &unheld{"its network rules: whether " + tool + " can hold one user's traffic could not be checked: " + err.Error()}
+				return &unheld{reason: "its network rules: whether " + tool + " can hold one user's traffic could not be checked: " + err.Error()}
 			}
 			continue
 		}
 		i.byUser[tool] = holds
 		// What it declared is what its owner agreed to: where that cannot be held it does not start.
 		if !holds && needed {
-			return &unheld{"its network cannot be restricted to what it declares on this device (" + tool + " cannot hold one user's traffic)"}
+			return &unheld{reason: "its network cannot be restricted to what it declares on this device (" + tool + " cannot hold one user's traffic)",
+				remedy: holdRemedy(config.Get().Screen.Language)}
 		}
 	}
 	if err := i.refresh(); err != nil {
-		return &unheld{"its network rules: " + err.Error()}
+		return &unheld{reason: "its network rules: " + err.Error()}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	i.cancel, i.done = cancel, make(chan struct{})
@@ -241,8 +244,8 @@ func (i *isolation) failed(err error) {
 	if !errors.As(err, &u) {
 		return
 	}
-	i.problem = u.reason
-	i.m.box.set(i.id, &boxState{Problem: u.reason})
+	i.problem, i.remedy = u.reason, u.remedy
+	i.m.box.set(i.id, &boxState{Problem: u.reason + u.remedy})
 }
 
 // gaveUp is what the card says when the add-on is given up on: a network that could not be held is said
@@ -251,7 +254,7 @@ func (i *isolation) gaveUp(otherwise string) string {
 	if i == nil || i.problem == "" {
 		return otherwise
 	}
-	return "it could not be isolated (" + i.problem + "), so it is not started. It is never started without that; Start tries again"
+	return "it could not be isolated (" + i.problem + "), so it is not started. It is never started without that; Start tries again" + i.remedy
 }
 
 // end follows the program's exit, with everything of its user gone already.

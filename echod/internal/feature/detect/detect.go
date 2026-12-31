@@ -921,7 +921,10 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 	d.busy.begin()
 
 	models := resolve(ids)
+	// Looked at before ids is narrowed: it is compared with the saved selection as it was asked for.
+	replaced := vendorReplaced(ids, d.library().AssistantModels())
 	ids, problems := withoutNotSetUp(ids, append(models, vendorMissing(ids)...))
+	problems = append(problems, replaced...)
 	d.asked = ids
 
 	var accepted []string
