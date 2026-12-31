@@ -22,9 +22,11 @@ import tarfile
 
 LINUX = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'linux')
 # The line of a device.conf that tells the board: an older Show 8's names no rootfs key.
-BOARDS = {'T5_BOARD=athena': 'athena', 'T5_ROOTFS_KEY=arm-cronos618': 'cronos618'}
+BOARDS = {'T5_BOARD=athena': 'athena', 'T5_ROOTFS_KEY=arm-cronos618': 'cronos618',
+          'T5_ROOTFS_KEY=arm-checkers618': 'checkers618'}
 # The line echod/internal/rescue asks of a root filesystem before it installs it.
-KEYS = {'athena': 'T5_ROOTFS_KEY=arm-athena', 'cronos618': 'T5_ROOTFS_KEY=arm-cronos618'}
+KEYS = {'athena': 'T5_ROOTFS_KEY=arm-athena', 'cronos618': 'T5_ROOTFS_KEY=arm-cronos618',
+        'checkers618': 'T5_ROOTFS_KEY=arm-checkers618'}
 CONF = 'etc/techo5/device.conf'
 SLOTCTL = 'usr/local/sbin/slotctl'
 NOW = 'usr/local/sbin/techo5-rescue-now'

@@ -135,15 +135,19 @@ beat
 blockdev --setrw "$STORE_DEV" 2>/dev/null
 mount -t ext4 -o ro,noatime,nosuid,nodev "$STORE_DEV" /store 2>/dev/null || fail "cannot mount $STORE_DEV"
 [ -e /store/.techo5-store ] || fail "$STORE_DEV is not a TECHO5 store"
-# The rescue system (tools/linux/rescue-show/loader.sh): on the 2nd gen Show 5, where the ramdisk carries the
-# loader and the store a signed package. Anywhere else these do nothing and the boot is as it always was. The
-# loader is parsed before it is sourced: a broken one must not end PID 1.
+# The rescue system (tools/linux/rescue-show/loader.sh): on the Show 5s (cronos, checkers), where the ramdisk
+# carries the loader and the store a signed package. Anywhere else these do nothing and the boot is as it always
+# was. The loader is parsed before it is sourced: a broken one must not end PID 1.
 t5r_asked() { return 1; }
 t5r_try() { return 1; }
-if [ "$BAKED_BOARD" = cronos ] && [ -r /lib/rescue-loader.sh ] && sh -n /lib/rescue-loader.sh 2>/dev/null; then
-	T5R_BOARD=cronos T5R_STORE=/store T5R_BEAT=beat
-	. /lib/rescue-loader.sh
-fi
+case "$BAKED_BOARD" in
+cronos|checkers)
+	if [ -r /lib/rescue-loader.sh ] && sh -n /lib/rescue-loader.sh 2>/dev/null; then
+		T5R_BOARD=$BAKED_BOARD T5R_STORE=/store T5R_BEAT=beat
+		. /lib/rescue-loader.sh
+	fi
+	;;
+esac
 # Asked for: by a marker or by the keys. When it could not start, the slot boots as usual.
 if t5r_asked; then
 	log "rescue system asked for: $T5R_REASON"

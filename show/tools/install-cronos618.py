@@ -2377,6 +2377,9 @@ def check_release_files(release, work, board=CRONOS):
 def main(argv=None, board=CRONOS, doc=None):
     a = parse_args(argv, board, doc)
     if board.repo is None and not (a.abort or a.finish_choice):
+        if board.key == 'checkers':
+            fail('the %s (%s) is installed by tools/install-show5.py, with the Show in TWRP, not by this tool. '
+                 'Nothing was written.' % (board.name, board.key))
         fail('Reverbox has no package for the %s (%s) yet. Nothing was written.' % (board.name, board.key))
     unit = SshUnit(a.host, a.ssh_key, a.ssh, host_key=a.ssh_host_key)
     # Another address after the reboot has no key of its own to check: it is trusted on first sight, and the

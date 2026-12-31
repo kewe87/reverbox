@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# techo5-rescue-now --check-nowifi | --no-wifi: an Echo Show's way into its rescue system when Wi-Fi has been
+# gone for too long (echod's rescuewatch). It goes only where that can help: with a rescue package in the store,
+# a boot that has the loader, a Wi-Fi that has worked here before and a saved network, and not for ever when
+# going did not help. The same file in every Show's overlay; tools/test_rescue_now.py holds that.
+STORE=${T5R_STORE:-/store}
+DATA=${T5R_DATA:-/data}
+TRACE=${T5R_TRACE:-/run/rescue-loader} # written by a boot that can start it: the Show 5's loader, the Show 8's /init
+TRIES=8 # this script and the rescue system each count one, so four times there and back
+
+no() { echo "techo5-rescue-now: $*" >&2; exit 1; }
+
+returns=$DATA/misc/echolocal/rescue-returns
+
+check() {
+	for f in manifest.json manifest.json.sig rescue.tar.gz; do
+		[ -f "$STORE/techo5-rescue/$f" ] || no "there is no rescue package"
+	done
+	[ -e "$TRACE" ] || no "this boot cannot start the rescue system"
+	[ -e "$DATA/misc/echolocal/rescue-wifi-seen" ] || no "Wi-Fi has never worked here"
+	grep -q '^network={' "$DATA/techo5-linux/wpa_supplicant.conf" 2>/dev/null || no "no network is saved"
+	n=$(head -n 1 "$returns" 2>/dev/null)
+	case $n in '' | *[!0-9]*) n=0 ;; esac
+	[ "$n" -lt $TRIES ] || no "gone there often enough without getting back to the network"
+}
+
+case ${1:-} in
+--check-nowifi)
+	check
+	;;
+--no-wifi)
+	check
+	# Counted before going, so that a rescue system that never comes up is not gone to for ever. rescuewatch
+	# removes the count once the device has been on a network for a while.
+	mkdir -p "${returns%/*}" && echo $((n + 1)) > "$returns" || no "the try cannot be counted"
+	slotctl rescue no-wifi || no "the next start could not be set"
+	sync
+	reboot
+	;;
+*)
+	no "usage: techo5-rescue-now --check-nowifi | --no-wifi"
+	;;
+esac

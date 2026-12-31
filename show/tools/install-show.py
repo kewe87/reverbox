@@ -11,9 +11,10 @@ appears for a few minutes and is downloaded unchanged from TECHO5's own release.
 (Linux 6.18) over your network with SSH (install-cronos618.py). Everything both steps need is downloaded and
 checked before anything is written. If step 2 is interrupted, run this again: it goes on from there.
 
-The Echo Show 5 1st gen (checkers) and the Echo Show 8 1st gen (crown) have no Reverbox package: they are
-refused before anything is written. --for-someone-else and --let-home-assistant-add are refused too, since
-step 2 needs the Show on your network. The Echo Show 8 2nd gen (athena) has its own install-athena.py.
+The Echo Show 5 1st gen (checkers) has its own install-show5.py, and the Echo Show 8 1st gen (crown) has no
+Reverbox package: both are refused here before anything is written. --for-someone-else and
+--let-home-assistant-add are refused too, since step 2 needs the Show on your network. The Echo Show 8 2nd
+gen (athena) has its own install-athena.py.
 
 From TWRP (--lineage-zip), a unit fresh from its unlock never has to start LineageOS: the installer
 formats userdata, installs the LineageOS zip from TWRP only for the drivers on its system partition, and
@@ -673,7 +674,10 @@ def stage_files(work, boot=None, rootfs=None):
 
 
 def only_cronos(serial, dev):
-    """Reverbox has a package for the Show 5 2nd gen only: any other board stops here, before a write."""
+    """This installer takes the Show 5 2nd gen only: any other board stops here, before a write."""
+    if dev == 'checkers':
+        fail('%s is a %s (%s): install it with tools/install-show5.py, with the Show in TWRP. This tool does not, '
+             'so nothing was written to it.' % (serial, BOARDS[dev], dev))
     if dev != 'cronos':
         fail('%s is a %s (%s): Reverbox has no package for it yet, so nothing was written to it.'
              % (serial, BOARDS.get(dev, 'board this installer does not know'), dev))

@@ -68,12 +68,13 @@ func ShowBoard(board string, mainline bool) (*Screen, error) {
 	case "athena":
 		return &Screen{Set: SlotSet{Names: [2]string{"a", "b"}, Active: "active", Tries: screenTries, Files: screenSlotFiles},
 			RootfsKey: "arm-athena", AP: "ap0"}, nil
-	case "cronos":
+	case "cronos", "checkers":
 		if !mainline {
 			return nil, errors.New("rescue: the Show 5 is only supported on the 6.18 kernel")
 		}
+		// The two generations differ in their parts, not in their store: each takes its own root filesystem only.
 		return &Screen{Set: SlotSet{Names: [2]string{"618", "618b"}, Active: "active618", Tries: screenTries, Files: screenSlotFiles},
-			RootfsKey: "arm-cronos618", AP: "ap0"}, nil
+			RootfsKey: "arm-" + board + "618", AP: "ap0"}, nil
 	}
 	return nil, fmt.Errorf("rescue: no rescue system for %q", board)
 }

@@ -73,6 +73,8 @@ func main() {
 		// kernel's modules ("arm-cronos618", internal/update/cronos618.go); a release without one leaves
 		// those units where they are.
 		rootfsCronos618 = flag.String("rootfs-arm-cronos618", "", "the Echo Show 5 2nd gen on Linux 6.18 (cronos618) rootfs tarball, hashed and measured")
+		// The Echo Show 5 1st gen on 6.18, likewise ("arm-checkers618", internal/update/checkers618.go).
+		rootfsCheckers618 = flag.String("rootfs-arm-checkers618", "", "the Echo Show 5 1st gen on Linux 6.18 (checkers618) rootfs tarball, hashed and measured")
 		// The Skylight Calendar 15 (RK3566) runs the Show's arm binary on a rootfs of its own
 		// ("arm-skylight", internal/update/arch_cronos.go).
 		rootfsSkylight = flag.String("rootfs-arm-skylight", "", "the Skylight Calendar 15 rootfs tarball, hashed and measured")
@@ -130,6 +132,7 @@ func main() {
 		"arm-athena":       *rootfsAthena,
 		"arm-skylight":     *rootfsSkylight,
 		"arm-cronos618":    *rootfsCronos618,
+		"arm-checkers618":  *rootfsCheckers618,
 	}
 	if err := withRootfs(rootfses, extraRootfs); err != nil {
 		fmt.Fprintln(os.Stderr, err)

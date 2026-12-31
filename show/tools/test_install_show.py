@@ -284,7 +284,9 @@ class OtherBoards(unittest.TestCase):
             for extra, state in (((), 'device'), (('--lineage-zip', zip_path), 'recovery'),
                                  (('--logo-only',), 'recovery')):
                 with self.subTest(device=device, extra=extra):
-                    self.assertIn('Reverbox has no package', self.run_main(device, *extra, state=state))
+                    said = self.run_main(device, *extra, state=state)
+                    self.assertIn('tools/install-show5.py' if device == 'checkers' else 'Reverbox has no package', said)
+                    self.assertIn('nothing was written', said)
 
     def test_gift_and_let_add_are_refused(self):
         for extra in ('--for-someone-else', '--let-home-assistant-add'):

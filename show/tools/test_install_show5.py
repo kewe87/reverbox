@@ -6,9 +6,12 @@ with real ext4 file systems in system and userdata, and notes every write.
     python tools/test_install_show5.py
 
 Needs e2fsprogs (mke2fs, debugfs): on Windows the one in WSL. Optional, against real files:
-T5_SHOW5_PACKAGE=<folder of a built checkers package>, T5_SHOW5_SYSTEM_IMAGE=<a raw Android system.img>.
+T5_SHOW5_PACKAGE=<the signed packages folder inside a built checkers package>,
+T5_SHOW5_SYSTEM_IMAGE=<a raw Android system.img>.
 """
 import base64
+import contextlib
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -23,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -309,24 +313,34 @@ class Unit:
         self.mounted = {}               # mount point -> [device, tree, changed]
         self.offline = 0
         self.dead_on = None             # a command or push containing this cuts the cable
+        self.interrupt_on = None        # a command or push containing this is where Ctrl+C is pressed
         self.dead = False
         self.booted = False
         self.truncate = None            # a device whose dump arrives short
         self.damage_boot = 0            # this many writes of boot arrive wrong
+        self.damage_expdb = 0           # this many writes of expdb arrive wrong
+        self.torn = None                # a device: the next write to it stops halfway, and the cable is out
+        self.boots_on = []              # expdb as it was at each restart
         self.encrypt_data = False
+        self.format = None              # 'fails', or 'lies': says Done and formats nothing
         self.cmdline = ('console=tty0 lcm=1-%s androidboot.serialno=%s androidboot.wifimac=%s'
                         % (PANEL, SERIAL, MAC))
         self.mount('/dev/block/mmcblk0p12', '/system_root')
 
     # what the installer calls
     def state(self):
+        if self.dead:
+            return ''
         if self.offline:
             self.offline -= 1
             return ''
         return 'recovery'
 
     def reboot(self, target=None):
+        if self.dead:
+            return
         self.writes.append('reboot %s' % (target or ''))
+        self.boots_on.append(self.parts['mmcblk0p11'])
         for point in list(self.mounted):
             self.umount(point)
         self.offline = 1
@@ -393,6 +407,9 @@ class Unit:
 
     # the unit's insides
     def cable(self, what):
+        if self.interrupt_on and self.interrupt_on in what:
+            self.interrupt_on = None
+            raise KeyboardInterrupt
         if self.dead_on and self.dead_on in what:
             self.dead, self.dead_on = True, None
         if self.dead:
@@ -506,9 +523,13 @@ class Unit:
         if cmd == 'twrp':
             assert rest == ['format', 'data'], args
             self.writes.append('twrp format data')
-            self.mounted.pop('/data', None)
-            self.parts['mmcblk0p16'] = build_ext4({}, len(self.parts['mmcblk0p16']), 'userdata',
-                                                  '-O encrypt' if self.encrypt_data else '')
+            if self.format == 'fails':
+                out.append('E: Unable to wipe Data')
+                return True
+            if self.format != 'lies':
+                self.mounted.pop('/data', None)
+                self.parts['mmcblk0p16'] = build_ext4({}, len(self.parts['mmcblk0p16']), 'userdata',
+                                                      '-O encrypt' if self.encrypt_data else '')
             out.append('Done processing script file')
             return True
         self.writes.append(' '.join(args))
@@ -572,11 +593,17 @@ class Unit:
             if device == 'mmcblk0p9' and self.damage_boot:
                 self.damage_boot -= 1
                 data = b'?' + data[1:]
+            if device == 'mmcblk0p11' and self.damage_expdb:
+                self.damage_expdb -= 1
+                data = b'?' + data[1:]
+            torn = device == self.torn
+            if torn:
+                data, self.torn, self.dead = data[:len(data) // 2], None, True
             at = int(opts.get('seek', 0)) * bs
             old = self.parts[device]
             assert at + len(data) <= len(old), 'dd past the end of ' + device
             self.parts[device] = old[:at] + data + old[at + len(data):]
-            return True
+            return not torn
         if cmd == 'sh':
             ok, said = self.run_script(self.read(rest[0]), rest[1:])
             out.append(said)
@@ -607,12 +634,13 @@ class UI:
 
 class Console:
     unit = None
+    answer = 'slot=618- daemon=42-'      # a unit that is up, with no daemon yet: 'slot=- daemon=-'
 
     def __init__(self, serial, ids):
         pass
 
     def run(self, command, wait=8):
-        return 'slot=618- daemon=42-' if Console.unit.booted else None
+        return Console.answer if Console.unit.booted else None
 
 
 # ------------------------------------------------------------------------------- the tests
@@ -656,8 +684,8 @@ class Base(unittest.TestCase):
         self.patch_attr(m, 'Adb', lambda serial, exe: self.unit)
         self.patch_attr(m, 'Console', Console)
         self.patch_attr(techo5lib, 'need', lambda exe, hint: None)
-        self.patch_attr(techo5lib, 'adb_devices', lambda exe: self.units)
-        self.patch_attr(m.show, 'fastboot_getvar', lambda fb, name: self.unlock)
+        self.patch_attr(m, 'adb_devices', lambda exe: self.units)
+        self.patch_attr(m, 'fastboot_getvar', lambda exe, serial, name: self.unlock)
         self.release = Release(os.path.join(self.td, 'packages'), self.seed)
         self.ui = UI()
 
@@ -677,6 +705,7 @@ class Base(unittest.TestCase):
         class Under(m.Show5):
             key = base64.b64encode(keypair(test.seed)[2]).decode()
             STORE_SPARE, CHUNK_MB, BOOT_SECONDS, BOOT_EVERY, TWRP_EVERY = 0, 20, 2, 0.1, 0.01
+            TWRP_SECONDS, DATA_SECONDS = 20, 0.2
 
             def _fastboot_serials(self):
                 return test.fastboot
@@ -699,7 +728,11 @@ class Base(unittest.TestCase):
         self.assertEqual(before, self.unit.parts)
 
     def backups(self, work='work'):
-        return os.path.join(self.td, work, 'backups', SERIAL)
+        """The one folder under work that holds saved partitions, whatever it is called."""
+        top = os.path.join(self.td, work)
+        found = [root for root, _, names in os.walk(top) if any(re.match(r'p\d+-.*\.img', n) for n in names)]
+        self.assertEqual(len(found), 1, found)
+        return found[0]
 
 
 class CheckTest(Base):
@@ -712,7 +745,7 @@ class CheckTest(Base):
         self.assertNotIn('Traceback', self.checked)
         saved = sorted(os.listdir(self.backups()))
         want = ['p%d-%s.img' % (n, v) for n, v in NAMES.items() if v not in ('cache', 'userdata')]
-        self.assertEqual(saved, sorted(want + ['boot0.img', 'boot1.img', 'SHA256SUMS']))
+        self.assertEqual(saved, sorted(want + ['boot0.img', 'boot1.img', 'SHA256SUMS', 'unit.json']))
         for name, device in (('p12-system.img', 'mmcblk0p12'), ('p9-boot.img', 'mmcblk0p9')):
             with open(os.path.join(self.backups(), name), 'rb') as f:
                 self.assertEqual(f.read(), before[device])
@@ -790,6 +823,95 @@ class CheckTest(Base):
     def test_said_no(self):
         self.ui.yes = False
         self.refused('Abgebrochen', self.app().install)
+
+
+class PlaceTest(Base):
+    """Where the backup goes, and what is said about it."""
+
+    def test_default_is_a_folder_in_the_home(self):
+        home = os.path.join(self.td, 'home')
+        for name in ('HOME', 'USERPROFILE'):
+            self.patch(os.environ, name, home)
+        self.assertEqual(m.Show5(self.ui).work, os.path.join(home, 'Reverbox-Backup'))
+
+    def test_folder_name_has_no_serial_number_and_each_unit_has_its_own(self):
+        def saved(serial):
+            self.units = [(serial, 'recovery', 'checkers')]
+            return self.app().backup()
+        first, second = saved(SERIAL), saved('G090FAKE00000002')
+        self.assertNotEqual(first, second)
+        self.assertEqual(saved(SERIAL), first)
+        for folder in (first, second):
+            self.assertNotIn('G090FAKE', folder)
+        with open(os.path.join(second, 'unit.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['serial'], 'G090FAKE00000002')
+
+    def test_the_path_is_said_and_the_question_says_what_happens(self):
+        self.app().install()
+        folder = self.backups()
+        said = [t for t in self.ui.said if folder in t and 'behalten' in t]
+        self.assertEqual(len(said), 2, self.ui.said)    # after the backup, and at the end
+        self.assertIn('behalten', self.ui.said[-1])
+        question = self.ui.asked[-1]
+        for needle in ('Alle Daten', 'Bootloader', 'weder Strom noch USB', folder, 'nicht erprobt'):
+            self.assertIn(needle, question.replace('noch nicht erprobt', 'nicht erprobt'))
+
+    def test_backup_is_on_the_disk_before_the_first_write(self):
+        synced, real = set(), os.fsync
+
+        def noting(fd):
+            if not self.unit.writes:
+                synced.add(os.fstat(fd).st_ino)
+            real(fd)
+        self.patch_attr(os, 'fsync', noting)
+        self.app().install()
+        folder = self.backups()
+        for name in [n for n in os.listdir(folder) if n.endswith('.img')] + ['SHA256SUMS']:
+            self.assertIn(os.stat(os.path.join(folder, name)).st_ino, synced, name)
+
+    def test_a_full_disk_is_not_blamed_on_the_cable(self):
+        app, asked = self.app(), []
+        app.free_bytes = lambda path: (asked.append(path), 10 ** 12 if len(asked) == 1 else 0)[1]
+        self.unit.truncate = 'mmcblk0p12'
+        self.refused('voll', app.install)
+        self.assertNotIn('p12-system.img.partial', os.listdir(self.backups()))
+
+        def full(sums):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        self.unit.truncate = None
+        app = self.app(work='other')
+        app._write_sums = full
+        with self.assertRaises(m.Fail) as ctx:
+            app.install()
+        self.assertIn('voll', str(ctx.exception))
+        self.assertNotIn('Kabel', str(ctx.exception))
+
+    def test_a_screen_the_unit_does_not_name(self):
+        self.unit.cmdline = 'console=tty0 androidboot.serialno=%s' % SERIAL
+        result = self.app().check()
+        with open(result['report'], encoding='utf-8') as f:
+            self.assertIn('Display unbekannt', f.read())
+        self.app().install()
+        self.assertIn('Display unbekannt', self.ui.asked[-1])
+
+    def test_messages_do_not_carry_the_serial_number(self):
+        messages = []
+
+        def stopped(call):
+            with self.assertRaises(m.Fail) as ctx:
+                call()
+            messages.append(str(ctx.exception))
+        short = self.app()
+        short.free_bytes = lambda path: 10 * MIB
+        stopped(short.install)
+        stopped(self.app(work='nothing-saved').restore)
+        self.unit.dead_on = 'slot618.tar.gz'
+        stopped(self.app().install)
+        self.unit.dead = False
+        os.remove(os.path.join(self.backups(), 'p12-system.img'))
+        stopped(self.app().install)
+        for message in messages:
+            self.assertNotIn(SERIAL, message)
 
 
 def accepted_by_init(test, parts):
@@ -947,36 +1069,342 @@ class InstallTest(Base):
             self.app().install()
         self.assertIn('wurde zur', str(ctx.exception))
         self.assertEqual(self.unit.parts['mmcblk0p9'], before)
+        for needle in ('schon Reverbox', 'Leere', 'nicht neu', 'TWRP', 'erneut', 'Lauter-Taste'):
+            self.assertIn(needle, str(ctx.exception))
+        self.install()
+        accepted_by_init(self, self.unit.parts)
+
+    # ----- what TWRP says it formatted
+
+    def old_data(self):
+        self.unit.parts['mmcblk0p16'] = build_ext4(files({'media/0/old-android-data': b'x'}), SIZES[16],
+                                                   'userdata')
+
+    def test_format_that_only_says_done_leaves_no_old_data(self):
+        self.old_data()
+        self.unit.format = 'lies'
+        self.install()
+        self.assertNotIn('media/0/old-android-data', read_ext4(self.unit.parts['mmcblk0p16']))
+        accepted_by_init(self, self.unit.parts)
+
+    def test_format_that_only_says_done_on_an_unreadable_userdata(self):
+        self.unit.format = 'lies'
+        self.install()
+        accepted_by_init(self, self.unit.parts)
+
+    def test_restore_erases_even_where_twrp_only_says_done(self):
+        self.install()
+        self.assertIn('techo5-linux/wpa_supplicant.conf', read_ext4(self.unit.parts['mmcblk0p16']))
+        self.unit.format = 'lies'
+        self.app().restore()
+        self.assertNotIn('techo5-linux/wpa_supplicant.conf', read_ext4(self.unit.parts['mmcblk0p16']))
+
+    def test_format_that_fails(self):
+        self.unit.format = 'fails'
+        with self.assertRaises(m.Fail) as ctx:
+            self.app().install()
+        self.assertIn('Lösche die Benutzerdaten', str(ctx.exception))
+        self.assertEqual(self.unit.parts['mmcblk0p12'], self.originals()['mmcblk0p12'])
+
+    # ----- a cable that comes out, and what is said
+
+    def cut(self, call, *needles):
+        with self.assertRaises(m.Fail) as ctx:
+            call()
+        for needle in needles:
+            self.assertIn(needle, str(ctx.exception))
+        self.assertNotIn('nichts geändert', str(ctx.exception))
+        self.assertFalse(self.unit.booted)
+        self.unit.dead = False
+        self.restarts_were_safe()
+
+    def test_cable_out_while_copying(self):
+        self.unit.dead_on = 'slot618.tar.gz'
+        self.cut(self.app().install, 'Verbindung', 'USB-Kabel', 'erneut', 'Lauter-Taste')
+        self.install()
+        accepted_by_init(self, self.unit.parts)
+
+    def test_cable_out_while_making_the_store(self):
+        self.unit.dead_on = 'mke2fs -F -t ext4 -L techo5-store'
+        self.cut(self.app().install, 'Verbindung', 'USB-Kabel', 'erneut', 'Lauter-Taste')
+        self.install()
+        accepted_by_init(self, self.unit.parts)
+
+    def test_cable_out_while_writing_the_boot_partition(self):
+        self.unit.torn = 'mmcblk0p9'
+        self.cut(self.app().install, 'NICHT neu', 'USB-Kabel', 'erneut', 'Lauter-Taste')
+        self.install()
+        accepted_by_init(self, self.unit.parts)
+
+    def test_cable_out_while_putting_the_system_back(self):
+        self.install()
+        self.unit.booted, self.unit.torn = False, 'mmcblk0p12'
+        self.cut(self.app().restore, 'nicht neu', 'USB-Kabel', 'erneut', 'Lauter-Taste')
+        self.app().restore()
+        for name in ('mmcblk0p9', 'mmcblk0p12'):
+            self.assertEqual(self.unit.parts[name], self.originals()[name])
+        said = ' '.join(self.ui.said)
+        self.assertNotIn('Fire OS ist wieder da', said)
+        for needle in ('bitgleich', 'nicht erprobt', 'Lauter-Taste'):
+            self.assertIn(needle, said.replace('noch nicht erprobt', 'nicht erprobt'))
+
+    def test_after_a_stop_nothing_claims_the_unit_is_untouched(self):
+        self.unit.dead_on = 'slot618.tar.gz'
+        with self.assertRaises(m.Fail):
+            self.app().install()
+        self.unit.dead = False
+        no = UI(confirm=False)
+        with self.assertRaises(m.Fail) as ctx:
+            self.app(no).install()
+        self.assertNotIn('nichts geändert', str(ctx.exception))
+        self.assertIn('noch nicht fertig', str(ctx.exception))
+
+    def test_a_console_without_the_start_message_is_not_started(self):
+        self.patch_attr(Console, 'answer', 'slot=- daemon=-')
+        self.assertEqual(self.app().install(), {'confirmed': False})
+        said = ' '.join(self.ui.said)
+        self.assertNotIn('Fertig. Reverbox läuft', said)
+        for needle in ('Rettungsmodus', 'beide Lautstärke-Tasten', 'Startlogo', 'Lauter-Taste'):
+            self.assertIn(needle, said)
+        self.assertEqual(read_ext4(self.unit.parts['mmcblk0p12'])['slots/618.state'][1], b'good\n')
+
+    # ----- the bootloader in expdb: no restart while it is damaged
+
+    def with_logo(self):
+        with open(m.show.LOGOS['reverbox'][0], 'rb') as f:
+            logo = f.read()
+        return m.show.with_slot(self.originals()['mmcblk0p11'], 4096, logo)
+
+    def restarts_were_safe(self):
+        good = (self.originals()['mmcblk0p11'], self.with_logo())
+        self.assertEqual([i for i, e in enumerate(self.unit.boots_on) if e not in good], [],
+                         'restarted with a damaged bootloader')
+
+    def cut_at_the_logo(self):
+        self.unit.torn = 'mmcblk0p11'
+        with self.assertRaises(m.Fail) as ctx:
+            self.app().install()
+        self.assertNotEqual(self.unit.parts['mmcblk0p11'], self.originals()['mmcblk0p11'])
+        self.assertNotEqual(self.unit.parts['mmcblk0p11'], self.with_logo())
+        self.restarts_were_safe()
+        self.unit.dead = False      # the cable is back
+        return str(ctx.exception)
+
+    def test_cable_out_at_the_logo_says_do_not_restart(self):
+        said = self.cut_at_the_logo()
+        for needle in ('NICHT neu', 'Strom', 'USB-Kabel', 'erneut'):
+            self.assertIn(needle, said)
+        # --check writes nothing, and says it
+        self.unit.writes, parts, self.ui = [], dict(self.unit.parts), UI()
+        self.app().check()
+        self.assertEqual((self.unit.writes, self.unit.parts), ([], parts))
+        self.assertIn('nicht in Ordnung', ' '.join(self.ui.said))
+
+    def test_run_after_a_cut_logo_repairs_it_before_any_restart(self):
+        self.cut_at_the_logo()
+        self.install()
+        self.restarts_were_safe()
+        self.assertEqual(self.unit.parts['mmcblk0p11'], self.with_logo())
+        accepted_by_init(self, self.unit.parts)
+
+    def test_restore_after_a_cut_logo_repairs_it_before_any_restart(self):
+        self.cut_at_the_logo()
+        self.app().restore()
+        self.restarts_were_safe()
+        self.assertIn(self.unit.parts['mmcblk0p11'], (self.originals()['mmcblk0p11'], self.with_logo()))
+        self.assertEqual(self.unit.parts['mmcblk0p9'], self.originals()['mmcblk0p9'])
+
+    def test_bootloader_that_stays_wrong(self):
+        self.unit.damage_expdb = 100
+        with self.assertRaises(m.Fail) as ctx:
+            self.app().install()
+        self.assertIn('NICHT neu', str(ctx.exception))
+        self.assertFalse(self.unit.booted)
+        self.restarts_were_safe()
+        self.unit.damage_expdb = 0
+        self.install()
+        self.restarts_were_safe()
+
+    def test_logo_that_writes_wrong_once(self):
+        self.unit.damage_expdb = 1
+        self.install()
+        self.restarts_were_safe()
+        self.assertEqual(self.unit.parts['mmcblk0p11'], self.originals()['mmcblk0p11'])
+
+    # ----- while a bootloader is unchecked, nothing asks for the plug to be pulled
+
+    def keeps_the_power(self, said):
+        for sentence in m.TWRP_KEYS + m.IF_NO_TWRP + ('Zieh den Strom ab', 'steck den Strom wieder an'):
+            self.assertNotIn(sentence, said)
+        for needle in ('Lass den Strom dran', 'starte den Show nicht neu', 'USB-Kabel', 'anderen Anschluss',
+                       self.backups()):
+            self.assertIn(needle, said)
+
+    def refusal(self, call):
+        with self.assertRaises(m.Fail) as ctx:
+            call()
+        return str(ctx.exception)
+
+    def test_a_unit_not_found_again_never_asks_for_the_plug(self):
+        self.cut_at_the_logo()
+        self.assertEqual(self.app().pending()['bootloader'], 'unsafe')
+        found = self.units
+        for units, fastboot in (([], []), ([(SERIAL, 'device', 'checkers')], []), ([], [SERIAL])):
+            self.units, self.fastboot = units, fastboot
+            for name in ('check', 'install', 'restore'):
+                with self.subTest(units=units, fastboot=fastboot, run=name):
+                    self.keeps_the_power(self.refusal(getattr(self.app(), name)))
+        self.units, self.fastboot = found, []
+        self.install()
+        self.assertIsNone(self.app().pending())
+        self.units = []
+        self.assertIn(m.TWRP_KEYS[0], self.refusal(self.app().install))     # checked again: as before
+
+    def test_other_refusals_do_not_ask_for_the_plug_either(self):
+        self.cut_at_the_logo()
+        os.remove(os.path.join(self.backups(), 'p12-system.img'))
+        said = self.refusal(self.app().restore)
+        self.assertIn('Keine vollständige Sicherung', said)
+        self.keeps_the_power(said)
+
+    def interrupted(self, at):
+        """main() with Ctrl+C pressed at the command holding at: what it printed."""
+        self.unit.interrupt_on = at
+        app = self.app()
+        self.patch_attr(m, 'Show5', lambda *a: app)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(m.main([]), 130)
+        self.assertIsNone(self.unit.interrupt_on, 'never got there')
+        return err.getvalue()
+
+    def test_ctrl_c_at_the_bootloader_says_keep_the_power(self):
+        self.keeps_the_power(self.interrupted('of=/dev/block/mmcblk0p11 '))
+
+    def test_ctrl_c_while_copying_says_keep_the_power(self):
+        self.keeps_the_power(self.interrupted('slot618.tar.gz'))
+
+    def test_ctrl_c_before_anything_is_written_says_nothing(self):
+        self.assertEqual(self.interrupted('for t in '), '')
+
+    # ----- a bootloader this never began to write is the user's
+
+    def updated_unlock(self):
+        """expdb as a newer unlock tool leaves it: a kaeru this installer does not know."""
+        kaeru = (hashlib.sha256(b'newer unlock').digest() * 700)[:20000]
+        new = kaeru + b'\0' * (64 * 1024 - len(kaeru))
+        self.unit.parts['mmcblk0p11'] = new
+        self.unit.writes = []
+        return new
+
+    def expdb_writes(self):
+        return [w for w in self.unit.writes if 'of=/dev/block/mmcblk0p11 ' in w]
+
+    def saved(self, name):
+        with open(os.path.join(self.backups(), name), 'rb') as f:
+            return f.read()
+
+    def test_unlock_updated_between_two_runs(self):
+        self.unit.dead_on = 'slot618.tar.gz'        # stopped before the bootloader's step
+        with self.assertRaises(m.Fail):
+            self.app().install()
+        self.unit.dead = False
+        new = self.updated_unlock()
+        self.ui = UI()
+        self.app().check()
+        self.assertNotIn('nicht in Ordnung', ' '.join(self.ui.said))
+        self.install()
+        self.assertEqual(self.expdb_writes(), [])
+        self.assertEqual(self.unit.parts['mmcblk0p11'], new)
+        self.assertEqual(self.unit.boots_on[-1], new)
+        self.assertEqual(self.saved('p11-expdb.img'), new)
+        kept = [n for n in os.listdir(self.backups()) if n.startswith('p11-expdb.img.old-')]
+        self.assertEqual([self.saved(n) for n in kept], [self.originals()['mmcblk0p11']])
+        self.assertIn('Das Startlogo bleibt unverändert', ' '.join(self.ui.said))
+
+    def test_unlock_updated_after_an_install_survives_the_way_back(self):
+        self.install()
+        new = self.updated_unlock()
+        with self.assertRaises(m.Fail):
+            self.app(UI(confirm=False)).restore()       # nothing before the question either
+        self.assertEqual((self.unit.writes, self.unit.parts['mmcblk0p11']), ([], new))
+        self.app().restore()
+        self.assertEqual(self.expdb_writes(), [])
+        self.assertEqual(self.unit.parts['mmcblk0p11'], new)
+        self.assertEqual(self.unit.boots_on[-1], new)
+        self.assertEqual(self.unit.parts['mmcblk0p9'], self.originals()['mmcblk0p9'])
+
+
+class ProgramTest(Base):
+    """What a program with its own window relies on."""
+
+    def test_adb_and_fastboot_never_get_the_keyboard(self):
+        self.doCleanups()       # the real functions, not the made-up unit's
+        with tempfile.TemporaryDirectory() as td:
+            calls = []
+
+            def run(argv, **kw):
+                calls.append((argv, kw.get('stdin')))
+                return subprocess.CompletedProcess(argv, 0, b'List of devices attached\nA recovery x\n', b'')
+            self.patch_attr(subprocess, 'run', run)
+            adb = m.Adb('A', 'adb')
+            adb.sh('true')
+            adb.state()
+            adb.push('a', 'b')
+            adb.reboot()
+            adb.exec_out_to_file('true', os.path.join(td, 'out'))
+            self.assertEqual(m.adb_devices('adb'), [('A', 'recovery')])
+            m.Show5(UI(), work=td)._fastboot_serials()
+            m.fastboot_getvar('fastboot', 'A', 'unlock_status')
+        self.assertEqual(len(calls), 8)
+        self.assertEqual([argv for argv, stdin in calls if stdin != subprocess.DEVNULL], [])
+
+    def test_the_german_texts_say_du(self):
+        for key, (de, _) in m.TEXTS.items():
+            self.assertIsNone(re.search(r'\b(Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihres|Ihrer)\b|\bBitte\b', de),
+                              '%s: %s' % (key, de))
+
+    def test_pending_says_what_was_not_finished(self):
+        app = self.app()
+        self.assertIsNone(app.pending())
+        app.check()
+        self.assertIsNone(self.app().pending())         # backed up, nothing written
+        self.unit.dead_on = 'slot618.tar.gz'
+        with self.assertRaises(m.Fail):
+            self.app().install()
+        self.unit.dead = False
+        self.units, before = [], list(self.unit.commands)   # no unit has to be connected
+        run = self.app().pending()
+        self.assertEqual((run['stage'], run['folder'], run['bootloader']), ('install', self.backups(), 'ok'))
+        self.assertLess(abs(time.time() - run['since']), 600)
+        self.assertEqual(self.unit.commands, before)
+        self.units = [(SERIAL, 'recovery', 'checkers')]
+        self.install()
+        self.assertIsNone(self.app().pending())
+        self.unit.booted, self.unit.torn = False, 'mmcblk0p12'
+        with self.assertRaises(m.Fail):
+            self.app().restore()
+        self.unit.dead = False
+        self.assertEqual(self.app().pending()['stage'], 'restore')
+        self.app().restore()
+        self.assertIsNone(self.app().pending())
+
+    def install(self):
+        self.assertEqual(self.app().install(), {'confirmed': True}, self.ui.said)
 
 
 class RealFilesTest(Base):
     @unittest.skipUnless(os.environ.get('T5_SHOW5_PACKAGE'), 'T5_SHOW5_PACKAGE is not set')
     def test_built_package(self):
-        """The built files through every check, check-boot.py unfiltered. The release manifest, which
-        the build does not make, is signed with a throwaway key; the rescue package keeps its own."""
-        built = os.environ['T5_SHOW5_PACKAGE']
-        folder = os.path.join(self.td, 'real')
-        os.makedirs(folder)
-        rescue = 'reverbox-show-rescue-checkers618'
-        rootfs = [n for n in os.listdir(built) if n.startswith('reverbox-rootfs-checkers618-')][0]
-        shutil.copy(os.path.join(built, rootfs), folder)
-        for source, name in (('rescue.tar.gz', '.tar.gz'), ('manifest.json', '.manifest.json'),
-                             ('manifest.json.sig', '.manifest.json.sig')):
-            shutil.copy(os.path.join(built, 'rescue-signed', source), os.path.join(folder, rescue + name))
-        release = Release.__new__(Release)
-        release.folder, release.seed, release.rootfs = folder, self.seed, rootfs
-        release.assets = [rescue + end for end in ('.tar.gz', '.manifest.json', '.manifest.json.sig')]
-        release.manifest()
+        """The signed packages folder of a build, with the release key and check-boot.py unfiltered: the
+        whole --check against the made-up unit."""
+        folder = os.environ['T5_SHOW5_PACKAGE']
         app = m.Show5(self.ui, os.path.join(self.td, 'work'), packages=folder)
-        app.key = base64.b64encode(keypair(self.seed)[2]).decode()
-        signed = m.Packages.signed
-        real = base64.b64decode(m.RELEASE_KEY)
-
-        def either(packages, raw, sig):
-            return signed(packages, raw, sig) or techo5lib.ed25519_verify(real, raw, base64.b64decode(sig))
-        self.patch_attr(m.Packages, 'signed', either)
-        app.board = m.BOARDS['checkers']
+        result = app.check()
+        self.assertTrue(result['ok'], self.ui.said)
+        self.assertEqual(self.unit.writes, [])
         package = app._package()
+        built = os.path.join(folder, os.pardir)
         with open(os.path.join(built, 'boot-checkers.img'), 'rb') as f:
             self.assertEqual(package['boot_sha'], sha(f.read()))
         with open(os.path.join(built, 'checkers-reverbox.bin'), 'rb') as f:

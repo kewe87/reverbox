@@ -39,6 +39,8 @@ Checks:
   /lib/sysinit-lib.sh are required, /board names the board, and every other trial rule stays in
   force. A Spot (rook) bench image carries /system-mode only when checked with --system, and its
   system-mode ramdisk carries no FPGA bitstream (lib/techo5-fw).
+- --require-loader (with --system, cronos and checkers): the release image has to carry the rescue loader and
+  its check; without the flag it may.
 - With --kernel-of OTHER.img, verifies that the kernel+DTB payload is identical.
 """
 import argparse
@@ -342,8 +344,9 @@ SYSTEM_RELEASE_ENTRIES = (
     "", "init", "board", "SOURCES", "bin", "bin/busybox", "lib", "lib/sysinit-lib.sh",
     "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot",
 )
-# cronos only, both or neither: the rescue loader and the check it trusts (build.sh with T5R_SIGVERIFY).
+# The Show 5s only, both or neither: the rescue loader and the check it trusts (build.sh with T5R_SIGVERIFY).
 SYSTEM_RESCUE_FILES = ("sbin/t5-sigverify", "lib/rescue-loader.sh")
+SYSTEM_RESCUE_BOARDS = ("cronos", "checkers")
 # What the release init and its library may not contain (checked on code lines, comments stripped):
 # no debug shell, serial login, network listener, remote access or key.
 SYSTEM_FORBIDDEN_CODE = (
@@ -1065,7 +1068,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                     want(not any(k == "lib/techo5-fw" or k.startswith("lib/techo5-fw/") for k in ents),
                          "Spot system-mode ramdisk carries the bench FPGA bitstream (lib/techo5-fw)")
         elif system:
-            rescue = eff_board == "cronos" and any(n in ents for n in SYSTEM_RESCUE_FILES)
+            rescue = eff_board in SYSTEM_RESCUE_BOARDS and any(n in ents for n in SYSTEM_RESCUE_FILES)
             want(rescue or not require_loader,
                  "release system ramdisk has no rescue loader (/%s): build it with T5R_SIGVERIFY" % ", /".join(SYSTEM_RESCUE_FILES))
             known = SYSTEM_RELEASE_ENTRIES + (("sbin",) + SYSTEM_RESCUE_FILES if rescue else ())
@@ -1128,7 +1131,7 @@ def main(argv):
     ap.add_argument("--system", action="store_true",
                     help="cronos, checkers, crown or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--require-loader", action="store_true",
-                    help="with --system on cronos: fail an image whose ramdisk carries no rescue loader (release images)")
+                    help="with --system on cronos or checkers: fail an image whose ramdisk carries no rescue loader (release images)")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos or checkers bench image of the speaker trial (codec modules in /lib/speaker, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
@@ -1156,8 +1159,8 @@ def main(argv):
 
     if args.cpufreq_trial and not args.bench:
         ap.error("--cpufreq-trial needs --bench")
-    if args.require_loader and not (args.system and not args.bench and args.board == "cronos"):
-        ap.error("--require-loader needs --system and --board cronos")
+    if args.require_loader and not (args.system and not args.bench and args.board in SYSTEM_RESCUE_BOARDS):
+        ap.error("--require-loader needs --system and --board cronos or checkers, without --bench")
     if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers", "crown")):
         ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos, checkers or crown")
     errors = check(img, bench=args.bench, kernel_of=other, baseline=args.baseline, board=args.board,

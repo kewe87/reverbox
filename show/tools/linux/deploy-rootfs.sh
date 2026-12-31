@@ -20,8 +20,8 @@
 # vX.Y.Z or spot-vX.Y.Z with --version vX.Y.Z; skips building it here, so the rootfs carries exactly what
 # CI attested instead of a local rebuild; needs gh), TECHO5_BUILD_DIR (on Linux, where the rootfs is built;
 # ~/techo5-build; give each build its own to run them side by side), WPA_SUPPLICANT (2.9 or 2.12; default
-# 2.12 for athena and cronos618, 2.9 for the others), TRIAL_NEEDS_NETWORK (1: this image's slot commits only
-# with a default route; boot.sh).
+# 2.12 for athena, cronos618 and the Reverbox edition of checkers618, 2.9 for the others),
+# TRIAL_NEEDS_NETWORK (1: this image's slot commits only with a default route; boot.sh).
 set -euo pipefail
 
 HOST=${HOST:-}
@@ -298,7 +298,12 @@ echo "== tailscaled: sha256 $(sha256sum "$TS" | cut -d' ' -f1)"
 board=$( (sed -n 's/^T5_BOARD=//p' "${DEVICE_OVERLAY:-/nonexistent}/etc/techo5/device.conf" 2>/dev/null || true) | tail -1)
 # Which wpa_supplicant (see where it is staged, below).
 case "${WPA_SUPPLICANT:-}" in
-'') case "$board" in athena|cronos618) wpa=2.12 ;; *) wpa=2.9 ;; esac ;;
+'') case "$board" in
+	athena|cronos618) wpa=2.12 ;;
+	# The 1st gen Show 5 has a package in the Reverbox edition only ($vendorwake is empty there).
+	checkers618) if [ -z "$vendorwake" ]; then wpa=2.12; else wpa=2.9; fi ;;
+	*) wpa=2.9 ;;
+	esac ;;
 2.9|2.12) wpa=$WPA_SUPPLICANT ;;
 *) echo "WPA_SUPPLICANT takes 2.9 or 2.12, not '$WPA_SUPPLICANT'" >&2; exit 1 ;;
 esac
@@ -440,8 +445,9 @@ else
 fi
 cp "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz "$STAGE/inputs/"
 [ -n "$VENDOR_TGZ" ] && cp "$VENDOR_TGZ" "$STAGE/inputs/vendor.tar.gz"
-# wpa_supplicant: athena and cronos618 take our own build of 2.12.2 (build-wpa-supplicant-show.sh), which
-# links Alpine 3.24's OpenSSL 3; every other board takes the 2.9 set from Alpine 3.12 with its OpenSSL 1.1.
+# wpa_supplicant: athena, cronos618 and the Reverbox edition of checkers618 take our own build of 2.12.2
+# (build-wpa-supplicant-show.sh), which links Alpine 3.24's OpenSSL 3; every other image takes the 2.9 set
+# from Alpine 3.12 with its OpenSSL 1.1.
 # WPA_SUPPLICANT=2.9 keeps the old one, for an athena on Amazon's kernel, whose driver it was pinned for.
 if [ "$wpa" = 2.12 ]; then
 	for b in wpa_supplicant wpa_cli wpa_passphrase; do

@@ -17,9 +17,13 @@ A program with its own window uses it as a module:
     app = module.Show5(ui, work=folder, adb=path, fastboot=path, packages=None, serial=None)
     app.check(), app.backup(), app.install(), app.restore()     each raises module.Fail with text to show,
                                                                 or OSError when this computer's disk fails
+    app.pending()     None, or a run that was not finished (see there); reads this computer only
 
 ui has: lang ('de' or 'en'), say(text), progress(step, steps, text), confirm(question) -> bool,
-ask(question, default='') -> str, secret(question) -> str.
+ask(question, default='') -> str, secret(question) -> str. Texts and questions may hold line breaks.
+
+work is where the backups go; without it, Reverbox-Backup in the user's home folder. It has to be a folder
+that stays: the backup is the only way back.
 
 Only the Python standard library.
 """
@@ -27,6 +31,8 @@ import argparse
 import base64
 import contextlib
 import copy
+import errno
+import functools
 import getpass
 import hashlib
 import importlib.util
@@ -47,7 +53,7 @@ PROGRAM = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import techo5lib  # noqa: E402
-from techo5lib import Adb, CONSOLE_TECHO5, Console, Fail, Fastboot, ed25519_verify, hash_file  # noqa: E402
+from techo5lib import CONSOLE_TECHO5, Console, Fail, ed25519_verify, hash_file  # noqa: E402
 
 
 def _load(name, *path):
@@ -66,9 +72,8 @@ show = _load('t5_install_show', 'install-show.py')
 extract_fpga = _load('t5_extract_fpga', 'linux', 'mt8163', 'kernel', 'extract_fpga.py')
 
 REPO = 'kewe87/reverbox'
-# The public half of the key Reverbox's releases are signed with: reverboxlib.RELEASE_KEYS on the release
-# branch (tools/reverboxlib.py:33). techo5lib.RELEASE_KEY is another project's and is not used here.
-RELEASE_KEY = 'O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM='
+# The public half of the key Reverbox's releases are signed with; each project's is its own.
+RELEASE_KEY = techo5lib.RELEASE_KEYS[REPO]
 RELEASE_URL = 'https://github.com/' + REPO + '/releases/latest/download/'
 MANIFEST = 'manifest.json'
 # linux-firmware's Bluetooth patch for the MT7668 (linux/mt8163/kernel/bench/init, PR2H_SHA). Installed
@@ -105,21 +110,47 @@ BOARDS = {
 }
 OTHER_BOARDS = {'cronos': 'Echo Show 5 (2. Gen)', 'crown': 'Echo Show 8 (1. Gen)', 'athena': 'Echo Show 8 (2. Gen)'}
 
+# How a person gets the Show into TWRP, said wherever TWRP is needed.
+TWRP_KEYS = ('So startest du TWRP: Zieh den Strom ab, halte die Lauter-Taste gedrückt und steck den Strom wieder an.',
+             'To start TWRP: unplug the power, hold the volume up button, plug the power back in.')
+IF_NO_TWRP = tuple(lead + TWRP_KEYS[i] for i, lead in enumerate(('Nur falls der Show kein TWRP mehr zeigt: ',
+                                                                 'Only if the Show no longer shows TWRP: ')))
+
 # Every text a person reads, (German, English).
 TEXTS = {
+    'nothing_changed': ('Am Gerät wurde nichts geändert.', 'Nothing was changed on the unit.'),
+    'half_done': ('Am Show ist eine Installation oder ein Zurückspielen noch nicht fertig: Lass ihn in TWRP, '
+                  'starte ihn nicht neu und starte dieses Programm erneut. ' + IF_NO_TWRP[0],
+                  'An install or a restore on the Show is not finished: leave it in TWRP, do not restart it, and '
+                  'start this program again. ' + IF_NO_TWRP[1]),
+    'disconnect': ('Die Verbindung zum Show ist beim Schritt „%s“ abgerissen. Lass den Strom dran, prüfe das '
+                   'USB-Kabel (Datenkabel, fest eingesteckt) und starte das Programm erneut, es macht weiter. '
+                   + IF_NO_TWRP[0],
+                   'The connection to the Show was lost at the step "%s". Keep the power plugged in, check the USB '
+                   'cable (a data cable, firmly plugged in) and start the program again, it carries on. '
+                   + IF_NO_TWRP[1]),
+    # Instead of any way into TWRP (which is by the plug) while the bootloader is unchecked, and after Ctrl+C.
+    'keep_power': ('Am Show ist noch etwas nicht fertig. Lass den Strom dran, zieh ihn nicht ab und starte den Show '
+                   'nicht neu. Steck nur das USB-Kabel neu (Datenkabel) oder nimm einen anderen Anschluss am '
+                   'Computer und starte dieses Programm erneut, es macht weiter. Die Sicherung liegt in %s',
+                   'Something on the Show is not finished. Keep the power plugged in, do not unplug it and do not '
+                   'restart the Show. Only replug the USB cable (a data cable) or use another port on this computer, '
+                   'and start this program again, it carries on. The backup is in %s'),
     'find': ('Suche den Echo Show …', 'Looking for the Echo Show …'),
-    'no_unit': ('Kein Echo Show gefunden. Starten Sie den Show in TWRP (wie beim Entsperren beschrieben), '
-                'verbinden Sie ihn mit einem USB-Datenkabel und starten Sie das Programm erneut.',
-                'No Echo Show found. Start the Show in TWRP (as the unlock instructions say), connect it with a '
-                'USB data cable and start this again.'),
-    'several': ('Es sind mehrere Geräte angeschlossen. Bitte nur den Echo Show angeschlossen lassen.',
+    'no_unit': ('Kein Echo Show gefunden. Starte den Show in TWRP, verbinde ihn mit einem USB-Datenkabel und '
+                'starte das Programm erneut. ' + TWRP_KEYS[0],
+                'No Echo Show found. Start the Show in TWRP, connect it with a USB data cable and start this '
+                'again. ' + TWRP_KEYS[1]),
+    'several': ('Es sind mehrere Geräte angeschlossen. Lass nur den Echo Show angeschlossen.',
                 'More than one device is connected. Leave only the Echo Show plugged in.'),
-    'locked': ('Der Bootloader dieses Geräts ist gesperrt. Bitte zuerst entsperren. Am Gerät wurde nichts geändert.',
+    'locked': ('Der Bootloader dieses Geräts ist gesperrt. Entsperre ihn zuerst. Am Gerät wurde nichts geändert.',
                "This unit's bootloader is locked. Unlock it first. Nothing was changed on it."),
-    'in_fastboot': ('Der Show steht im Fastboot-Modus. Bitte TWRP (Wiederherstellung) starten und erneut versuchen.',
-                    'The Show is in fastboot. Start TWRP (recovery) and try again.'),
-    'not_twrp': ('Der Show läuft nicht in TWRP. Ohne TWRP ist er nicht entsperrt oder nicht in der Wiederherstellung.',
-                 'The Show is not running TWRP. Without TWRP it is not unlocked, or not in recovery.'),
+    'in_fastboot': ('Der Show steht im Fastboot-Modus. Starte TWRP und versuch es erneut. ' + TWRP_KEYS[0],
+                    'The Show is in fastboot. Start TWRP and try again. ' + TWRP_KEYS[1]),
+    'not_twrp': ('Der Show läuft nicht in TWRP. Ohne TWRP ist er nicht entsperrt oder nicht in der '
+                 'Wiederherstellung. ' + TWRP_KEYS[0],
+                 'The Show is not running TWRP. Without TWRP it is not unlocked, or not in recovery. '
+                 + TWRP_KEYS[1]),
     'other_board': ('Das ist ein %s. Dieses Programm kann bisher nur den Echo Show 5 (1. Gen). Nichts wurde geändert.',
                     'This is an %s. So far this only installs the Echo Show 5 (1st gen). Nothing was changed.'),
     'unknown_board': ('Unbekanntes Gerät „%s“. Nichts wurde geändert.', 'Unknown device "%s". Nothing was changed.'),
@@ -129,8 +160,8 @@ TEXTS = {
               'This TWRP lacks programs: %s. Nothing was changed.'),
     'space': ('Zu wenig Platz auf diesem Computer: %d MB nötig, %d MB frei (%s).',
               'Not enough room on this computer: %d MB needed, %d MB free (%s).'),
-    'space_unit': ('Die Systempartition des Show ist zu klein. Nichts wurde geändert.',
-                   "The Show's system partition is too small. Nothing was changed."),
+    'space_unit': ('Die Systempartition des Show ist zu klein.',
+                   "The Show's system partition is too small."),
     'package': ('Das Installationspaket kann nicht verwendet werden: %s', 'The install package cannot be used: %s'),
     'package_signature': ('Die Signatur ist falsch. Das Paket wird nicht installiert.',
                           'The signature is wrong. The package is not installed.'),
@@ -138,22 +169,21 @@ TEXTS = {
     'package_nothing': ('Es enthält nichts für diesen Echo Show (%s fehlt).',
                         'It holds nothing for this Echo Show (%s is missing).'),
     'reading': ('Sichere %s (%d MB) …', 'Saving %s (%d MB) …'),
-    'read_bad': ('Die Sicherung von %s ist unvollständig oder fehlerhaft. Kabel prüfen und erneut starten. '
-                 'Am Gerät wurde nichts geändert.',
-                 'The copy of %s is incomplete or damaged. Check the cable and start again. Nothing was changed '
-                 'on the unit.'),
+    'read_bad': ('Die Sicherung von %s ist unvollständig oder fehlerhaft. Prüfe das Kabel und starte das Programm '
+                 'erneut.',
+                 'The copy of %s is incomplete or damaged. Check the cable and start again.'),
     'backup_broken': ('Die Sicherung auf diesem Computer ist unvollständig (%s), und am Show wurde schon etwas '
-                      'geändert. Es wird nichts geschrieben. Stellen Sie die Datei wieder her: %s',
+                      'geändert. Es wird nichts geschrieben. Stell die Datei wieder her: %s',
                       'The backup on this computer is incomplete (%s), and the Show has already been changed. '
                       'Nothing is written. Bring the file back: %s'),
     'already': ('Auf diesem Show ist schon Reverbox, und die Sicherung des Originals liegt nicht auf diesem '
-                'Computer. Bitte den Computer verwenden, mit dem zuerst installiert wurde. Nichts wurde geändert.',
+                'Computer. Nimm den Computer, mit dem zuerst installiert wurde. Nichts wurde geändert.',
                 'This Show already has Reverbox, and the backup of the original is not on this computer. Use the '
                 'computer the first install ran on. Nothing was changed.'),
     'comparing': ('Vergleiche %s mit der Sicherung …', 'Comparing %s with the backup …'),
     'evaluate': ('Werte die Sicherung aus …', 'Looking through the backup …'),
-    'microloader': ('Dieser Show wurde mit einem alten Entsperr-Werkzeug entsperrt. Bitte zuerst auf die aktuelle '
-                    'Version (amonet v2) aktualisieren.',
+    'microloader': ('Dieser Show wurde mit einem alten Entsperr-Werkzeug entsperrt. Bring ihn zuerst auf den '
+                    'aktuellen Stand (amonet v2).',
                     'This Show was unlocked with an old unlock tool. Update to the current one (amonet v2) first.'),
     'part_wifi': ('WLAN-Firmware', 'Wi-Fi firmware'),
     'part_audio': ('Lautsprecher-Abstimmung', 'speaker tuning'),
@@ -167,28 +197,50 @@ TEXTS = {
     'panel_ok': ('unterstützt', 'supported'),
     'panel_untried': ('noch nie erprobt', 'never tried yet'),
     'panel_not': ('nicht unterstützt', 'not supported'),
+    'panel_unknown': ('Display unbekannt: Der Show nennt nicht, welches er hat.',
+                      'Screen unknown: the Show does not say which one it has.'),
+    'disk_full': ('Der Datenträger dieses Computers ist voll (%s). Schaffe Platz und starte das Programm erneut.',
+                  "This computer's disk is full (%s). Free some space and start the program again."),
     'kaeru_known': ('Entsperr-Werkzeug: bekannter Stand (amonet-checkers v2.0.1), das Startlogo wird gesetzt',
                     'Unlock tool: known build (amonet-checkers v2.0.1), the boot logo will be set'),
     'kaeru_unknown': ('Entsperr-Werkzeug: unbekannter Stand, das Startlogo wird ausgelassen',
                       'Unlock tool: unknown build, the boot logo will be left alone'),
     'ready': ('Ergebnis: Dieser Show kann installiert werden.', 'Result: this Show can be installed.'),
-    'not_ready': ('Ergebnis: Nicht installierbar. Es fehlt: %s. Am Gerät wurde nichts geändert.',
-                  'Result: cannot be installed. Missing: %s. Nothing was changed on the unit.'),
+    'not_ready': ('Ergebnis: Nicht installierbar. Es fehlt: %s.', 'Result: cannot be installed. Missing: %s.'),
     'report': ('Bericht (ohne Seriennummer, Netzwerknamen und Kennwörter): %s',
                'Report (no serial number, network names or passwords): %s'),
     'panel_confirm': ('Das Display dieses Show wird nicht unterstützt, der Bildschirm kann dunkel bleiben. '
                       'Trotzdem installieren?',
                       "This Show's screen is not supported and may stay dark. Install anyway?"),
-    'confirm': ('Jetzt installieren? Fire OS wird ersetzt, und alle Daten auf dem Show werden gelöscht.',
-                'Install now? Fire OS is replaced and all data on the Show is erased.'),
-    'cancelled': ('Abgebrochen. Am Gerät wurde nichts geändert.', 'Cancelled. Nothing was changed on the unit.'),
-    'ask_wifi': ('Name Ihres WLANs (leer lassen, um das WLAN später am Show einzurichten)',
+    'confirm': ('Lies das vor dem Installieren:\n'
+                '- Alle Daten auf dem Show werden gelöscht, Fire OS wird durch Reverbox ersetzt.\n'
+                '- %s\n'
+                '- Zieh währenddessen weder Strom noch USB-Kabel ab.\n'
+                '- Zurück geht es nur über die Sicherung in %s\n'
+                '- Die Rückkehr zu Fire OS ist an diesem Modell noch nicht erprobt.\n'
+                'Jetzt installieren?',
+                'Please read before installing:\n'
+                '- All data on the Show is erased, Fire OS is replaced by Reverbox.\n'
+                '- %s\n'
+                '- Do not unplug the power or the USB cable while it runs.\n'
+                '- The only way back is the backup in %s\n'
+                '- Going back to Fire OS has not been tried on this model yet.\n'
+                'Install now?'),
+    'confirm_logo': ("Das Startlogo wird in den Bootloader des Show geschrieben.",
+                     "The boot logo is written into the Show's bootloader."),
+    'confirm_no_logo': ('Der Bootloader bleibt unberührt (unbekannter Stand des Entsperr-Werkzeugs).',
+                        'The bootloader is left alone (unknown build of the unlock tool).'),
+    'backup_kept': ('Die Sicherung des Originals liegt in %s\nDiesen Ordner musst du unbedingt behalten: Ohne ihn '
+                    'gibt es keinen Weg zurück.',
+                    'The backup of the original is in %s\nKeep this folder: without it there is no way back.'),
+    'cancelled': ('Abgebrochen.', 'Cancelled.'),
+    'ask_wifi': ('Name deines WLANs (leer lassen, um das WLAN später am Show einzurichten)',
                  'Name of your Wi-Fi (leave empty to set Wi-Fi up on the Show later)'),
     'ask_password': ('WLAN-Kennwort', 'Wi-Fi password'),
-    'wifi_bad': ('Der WLAN-Name hat höchstens 32 Zeichen, das Kennwort 8 bis 63. Bitte erneut.',
+    'wifi_bad': ('Der WLAN-Name hat höchstens 32 Zeichen, das Kennwort 8 bis 63. Versuch es noch einmal.',
                  'A Wi-Fi name has at most 32 characters, its password 8 to 63. Again, please.'),
     'ask_name': ('Name für diesen Show (zum Beispiel Küche)', 'A name for this Show (for example Kitchen)'),
-    'keep_plugged': ('Ab jetzt Strom und USB-Kabel nicht mehr abziehen.',
+    'keep_plugged': ('Zieh ab jetzt weder Strom noch USB-Kabel ab.',
                      'From here on, keep the power and the USB cable plugged in.'),
     'erase_data': ('Lösche die Benutzerdaten …', 'Erasing the user data …'),
     'store': ('Richte den Speicher für Reverbox ein …', "Setting up Reverbox's storage …"),
@@ -199,37 +251,125 @@ TEXTS = {
     'logo': ('Setze das Startlogo …', 'Setting the boot logo …'),
     'logo_done': ('Startlogo gesetzt.', 'Boot logo set.'),
     'logo_kept': ('Das Startlogo bleibt unverändert (%s).', 'The boot logo stays as it was (%s).'),
-    'step_failed': ('Schritt „%s“ ist auf dem Show fehlgeschlagen. Programm einfach erneut starten, es macht '
-                    'weiter. (%s)',
-                    'The step "%s" failed on the Show. Just start the program again, it carries on. (%s)'),
-    'boot_restored': ('Die Startpartition ließ sich nicht richtig schreiben. Die ursprüngliche wurde '
-                      'zurückgespielt.',
-                      'The boot partition did not write correctly. The original one was put back.'),
-    'boot_broken': ('Die Startpartition ließ sich nicht schreiben und nicht zurückspielen. Den Show NICHT neu '
-                    'starten, Kabel prüfen und „Zurückspielen“ ausführen.',
-                    'The boot partition could not be written or put back. Do NOT restart the Show; check the '
-                    'cable and run "restore".'),
+    'logo_failed': ('Das Startlogo ließ sich nicht setzen. Der Bootloader wird jetzt geprüft …',
+                    'The boot logo could not be set. Checking the bootloader now …'),
+    'kaeru_repair': ('Der Bootloader des Show ist nicht in Ordnung. Schreibe die gesicherte Fassung zurück …',
+                     "The Show's bootloader is not in order. Writing the saved copy back …"),
+    'kaeru_repaired': ('Der Bootloader ist aus der Sicherung wiederhergestellt und geprüft.',
+                       'The bootloader is restored from the backup and checked.'),
+    'kaeru_unsafe': ('ACHTUNG: Der Bootloader des Show ließ sich nicht prüfen oder reparieren. Lass den Strom dran '
+                     'und starte den Show NICHT neu, sonst startet er womöglich nie wieder. Prüfe das USB-Kabel und '
+                     'starte dieses Programm erneut: Es repariert den Bootloader zuerst. Die Sicherung liegt in %s',
+                     "WARNING: the Show's bootloader could not be checked or repaired. Keep the power plugged in "
+                     'and do NOT restart the Show, or it may never start again. Check the USB cable and start this '
+                     'program again: it repairs the bootloader first. The backup is in %s'),
+    'kaeru_damaged': ('ACHTUNG: Der Bootloader des Show ist nicht in Ordnung. Lass den Strom dran und starte den '
+                      'Show NICHT neu. Die Installation oder „Zurückspielen“ repariert ihn zuerst.',
+                      "WARNING: the Show's bootloader is not in order. Keep the power plugged in and do NOT restart "
+                      'the Show. Installing or "restore" repairs it first.'),
+    'step_failed': ('Schritt „%s“ ist auf dem Show fehlgeschlagen. Lass den Show in TWRP und starte das Programm '
+                    'erneut, es macht weiter. (%s) ' + IF_NO_TWRP[0],
+                    'The step "%s" failed on the Show. Leave the Show in TWRP and start the program again, it '
+                    'carries on. (%s) ' + IF_NO_TWRP[1]),
+    'boot_restored': ('Die Startpartition ließ sich nicht richtig schreiben; die ursprüngliche wurde '
+                      'zurückgespielt. Auf dem Systemplatz liegt aber schon Reverbox, ein Neustart ginge also ins '
+                      'Leere: Lass den Show in TWRP, starte ihn nicht neu, prüfe das USB-Kabel und starte das '
+                      'Programm erneut. ' + IF_NO_TWRP[0],
+                      'The boot partition did not write correctly; the original one was put back. The system '
+                      'partition already holds Reverbox though, so a restart would lead nowhere: leave the Show in '
+                      'TWRP, do not restart it, check the USB cable and start the program again. '
+                      + IF_NO_TWRP[1]),
+    'boot_broken': ('Die Startpartition ließ sich nicht schreiben und nicht zurückspielen. Starte den Show NICHT '
+                    'neu, lass den Strom dran, prüfe das USB-Kabel und starte das Programm erneut. '
+                    + IF_NO_TWRP[0],
+                    'The boot partition could not be written or put back. Do NOT restart the Show; keep the power '
+                    'plugged in, check the USB cable and start the program again. ' + IF_NO_TWRP[1]),
     'first_boot': ('Starte den Show neu und warte auf den ersten Start (bis zu 5 Minuten) …',
                    'Restarting the Show and waiting for its first start (up to 5 minutes) …'),
     'done': ('Fertig. Reverbox läuft.', 'Done. Reverbox is running.'),
-    'done_unseen': ('Installiert. Dieser Computer konnte den Start nicht bestätigen: Sehen Sie auf den Bildschirm '
-                    'des Show. Bleibt er nach 10 Minuten dunkel, in TWRP starten und „Zurückspielen“ wählen.',
+    'done_unseen': ('Installiert. Dieser Computer konnte den Start nicht bestätigen: Schau auf den Bildschirm des '
+                    'Show. Bleibt er nach 10 Minuten dunkel:\n'
+                    '- Rettungsmodus: Zieh den Strom ab und steck ihn wieder an, und sobald das Startlogo erscheint, '
+                    'halte beide Lautstärke-Tasten gedrückt.\n'
+                    '- Zurück zu Fire OS: ' + TWRP_KEYS[0] + ' Wähle dann in diesem Programm „Zurückspielen“.',
                     'Installed. This computer could not confirm the start: look at the Show\'s screen. If it is '
-                    'still dark after 10 minutes, start TWRP and choose "restore".'),
-    'no_backup': ('Keine vollständige Sicherung dieses Show auf diesem Computer (%s). Nichts wurde geändert.',
-                  'No complete backup of this Show on this computer (%s). Nothing was changed.'),
+                    'still dark after 10 minutes:\n'
+                    '- Rescue mode: unplug the power and plug it back in, and as soon as the boot logo appears, hold '
+                    'both volume buttons.\n'
+                    '- Back to Fire OS: ' + TWRP_KEYS[1] + ' Then choose "restore" in this program.'),
+    'no_backup': ('Keine vollständige Sicherung dieses Show auf diesem Computer (%s).',
+                  'No complete backup of this Show on this computer (%s).'),
     'restore_confirm': ('Fire OS zurückspielen? Alle Daten auf dem Show (auch Reverbox und seine Einstellungen) '
                         'sind danach weg.',
                         'Put Fire OS back? All data on the Show (Reverbox and its settings too) will be gone.'),
     'restoring': ('Spiele %s zurück: %d von %d MB', 'Putting %s back: %d of %d MB'),
-    'restore_failed': ('%s ließ sich nicht richtig zurückspielen. Den Show nicht neu starten und erneut versuchen.',
-                       '%s did not come back correctly. Do not restart the Show, and try again.'),
-    'restored': ('Fire OS ist wieder da. Der Show startet neu.', 'Fire OS is back. The Show is restarting.'),
-    'wait_twrp': ('TWRP ist nach dem Neustart nicht zurückgekommen. Programm erneut starten.',
-                  'TWRP did not come back after the restart. Start the program again.'),
+    'restore_failed': ('%s ließ sich nicht richtig zurückspielen. Starte den Show nicht neu, lass den Strom dran, '
+                       'prüfe das USB-Kabel und führe „Zurückspielen“ erneut aus. ' + IF_NO_TWRP[0],
+                       '%s did not come back correctly. Do not restart the Show, keep the power plugged in, check '
+                       'the USB cable and run "restore" again. ' + IF_NO_TWRP[1]),
+    'restored': ('System- und Startpartition sind bitgleich aus der Sicherung zurückgeschrieben. Ob Fire OS damit '
+                 'wieder startet, ist an diesem Modell noch nicht erprobt. Der Show startet jetzt neu. Tut sich '
+                 'nichts: ' + TWRP_KEYS[0],
+                 'The system and boot partitions are written back from the backup, bit for bit. Whether Fire OS '
+                 'starts with them has not been tried on this model yet. The Show is restarting now. If nothing '
+                 'happens: ' + TWRP_KEYS[1]),
+    'wait_twrp': ('TWRP ist nach dem Neustart nicht zurückgekommen. ' + TWRP_KEYS[0]
+                  + ' Starte dann das Programm erneut.',
+                  'TWRP did not come back after the restart. ' + TWRP_KEYS[1] + ' Then start the program again.'),
     'yes_no': ('[j/N]', '[y/N]'),
     'error': ('Fehler', 'Error'),
 }
+
+
+# adb and fastboot are never handed the keyboard: adb shell and exec-out would take what is typed for this
+# program. techo5lib starts them with whatever this program has, hence these.
+
+class Adb(techo5lib.Adb):
+    def __init__(self, serial, exe='adb'):
+        super().__init__(serial, exe)
+        self.stdin = subprocess.DEVNULL     # run(), so sh, push, state and reboot
+
+    def exec_out_to_file(self, command, path):
+        with open(path, 'wb') as f:
+            return subprocess.run(self.cmd + ['exec-out', command], stdin=subprocess.DEVNULL, stdout=f,
+                                  stderr=subprocess.DEVNULL).returncode
+
+
+def adb_devices(exe):
+    """(serial, state) of the units adb sees; techo5lib.adb_devices (tools/techo5lib.py)."""
+    r = subprocess.run(techo5lib.tool(exe) + ['devices', '-l'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE)
+    lines = (line.split() for line in r.stdout.decode('utf-8', 'replace').splitlines()[1:])
+    return [(f[0], f[1]) for f in lines if len(f) > 1 and not f[0].startswith('*')]
+
+
+def _fastboot(exe, args):
+    """What fastboot prints, or '' when it cannot be run or does not answer."""
+    try:
+        r = subprocess.run(techo5lib.tool(exe) + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return r.stdout.decode('utf-8', 'replace')
+
+
+def fastboot_getvar(exe, serial, name):
+    return show.getvar(_fastboot(exe, ['-s', serial, 'getvar', name]), name)
+
+
+def _sync_file(path):
+    with open(path, 'r+b') as f:
+        os.fsync(f.fileno())
+
+
+def _sync_dir(path):
+    """The names in a folder, where the system can be asked to (Windows cannot)."""
+    if os.name != 'nt':
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def system_language():
@@ -592,18 +732,36 @@ class _ImageCheck(cronos.Install):
 
 # ------------------------------------------------------------------------------------- the install
 
+def _public(method):
+    """A run a person starts: what it refuses with never asks for the plug while the bootloader is unchecked."""
+    @functools.wraps(method)
+    def run(self):
+        try:
+            return method(self)
+        except Fail as e:
+            text = self._never_unplug(str(e))
+            if text == str(e):
+                raise
+            raise Fail(text) from e
+    return run
+
+
 class Show5:
-    CHUNK_MB = 32           # a restore goes through TWRP's RAM disk in pieces of this size
+    CHUNK_MB = 32          # a restore goes through TWRP's RAM disk in pieces of this size
     STORE_SPARE = 64 * MIB  # left free in the system partition beside what goes into it
     BOOT_SECONDS = 300
     BOOT_EVERY = 5
     TWRP_SECONDS = 240
+    DATA_SECONDS = 30       # how long /data may take to be mounted once TWRP answers
     TWRP_EVERY = 3
     key = RELEASE_KEY
 
     def __init__(self, ui, work=None, adb='adb', fastboot='fastboot', packages=None, serial=None):
         self.ui = ui
-        self.work = os.path.abspath(work or os.path.join(PROGRAM, 'reverbox-show5'))
+        # In the user's own folder, not beside the program: the unpacked download gets deleted, the only copy
+        # of the original must not go with it.
+        self.work = os.path.abspath(work or os.path.join(os.path.expanduser('~'), 'Reverbox-Backup'))
+        self._folder = None     # (serial, path), see folder()
         self.adb_exe, self.fastboot_exe = adb, fastboot
         beside = os.path.join(PROGRAM, 'packages')
         if packages is None and os.path.isfile(os.path.join(beside, MANIFEST)):
@@ -620,7 +778,7 @@ class Show5:
 
     def boot_check(self, path, table):
         """check-boot.py on a boot image, the rescue loader required: (status, output)."""
-        p = subprocess.run([sys.executable, '-B', cronos.CHECK_BOOT, '--board', table.key, '--system', '--rescue',
+        p = subprocess.run([sys.executable, '-B', cronos.CHECK_BOOT, '--board', table.key, '--system', '--require-loader',
                             '--baseline', os.path.join(cronos.KERNEL_DIR, table.baseline), path],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return p.returncode, p.stdout.decode('utf-8', 'replace')
@@ -637,8 +795,44 @@ class Show5:
         """A command that has to succeed."""
         out = self.sh(command + ' && echo T5-OK')
         if not out.split('\n')[-1].strip() == 'T5-OK':
-            raise Fail(self.t('step_failed') % (step, (out.strip().split('\n') or [''])[-1][:200]))
+            raise self._broke(step, (out.strip().split('\n') or [''])[-1])
         return out
+
+    def _broke(self, step, detail=''):
+        """The reason a step on the unit failed: a lost connection, or what it said."""
+        if self.adb.state() != 'recovery':
+            return Fail(self.t('disconnect') % step)
+        return Fail(self.t('step_failed') % (step, detail[:200]))
+
+    def _untouched(self, text):
+        """text, followed by what can truthfully be said about the unit."""
+        state = self.state()
+        if not state.get('writing'):
+            return text + ' ' + self.t('nothing_changed')
+        return text if state.get('installed') else text + ' ' + self.t('half_done')
+
+    def keep_power(self, run):
+        """What a person has to do about a run of pending() that stopped in its tracks."""
+        return self.t('keep_power') % run['folder']
+
+    def _unchecked(self):
+        """The run whose bootloader write has not been read back as good, or None."""
+        run = self.pending()
+        return run if run and run['bootloader'] == 'unsafe' else None
+
+    def _never_unplug(self, text):
+        """text, while the bootloader is unchecked: without its way into TWRP, with what holds instead."""
+        run = self._unchecked()
+        if not run or text in (self.keep_power(run), self.t('kaeru_unsafe') % run['folder']):
+            return text
+        for sentence in (IF_NO_TWRP, TWRP_KEYS):
+            text = text.replace(sentence[0 if self.ui.lang == 'de' else 1], '')
+        return text.strip() + ' ' + self.keep_power(run)
+
+    def _not_there(self, key):
+        """The Fail for a unit that is not found in TWRP."""
+        run = self._unchecked()
+        return Fail(self.keep_power(run) if run else self.t(key))
 
     def dev(self, name):
         return '/dev/block/mmcblk0p%d' % self.parts[name]
@@ -647,27 +841,25 @@ class Show5:
         return (self.sh('sha256sum %s' % path).split() or [''])[0]
 
     def push(self, local, remote, step):
-        self.adb.push(local, remote)
+        try:
+            self.adb.push(local, remote)
+        except Fail as e:
+            raise self._broke(step, str(e)) from e
         if self.unit_sha(remote) != hash_file(local):
-            raise Fail(self.t('step_failed') % (step, remote))
+            raise self._broke(step, remote)
 
     def mounts(self):
         return [line.split() for line in self.sh('cat /proc/mounts').split('\n') if len(line.split()) > 1]
 
     def _fastboot_serials(self):
-        try:
-            r = subprocess.run(techo5lib.tool(self.fastboot_exe) + ['devices'], stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        return [f[0] for f in (line.split() for line in r.stdout.decode('utf-8', 'replace').split('\n'))
+        return [f[0] for f in (line.split() for line in _fastboot(self.fastboot_exe, ['devices']).split('\n'))
                 if len(f) > 1 and f[1] == 'fastboot']
 
     def connect(self):
         """Finds the one unit in TWRP and makes sure it is a board this installs. Only reads."""
         self.ui.say(self.t('find'))
         techo5lib.need(self.adb_exe, 'adb')
-        units = techo5lib.adb_devices(self.adb_exe)
+        units = adb_devices(self.adb_exe)
         if self.serial:
             units = [u for u in units if u[0] == self.serial]
         recovery = [u for u in units if u[1] == 'recovery']
@@ -676,13 +868,15 @@ class Show5:
         if not recovery:
             waiting = [s for s in self._fastboot_serials() if not self.serial or s == self.serial]
             if waiting:
-                status = show.fastboot_getvar(Fastboot(waiting[0], self.fastboot_exe), 'unlock_status')
-                raise Fail(self.t('locked' if status.lower() in ('false', 'no', 'locked') else 'in_fastboot'))
-            raise Fail(self.t('not_twrp' if units else 'no_unit'))
+                status = fastboot_getvar(self.fastboot_exe, waiting[0], 'unlock_status')
+                if status.lower() in ('false', 'no', 'locked'):
+                    raise Fail(self.t('locked'))
+                raise self._not_there('in_fastboot')
+            raise self._not_there('not_twrp' if units else 'no_unit')
         self.serial = recovery[0][0]
         self.adb = Adb(self.serial, self.adb_exe)
         if not self.sh('getprop ro.twrp.version'):
-            raise Fail(self.t('not_twrp'))
+            raise self._not_there('not_twrp')
         product = self.sh('getprop ro.product.device').strip().lower()
         if product in OTHER_BOARDS:
             raise Fail(self.t('other_board') % OTHER_BOARDS[product])
@@ -725,7 +919,39 @@ class Show5:
     # ------------------------------------------------------------------ the backup
 
     def folder(self):
-        return os.path.join(self.work, 'backups', re.sub(r'[^A-Za-z0-9_-]', '_', self.serial))
+        """This unit's folder in work. Its name is a date, so that paths shown and copied around do not
+        carry the serial number; which unit it belongs to is in its unit.json."""
+        if self._folder is None or self._folder[0] != self.serial:
+            try:
+                entries = sorted(os.listdir(self.work))
+            except FileNotFoundError:
+                entries = []
+            for name in entries:
+                try:
+                    with open(os.path.join(self.work, name, 'unit.json'), encoding='utf-8') as f:
+                        if json.load(f).get('serial') == self.serial:
+                            break
+                except (OSError, ValueError, AttributeError):
+                    pass
+            else:
+                first = name = time.strftime('show5-%Y%m%d')
+                n = 1
+                while os.path.exists(os.path.join(self.work, name)):
+                    n += 1
+                    name = '%s-%d' % (first, n)
+            self._folder = (self.serial, os.path.join(self.work, name))
+        return self._folder[1]
+
+    def _claim_folder(self):
+        os.makedirs(self.folder(), exist_ok=True)
+        path = os.path.join(self.folder(), 'unit.json')
+        if not os.path.exists(path):
+            with open(path + '.part', 'w', encoding='utf-8') as f:
+                json.dump({'serial': self.serial, 'board': self.board['table'].key}, f)
+            os.replace(path + '.part', path)
+
+    def _say_kept(self):
+        self.ui.say(self.t('backup_kept') % self.folder())
 
     def _wanted(self):
         """(file, device, bytes) of everything saved: every partition but cache and userdata, and the
@@ -753,7 +979,10 @@ class Show5:
         path = os.path.join(self.folder(), 'state.json')
         with open(path + '.part', 'w', encoding='utf-8') as f:
             json.dump(state, f)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(path + '.part', path)
+        _sync_dir(self.folder())
 
     def _sums(self):
         out = {}
@@ -800,6 +1029,14 @@ class Show5:
             return False
 
     def _save(self):
+        try:
+            self._copy_unit()
+        except OSError as e:
+            if e.errno != errno.ENOSPC:
+                raise
+            raise Fail(self._untouched(self.t('disk_full') % self.work)) from e
+
+    def _copy_unit(self):
         """Every partition of _wanted() on this computer, checked against the unit. Once the unit has
         been written, what is saved is only checked here and never read again: the unit no longer holds
         the original."""
@@ -812,9 +1049,12 @@ class Show5:
         if self._unit_is_store() and not (os.path.isfile(system) and not self._file_is_store(system)):
             raise Fail(self.t('already'))
         if written:
+            if self.state().get('bootloader') != 'unsafe':
+                self._refresh_expdb(sums)
+            self._say_kept()
             return
         need = sum(size for name, _, size in wanted if not self._saved(name, size, sums)) + 1024 * MIB
-        os.makedirs(self.folder(), exist_ok=True)
+        self._claim_folder()
         free = self.free_bytes(self.folder())
         if free < need:
             raise Fail(self.t('space') % (need // MIB, free // MIB, self.folder()))
@@ -825,28 +1065,143 @@ class Show5:
                 if self.unit_sha(device) == sums[name]:
                     continue
             self.ui.progress(i + 1, len(wanted), self.t('reading') % (name[:-4], size // MIB))
-            for attempt in (1, 2):
-                self.adb.exec_out_to_file('dd if=%s bs=1048576 2>/dev/null' % device, path + '.partial')
-                got = hash_file(path + '.partial')
-                if os.path.getsize(path + '.partial') == size and got == self.unit_sha(device):
-                    break
-                if attempt == 2:
-                    os.remove(path + '.partial')
-                    raise Fail(self.t('read_bad') % name[:-4])
-            # An earlier copy of what a restore writes, and of the bootloader's partition, is kept beside
-            # the new one: after a restore expdb still holds our logo.
-            if os.path.isfile(path) and sums.get(name) != got and name in [
-                    os.path.basename(self.part_file(n)) for n in ('system', 'boot', 'expdb')]:
-                os.replace(path, '%s.old-%s' % (path, time.strftime('%Y%m%d-%H%M%S')))
-            os.replace(path + '.partial', path)
-            sums[name] = got
-            self._write_sums(sums)
+            self._fetch(name, device, size, sums)
+        # On the disk, not only in this computer's memory, before anything is written to the unit.
+        for name in [w[0] for w in wanted] + ['SHA256SUMS', 'unit.json']:
+            _sync_file(os.path.join(self.folder(), name))
+        _sync_dir(self.folder())
+        _sync_dir(self.work)
+        self._say_kept()
 
+    def _fetch(self, name, device, size, sums):
+        """One partition from the unit into its folder, checked against the unit, and its sum noted."""
+        path = os.path.join(self.folder(), name)
+        for attempt in (1, 2):
+            self.adb.exec_out_to_file('dd if=%s bs=1048576 2>/dev/null' % device, path + '.partial')
+            got = hash_file(path + '.partial')
+            length = os.path.getsize(path + '.partial')
+            if length == size and got == self.unit_sha(device):
+                break
+            if length < size and self.free_bytes(self.folder()) < size - length + MIB:
+                os.remove(path + '.partial')    # not the cable: adb could not write the rest
+                raise Fail(self._untouched(self.t('disk_full') % self.work))
+            if attempt == 2:
+                os.remove(path + '.partial')
+                raise Fail(self._untouched(self.t('read_bad') % name[:-4]))
+        # An earlier copy of what a restore writes, and of the bootloader's partition, is kept beside
+        # the new one: after a restore expdb still holds our logo.
+        if os.path.isfile(path) and sums.get(name) != got and name in [
+                os.path.basename(self.part_file(n)) for n in ('system', 'boot', 'expdb')]:
+            os.replace(path, '%s.old-%s' % (path, time.strftime('%Y%m%d-%H%M%S')))
+        os.replace(path + '.partial', path)
+        sums[name] = got
+        self._write_sums(sums)
+
+    def _refresh_expdb(self, sums):
+        """The backup's expdb again where the unit's is neither that copy nor a known kaeru. With no
+        bootloader write of this program open, somebody else changed it (a newer unlock tool, say): it is
+        saved as it is now, and the logo's step, which goes by the saved copy, leaves it alone."""
+        if self._kaeru_good(self._saved_expdb()):
+            return
+        name, device, size = next(w for w in self._wanted() if w[1] == self.dev('expdb'))
+        self._fetch(name, device, size, sums)
+        for saved in (name, 'SHA256SUMS'):
+            _sync_file(os.path.join(self.folder(), saved))
+        _sync_dir(self.folder())
+
+    def pending(self):
+        """A run that has written to a unit and not finished: None, or {'stage': 'install' or 'restore',
+        'since': when that run began writing (seconds since 1970), 'folder': that unit's backup,
+        'bootloader': 'unsafe' from before the first write into the bootloader until it has been read back as
+        good, else 'ok'}. While it is 'unsafe' the Show must keep its power. Reads this computer's disk only,
+        no unit has to be connected. Of several an 'unsafe' one first, then the newest; with serial given (or
+        after a connect), only that unit's."""
+        found = []
+        try:
+            names = os.listdir(self.work)
+        except OSError:
+            return None
+        for name in names:
+            folder = os.path.join(self.work, name)
+            try:
+                with open(os.path.join(folder, 'state.json'), encoding='utf-8') as f:
+                    state = json.load(f)
+                with open(os.path.join(folder, 'unit.json'), encoding='utf-8') as f:
+                    serial = json.load(f)['serial']
+                unsafe = state.get('bootloader') == 'unsafe'
+                if (unsafe or state['writing'] and not state.get('installed')) and self.serial in (None, serial):
+                    found.append({'stage': state['stage'], 'since': state['since'], 'folder': folder,
+                                  'bootloader': 'unsafe' if unsafe else 'ok'})
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue        # not a unit's folder, or nothing has been written
+        return max(found, key=lambda run: (run['bootloader'] == 'unsafe', run['since'])) if found else None
+
+    @_public
     def backup(self):
         """Saves the unit and returns the folder. Writes nothing to the unit."""
         self.connect()
         self._save()
         return self.folder()
+
+    # ------------------------------------------------------------------ the bootloader
+
+    def _saved_expdb(self):
+        """The backup's copy of expdb, or None where this computer has none that matches its sum."""
+        path = self.part_file('expdb')
+        if not self._saved(os.path.basename(path), self.sizes['mmcblk0p%d' % self.parts['expdb']], self._sums()):
+            return None
+        with open(path, 'rb') as f:
+            return f.read()
+
+    def _kaeru_good(self, saved):
+        """Whether the unit can be restarted on the expdb it holds now, read from the flash: kaeru one that
+        is known, with or without a logo, or expdb as it was saved."""
+        self.sh('sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null')
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+            path = os.path.join(tmp, 'expdb')
+            self.adb.exec_out_to_file('dd if=%s bs=4096 2>/dev/null' % self.dev('expdb'), path)
+            with open(path, 'rb') as f:
+                flash = f.read()
+        if len(flash) != self.sizes['mmcblk0p%d' % self.parts['expdb']]:
+            return False
+        return flash == saved or any(show.known_kaeru(e, flash[:e['length']])
+                                     for e in show.kaeru_entries(self.board['table'].key))
+
+    def _guard_kaeru(self):
+        """Before every restart: a unit whose kaeru is broken does not start at all. Only an expdb that a run
+        of this began to write and has not read back as good is looked at: a damaged one gets the saved copy
+        back, and where that cannot be shown to have worked, nothing restarts the unit. One this never began
+        to write is the user's and is never written over."""
+        if self.state().get('bootloader') != 'unsafe':
+            return
+        try:
+            saved = self._saved_expdb()
+            good = self._kaeru_good(saved)
+            if not good and saved is not None:
+                self.ui.say(self.t('kaeru_repair'))
+                for _ in (1, 2):
+                    try:
+                        self.push(self.part_file('expdb'), '/tmp/t5-expdb.img', 'expdb')
+                    except Fail:
+                        continue
+                    self.sh('dd if=/tmp/t5-expdb.img of=%s bs=4096 2>/dev/null; sync; rm -f /tmp/t5-expdb.img'
+                            % self.dev('expdb'))
+                    good = self._kaeru_good(saved)
+                    if good:
+                        self.ui.say(self.t('kaeru_repaired'))
+                        break
+            if good:
+                self.set_state(bootloader='ok')
+                return
+        except OSError:
+            pass
+        raise Fail(self.t('kaeru_unsafe') % self.folder())
+
+    def _restart(self, target=None):
+        """The only way this restarts the unit."""
+        self._guard_kaeru()
+        self.sh('sync')
+        self.adb.reboot(target)
 
     # ------------------------------------------------------------------ the check
 
@@ -916,12 +1271,18 @@ class Show5:
                 pass
         return None, ''
 
-    def _survey(self):
-        """connect, the package, the backup and what the backup holds. Writes nothing to the unit."""
+    def _survey(self, repair=False):
+        """connect, the package, the backup and what the backup holds. Writes nothing to the unit, but with
+        repair a bootloader a stopped run left damaged is put right before anything else."""
         self.connect()
+        if self.state().get('bootloader') == 'unsafe':
+            if repair:
+                self._guard_kaeru()
+            elif not self._kaeru_good(self._saved_expdb()):
+                self.ui.say(self.t('kaeru_damaged'))
         missing_tools = self.sh('for t in %s; do command -v $t >/dev/null || echo $t; done' % ' '.join(UNIT_TOOLS))
         if missing_tools:
-            raise Fail(self.t('tools') % ', '.join(missing_tools.split()))
+            raise Fail(self._untouched(self.t('tools') % ', '.join(missing_tools.split())))
         s = {'package': None, 'package_error': None}
         try:
             s['package'] = self._package()
@@ -980,14 +1341,15 @@ class Show5:
     def _report(self, s):
         panel, pword, revision, rword, _ = self._panel_result()
         lines = ['%s  %s' % (self.board['name'], time.strftime('%Y-%m-%d %H:%M')),
-                 'Panel: %s (%s)' % (panel, self.t(pword)),
+                 'Panel: %s (%s)' % (panel, self.t(pword)) if self.panel else self.t('panel_unknown'),
                  'Revision: %s (%s)' % (revision, self.t(rword)),
                  self.t('kaeru_known' if s['kaeru_known'] else 'kaeru_unknown')]
         lines += ['  kaeru ' + k for k in s['kaeru']]
         for key, found, required, what in s['parts']:
             lines.append('%s: %s%s' % (self.t(key), self.t('found' if found else 'missing'),
                                        ' (%s)' % what if what else ''))
-        verdict = self.t('not_ready') % ', '.join(s['missing']) if s['missing'] else self.t('ready')
+        verdict = (self._untouched(self.t('not_ready') % ', '.join(s['missing'])) if s['missing']
+                   else self.t('ready'))
         for line in lines + [verdict]:
             if not line.startswith('  '):
                 self.ui.say(line)
@@ -1002,6 +1364,7 @@ class Show5:
         self.ui.say(self.t('report') % path)
         return path
 
+    @_public
     def check(self):
         """Saves the unit, says part by part what it has, writes the report. Nothing is written to the
         unit. Returns {'ok', 'missing', 'report'}."""
@@ -1024,19 +1387,20 @@ class Show5:
             except Fail:
                 self.ui.say(self.t('wifi_bad'))
         else:
-            raise Fail(self.t('cancelled'))
+            raise Fail(self._untouched(self.t('cancelled')))
         given = getattr(self.ui, 'given', {}).get('name')
         name = given or self.ui.ask(self.t('ask_name'), 'Reverbox Show')
         return ''.join(c for c in name if c.isprintable()).strip()[:40] or 'Reverbox Show', wifi
 
+    @_public
     def install(self):
-        s = self._survey()
+        s = self._survey(repair=True)
         if s['package_error']:
             raise Fail(self.t('package') % s['package_error'])
         if s['microloader']:
             raise Fail(self.t('microloader'))
         if s['missing']:
-            raise Fail(self.t('not_ready') % ', '.join(s['missing']))
+            raise Fail(self._untouched(self.t('not_ready') % ', '.join(s['missing'])))
         package, vendor, table = s['package'], s['vendor'], self.board['table']
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
             vendor_tar = os.path.join(tmp, 'vendor.tar')
@@ -1048,14 +1412,18 @@ class Show5:
             vendor.fs.close()
             need = 2 * package['unpacked'] + 2 * vendor_bytes + sum(os.path.getsize(p) for p in package['rescue'])
             if need + self.STORE_SPARE > self.sizes['mmcblk0p%d' % self.parts['system']]:
-                raise Fail(self.t('space_unit'))
+                raise Fail(self._untouched(self.t('space_unit')))
             if self._panel_result()[4] and not self.ui.confirm(self.t('panel_confirm')):
-                raise Fail(self.t('cancelled'))
-            if not self.ui.confirm(self.t('confirm')):
-                raise Fail(self.t('cancelled'))
+                raise Fail(self._untouched(self.t('cancelled')))
+            question = self.t('confirm') % (self.t('confirm_logo' if s['kaeru_known'] else 'confirm_no_logo'),
+                                            self.folder())
+            if not self.panel:
+                question = self.t('panel_unknown') + '\n' + question
+            if not self.ui.confirm(question):
+                raise Fail(self._untouched(self.t('cancelled')))
             name, wifi = self._answers()
             self.ui.say(self.t('keep_plugged'))
-            self.set_state(writing=True, installed=False)
+            self.set_state(writing=True, installed=False, stage='install', since=time.time())
             steps = 7
             self.ui.progress(1, steps, self.t('erase_data'))
             self._erase_data()
@@ -1067,30 +1435,40 @@ class Show5:
             self._write_boot(package['boot'])
         self.ui.progress(7, steps, self.t('logo'))
         if s['kaeru_known']:
-            said = show.put_logo(self.adb, self.folder(), table.key, 'reverbox')
-            self.ui.say(self.t('logo_kept') % said if said.startswith('kept') else self.t('logo_done'))
+            self.set_state(bootloader='unsafe')     # on this computer's disk before the first byte of it
+            try:
+                said = show.put_logo(self.adb, self.folder(), table.key, 'reverbox')
+                said = self.t('logo_kept') % said if said.startswith('kept') else self.t('logo_done')
+            except (Fail, OSError):
+                said = self.t('logo_failed')    # what is on the flash now, _guard_kaeru finds out
+            self.ui.say(said)
         else:
             self.ui.say(self.t('logo_kept') % self.t('kaeru_unknown'))
+        self._guard_kaeru()
         self.set_state(installed=True)
         self.ui.say(self.t('first_boot'))
-        self.sh('sync')
-        self.adb.reboot()
+        self._restart()
         seen = self._first_boot()
         self.ui.say(self.t('done' if seen else 'done_unseen'))
+        self._say_kept()
         return {'confirmed': seen}
 
     def _reboot_twrp(self):
-        self.adb.reboot('recovery')
+        self._restart('recovery')
         for _ in range(10):         # gone first, so that the old TWRP is not taken for the new one
             if self.adb.state() != 'recovery':
                 break
             time.sleep(self.TWRP_EVERY)
-        deadline = time.time() + self.TWRP_SECONDS
+        deadline, back = time.time() + self.TWRP_SECONDS, None
         while time.time() < deadline:
-            if self.adb.state() == 'recovery' and any(m[1] == '/data' for m in self.mounts()):
-                return
+            if self.adb.state() == 'recovery':
+                back = back or time.time()
+                # /data a little later than TWRP itself; where it never comes, _erase_data looks why.
+                if any(m[1] == '/data' for m in self.mounts()) or time.time() - back >= self.DATA_SECONDS:
+                    return
             time.sleep(self.TWRP_EVERY)
-        raise Fail(self.t('wait_twrp'))
+        if not back:
+            raise Fail(self.t('wait_twrp'))
 
     def _superblock(self, device, tmp):
         path = os.path.join(tmp, 'super')
@@ -1098,19 +1476,34 @@ class Show5:
         with open(path, 'rb') as f:
             return f.read()[1024:]
 
-    def _erase_data(self):
-        """userdata, empty and in a form the 6.18 kernel mounts (no Android encryption on it)."""
-        out = self.sh('twrp format data')
-        if 'Done' not in out:
-            raise Fail(self.t('step_failed') % (self.t('erase_data'), out[-200:]))
-        self._reboot_twrp()
+    def _file_system(self, sb):
+        """What tells one ext4 from the next (its UUID and when it was made), from its superblock; None where
+        there is none."""
+        return sb[104:120] + sb[264:268] if len(sb) >= 268 and sb[56:58] == b'\x53\xef' else None
+
+    def _mounts_on_618(self, sb):
+        # without EXT4_FEATURE_INCOMPAT_ENCRYPT and _CASEFOLD
+        return self._file_system(sb) is not None and not struct.unpack_from('<I', sb, 96)[0] & 0x30000
+
+    def _erase_data(self, for_reverbox=True):
+        """userdata, emptied. What TWRP says it did is not taken for it: the file system from before has to
+        be gone, and for Reverbox the one there now has to be one the 6.18 kernel mounts."""
+        step, device = self.t('erase_data'), self.dev('userdata')
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
-            sb = self._superblock(self.dev('userdata'), tmp)
-        # EXT4_FEATURE_INCOMPAT_ENCRYPT and _CASEFOLD
-        if len(sb) < 100 or sb[56:58] != b'\x53\xef' or struct.unpack_from('<I', sb, 96)[0] & 0x30000:
-            self._unmount(self.dev('userdata'), ('/data', '/sdcard'))
-            self.do('mke2fs -F -t ext4 -L userdata %s' % self.dev('userdata'), self.t('erase_data'))
-            self.do('mount -t ext4 %s /data' % self.dev('userdata'), self.t('erase_data'))
+            old = self._file_system(self._superblock(device, tmp))
+            out = self.sh('twrp format data')
+            if 'Done' not in out:
+                raise self._broke(step, out[-200:])
+            self._reboot_twrp()
+            sb = self._superblock(device, tmp)
+            if (old and self._file_system(sb) == old) or (for_reverbox and not self._mounts_on_618(sb)):
+                self._unmount(device, ('/data', '/sdcard'))
+                self.do('mke2fs -F -t ext4 -L userdata %s' % device, step)
+                sb = self._superblock(device, tmp)
+                if not self._mounts_on_618(sb) or self._file_system(sb) == old:
+                    raise self._broke(step, 'userdata')
+        if for_reverbox and not any(m[1] == '/data' for m in self.mounts()):
+            self.do('mount -t ext4 %s /data' % device, step)
 
     def _unmount(self, device, also=()):
         number = device.rsplit('p', 1)[1]
@@ -1133,7 +1526,7 @@ class Show5:
                 "grep -q '^T5_ROOTFS_KEY=%(key)s$' %(s)s.new/etc/techo5/device.conf && mv %(s)s.new %(s)s && "
                 'rm -f %(store)s/slot618.tar.gz' % {'s': slot, 'store': STORE, 'key': table.rootfs_key}, step)
         if self.unit_sha('%s/%s' % (slot, table.slot_boot)) != package['boot_sha']:
-            raise Fail(self.t('step_failed') % (step, table.slot_boot))
+            raise self._broke(step, table.slot_boot)
         self.ui.progress(4, steps, self.t('drivers'))
         step = self.t('drivers')
         self.push(vendor_tar, STORE + '/vendor.tar', step)
@@ -1173,7 +1566,7 @@ class Show5:
         self.push(script, '/tmp/t5-provision.sh', step)
         out = self.sh('sh /tmp/t5-provision.sh && echo T5-OK; rm -f /tmp/t5-provision.sh')
         if 'T5-OK' not in out:
-            raise Fail(self.t('step_failed') % (step, ''))
+            raise self._broke(step)
 
     def _write(self, image, name):
         """image (a file here) to the start of the boot or system partition, in pieces through /tmp."""
@@ -1237,31 +1630,32 @@ class Show5:
 
     # ------------------------------------------------------------------ the way back
 
+    @_public
     def restore(self):
         """The saved system and boot partitions back, bit for bit; userdata empty."""
         self.connect()
         sizes, sums = {name: size for name, _, size in self._wanted()}, self._sums()
-        for name in ('system', 'boot'):
+        for name in ('system', 'boot', 'expdb'):
             file = os.path.basename(self.part_file(name))
             if not self._saved(file, sizes[file], sums) or (name == 'system'
                                                             and self._file_is_store(self.part_file(name))):
-                raise Fail(self.t('no_backup') % os.path.join(self.folder(), file))
+                raise Fail(self._untouched(self.t('no_backup') % os.path.join(self.folder(), file)))
+        self._guard_kaeru()
         if not self.ui.confirm(self.t('restore_confirm')):
-            raise Fail(self.t('cancelled'))
+            raise Fail(self._untouched(self.t('cancelled')))
         self.ui.say(self.t('keep_plugged'))
-        self.set_state(writing=True, installed=False)
+        self.set_state(writing=True, installed=False, stage='restore', since=time.time())
         self.ui.say(self.t('erase_data'))
-        out = self.sh('twrp format data')
-        if 'Done' not in out:
-            raise Fail(self.t('step_failed') % (self.t('erase_data'), out[-200:]))
-        self._reboot_twrp()
+        self._erase_data(for_reverbox=False)
         self._unmount(self.dev('system'))
         for name in ('system', 'boot'):     # boot last
             if not self._write_checked(self.part_file(name), name):
                 raise Fail(self.t('restore_failed') % name)
+        self._guard_kaeru()         # before writing=False: a damaged one is repaired by the next run
         self.set_state(writing=False)
         self.ui.say(self.t('restored'))
-        self.adb.reboot()
+        self._say_kept()
+        self._restart()
 
 
 def main(argv=None):
@@ -1272,7 +1666,7 @@ def main(argv=None):
     ap.add_argument('--adb', default='adb', help='the adb program')
     ap.add_argument('--fastboot', default='fastboot', help='the fastboot program')
     ap.add_argument('--serial', help="the unit's serial number, with several connected")
-    ap.add_argument('--work', help='where backups, reports and downloads go (default: reverbox-show5 beside tools)')
+    ap.add_argument('--work', help='where backups, reports and downloads go (default: Reverbox-Backup in your home folder)')
     ap.add_argument('--packages', help='a folder with a signed manifest.json and its files, instead of the release')
     ap.add_argument('--lang', choices=('de', 'en'))
     ap.add_argument('--name', help="the Show's name")
@@ -1287,8 +1681,13 @@ def main(argv=None):
         app.restore() if a.restore else app.install()
     except (Fail, OSError) as e:
         print('%s: %s' % (app.t('error'), e), file=sys.stderr, flush=True)
+        if isinstance(e, OSError) and app._unchecked():
+            print(app.keep_power(app._unchecked()), file=sys.stderr, flush=True)
         return 1
     except KeyboardInterrupt:
+        run = app.pending()
+        if run:
+            print(app.keep_power(run), file=sys.stderr, flush=True)
         return 130
     return 0
 
