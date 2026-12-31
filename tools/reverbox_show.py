@@ -702,6 +702,8 @@ def act(ctx, module, unit, action):
             return 1
         if screen.lacking and str(e).startswith(screen.theirs('not_ready').split('%s')[0]):
             raise Stop('s_missing', '', str(e))  # what is lacking was said above, in plain words
+        if isinstance(e, module.Fail) and not any(sentence in said for sentence in UNTOUCHED):
+            said += '\n' + ui.t('s_untouched')  # not all of its refusals say so
         raise Stop('s_failed' if isinstance(e, module.Fail) else 's_disk', '', str(e), text=said)
     ui.say()
     if action == 'check':
@@ -923,6 +925,7 @@ texts({
                                'Cancelled. The Show is still unfinished from an earlier run: do not restart it,\n'
                                'start Reverbox again instead.'),
     's_failed': ('%(text)s', '%(text)s'),
+    's_untouched': ('Am Gerät wurde nichts geändert.', 'Nothing was changed on the device.'),
     's_disk': ('Auf diesem Computer ist ein Fehler aufgetreten: %(text)s\nAm Gerät wurde nichts geändert.',
                'Something went wrong on this computer: %(text)s\nNothing was changed on the device.'),
     's_keep': ('Die Sicherung deines Show liegt in %(folder)s\n'

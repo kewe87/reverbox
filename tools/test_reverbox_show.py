@@ -948,6 +948,16 @@ class RealInstaller(Cabled):
             self.assertNotIn(jargon, text)
         self.assertEqual(self.rig.unit.writes, [])
 
+    def test_a_damaged_package_file_ends_before_any_write(self):
+        with open(os.path.join(self.rig.release.folder, self.rig.release.rootfs), 'ab') as f:
+            f.write(b'x')
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 1, text)
+        self.assertIn('fehlt oder ist beschädigt', text)
+        self.assertIn('Am Gerät wurde nichts geändert.', text)
+        self.assertNotIn('Jetzt installieren?', text)
+        self.assertEqual(self.rig.unit.writes, [])
+
     def test_saying_no_writes_nothing(self):
         before = dict(self.rig.unit.parts)
         code, text = self.run_program(typed='n\n')
