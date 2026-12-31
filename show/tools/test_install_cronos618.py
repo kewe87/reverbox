@@ -9,11 +9,13 @@ command cannot slip in untested. Boot images, the root filesystem and the FPGA p
 here; the pins are patched to them.
 """
 import argparse
+import base64
 import contextlib
 import subprocess
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import re
 import struct
@@ -372,14 +374,16 @@ class FakeUnit:
 
 class BootChecker(unittest.TestCase):
     def test_selects_cronos_llvm_baseline(self):
-        installer = inst.Install(argparse.Namespace(), unit=None)
         result = subprocess.CompletedProcess(args=[], returncode=0, stdout=b'OK')
-        with unittest.mock.patch.object(inst.subprocess, 'run', return_value=result) as run:
-            self.assertEqual(installer.check_boot('boot.img'), (0, 'OK'))
-        run.assert_called_once_with(
-            [sys.executable, inst.CHECK_BOOT, '--board', 'cronos', '--system',
-             '--baseline', os.path.join(inst.KERNEL_DIR, 'hardening-baseline-cronos-llvm.json'), 'boot.img'],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # A release's boot image must carry the rescue loader; one of your own is not held to that.
+        for own, extra in ((None, ['--require-loader']), ('mine.img', [])):
+            installer = inst.Install(argparse.Namespace(boot_image=own), unit=None)
+            with unittest.mock.patch.object(inst.subprocess, 'run', return_value=result) as run:
+                self.assertEqual(installer.check_boot('boot.img'), (0, 'OK'))
+            run.assert_called_once_with(
+                [sys.executable, inst.CHECK_BOOT, '--board', 'cronos', '--system',
+                 '--baseline', os.path.join(inst.KERNEL_DIR, 'hardening-baseline-cronos-llvm.json')] + extra + ['boot.img'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
 class Base(unittest.TestCase):
@@ -587,7 +591,7 @@ class Parts(Base):
 
     def stops(self, *words, **kw):
         msg = self.refused('not supported', **kw)
-        for w in words + ('stays on 4.9', 'https://github.com/HuskerMinion/techo5/issues'):
+        for w in words + ('stays on 4.9', 'https://github.com/kewe87/reverbox/issues'):
             self.assertIn(w, msg)
         self.no_unit_writes()
         return msg
@@ -711,7 +715,7 @@ class Parts(Base):
         self.unit.lcm = 'lcm=1-gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe'
         msg = self.stops('gc9503np')
         for w in ('does not support this screen', 'open an issue', 'so we can build it in',
-                  'https://github.com/HuskerMinion/techo5/issues/new?', 'not this window'):
+                  'https://github.com/kewe87/reverbox/issues/new?', 'not this window'):
             self.assertIn(w, msg)
         msg = self.stops('gc9503np', dry_run=True)
         self.assertIn('Paste only the report printed above', msg)
@@ -720,7 +724,7 @@ class Parts(Base):
         for dmesg in (['[ 1.2] sym827_hw_component_detect: DIE_ID = 1, DIE_REV = 8'], []):
             self.unit.dmesg = dmesg
             msg = self.refused()
-            for w in ('can damage the Echo', 'https://github.com/HuskerMinion/techo5/issues/new?'):
+            for w in ('can damage the Echo', 'https://github.com/kewe87/reverbox/issues/new?'):
                 self.assertIn(w, msg)
             self.no_unit_writes()
 
@@ -729,7 +733,7 @@ class Parts(Base):
         self.go(dry_run=True)
         out = self.out.getvalue()
         for w in ('nobody has run 6.18 on this', 'What could go wrong', 'What you lose', 'nothing is erased',
-                  'The way back', 'good or bad', 'https://github.com/HuskerMinion/techo5/issues/new?'):
+                  'The way back', 'good or bad', 'https://github.com/kewe87/reverbox/issues/new?'):
             self.assertIn(w, out)
 
     def main_output(self, **kw):
@@ -798,7 +802,7 @@ class Parts(Base):
             self.no_unit_writes()
         out = self.out.getvalue()
         for w in ('WARNING', 'dvt_3_1', 'kernel restore --to-4.9', '--abort', inst.PARTS_REPORT,
-                  'https://github.com/HuskerMinion/techo5/issues'):
+                  'https://github.com/kewe87/reverbox/issues'):
             self.assertIn(w, out)
         self.assertIn('built, not tested', self.report())      # kept to send even when the answer was no
         with unittest.mock.patch.object(inst, 'interactive', lambda: True), unittest.mock.patch('builtins.input', lambda p: 'UNTESTED'):
@@ -2039,17 +2043,14 @@ class Sequences(Base):
 
 class FakeRelease:
     """A release as the signed manifest lists it, the way tools/release.ps1 and mkmanifest publish one."""
-    def __init__(self, version, boot_path, rootfs_path, assets=None, rootfs=None):
+    def __init__(self, version, rootfs_path, rootfs=None):
         self.version = version
-        self.assets = assets if assets is not None else {'techo5-boot-cronos618-%s.img' % version: boot_path}
+        self.dir = os.path.join(os.path.dirname(rootfs_path), 'release')
         self.rootfs_map = rootfs if rootfs is not None else {'arm-cronos618': rootfs_path}
         self.asked = []
 
     def asset(self, name):
-        self.asked.append(('asset', name))
-        if name not in self.assets:
-            raise Fail('release %s does not name %s in its signed manifest' % (self.version, name))
-        return self.assets[name]
+        raise AssertionError('nothing but the root filesystem is taken from a release: %s' % name)
 
     def rootfs(self, arch):
         self.asked.append(('rootfs', arch))
@@ -2060,8 +2061,13 @@ class FakeRelease:
 
 class ReleasePaths(Base):
     def release(self, **kw):
-        rel = FakeRelease('v9.9.9', self.boot, self.rootfs, **kw)
-        p = unittest.mock.patch.object(inst, 'Release', lambda repo, tag, work: rel)
+        rel = FakeRelease('v9.9.9', self.rootfs, **kw)
+        self.repos = []
+
+        def fake(repo, tag, work):
+            self.repos.append(repo)
+            return rel
+        p = unittest.mock.patch.object(inst, 'Release', fake)
         p.start()
         self.addCleanup(p.stop)
         return rel
@@ -2069,27 +2075,300 @@ class ReleasePaths(Base):
     def test_default_release_path(self):
         rel = self.release()
         self.go(boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
-        self.assertEqual(rel.asked, [('asset', 'techo5-boot-cronos618-v9.9.9.img'), ('rootfs', 'arm-cronos618')])
-        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+        self.assertEqual(self.repos, ['kewe87/reverbox'])
+        self.assertEqual(rel.asked, [('rootfs', 'arm-cronos618')])
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)       # the one the root filesystem carries
 
     def test_mixed_local_boot_release_rootfs(self):
         rel = self.release()
         self.go(rootfs=None, rootfs_sha256=None)
         self.assertEqual(rel.asked, [('rootfs', 'arm-cronos618')])
 
-    def test_mixed_release_boot_local_rootfs(self):
+    def test_local_rootfs_needs_no_release(self):
         rel = self.release()
         self.go(boot_image=None, boot_sha256=None)
-        self.assertEqual(rel.asked, [('asset', 'techo5-boot-cronos618-v9.9.9.img')])
-
-    def test_old_names_are_not_asked_for(self):
-        self.release(assets={'boot-cronos.img': self.boot}, rootfs={'arm': self.rootfs})
-        self.refused('does not name techo5-boot-cronos618-v9.9.9.img', boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
-        self.no_unit_writes()
+        self.assertEqual((self.repos, rel.asked), ([], []))
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
 
     def test_release_without_the_rootfs_key(self):
-        self.release(rootfs={'arm': self.rootfs})
+        self.release(rootfs={'arm': self.rootfs, 'arm-athena': self.rootfs})
         self.refused('no root filesystem for arm-cronos618', boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
+        self.no_unit_writes()
+
+    def test_root_filesystem_without_a_boot_image(self):
+        make_rootfs(self.rootfs, carried=False)
+        self.release()
+        self.refused('carries no boot image', boot_image=None, boot_sha256=None, rootfs=None, rootfs_sha256=None)
+        self.no_unit_writes()
+
+    def test_boards_without_a_reverbox_package(self):
+        for board in (inst.CHECKERS, inst.CROWN):
+            with self.subTest(board.key), unittest.mock.patch.object(inst, 'SshUnit', side_effect=AssertionError('went on')):
+                with self.assertRaises(Fail) as cm:
+                    inst.main(['--host', 'nohost.invalid'], board)
+                self.assertIn('Reverbox has no package', str(cm.exception))
+
+
+lib = sys.modules['techo5lib']
+spec_show = importlib.util.spec_from_file_location('install_show', os.path.join(HERE, 'install-show.py'))
+show = importlib.util.module_from_spec(spec_show)
+spec_show.loader.exec_module(show)
+
+
+class Signer:
+    """A throwaway ed25519 key (RFC 8032), for release folders that exist only in these tests."""
+    def __init__(self, seed):
+        h = hashlib.sha512(seed).digest()
+        a = int.from_bytes(h[:32], 'little')
+        self.a = (a & ((1 << 254) - 8)) | (1 << 254)
+        self.prefix = h[32:]
+        self.public = self.encode(lib._point_mul(self.a, lib._G))
+
+    @staticmethod
+    def encode(point):
+        x, y, z = point[0], point[1], point[2]
+        inverse = pow(z, lib._P - 2, lib._P)
+        x, y = x * inverse % lib._P, y * inverse % lib._P
+        return (y | ((x & 1) << 255)).to_bytes(32, 'little')
+
+    def sign(self, message):
+        def scalar(b):
+            return int.from_bytes(hashlib.sha512(b).digest(), 'little') % lib._L
+        r = scalar(self.prefix + message)
+        first = self.encode(lib._point_mul(r, lib._G))
+        k = scalar(first + self.public + message)
+        return base64.b64encode(first + ((r + k * self.a) % lib._L).to_bytes(32, 'little'))
+
+
+OURS, THEIRS, STRANGER = Signer(b'ours'), Signer(b'theirs'), Signer(b'stranger')
+REVERBOX_URL = 'https://github.com/kewe87/reverbox/releases/latest/download/'
+STAGE_URL = 'https://github.com/HuskerMinion/techo5/releases/download/v1.6.91/'
+
+
+class ShowUnit(FakeUnit):
+    """The fake unit, answering the one command install-show.py sends before step two, and closable."""
+    ready = True
+
+    def exec(self, cmd, *args, **kw):
+        if cmd == 'uname -r; cat /store/slots/$(cat /store/active).state':
+            return (0, b'4.9.337\ngood\n') if self.ready else (255, b'')
+        return super().exec(cmd, *args, **kw)
+
+    def close(self):
+        pass
+
+
+class TwoSteps(Base):
+    """install-show.py from LineageOS to Reverbox: both releases are local folders signed with throwaway keys,
+    the unit of step one is made of fakes, the one of step two is FakeUnit."""
+
+    def setUp(self):
+        super().setUp()
+        self.unit = ShowUnit(self.backups)
+        self.web = {}
+        self.asked_urls = []
+        self.writes = []
+        self.console_commands = []
+        with open(self.rootfs, 'rb') as f:
+            self.reverbox_rootfs = f.read()
+        self.stage_rootfs = b'made-up TECHO5 root filesystem'
+        self.publish_reverbox()
+        self.publish_stage()
+        self.identity = os.path.join(self.dir, 'id')
+        open(self.identity, 'w').write('private\n')
+        open(self.identity + '.pub', 'w').write('ssh-ed25519 AAAAtest test\n')
+        pins = {'rootfs': ('rootfs-v1.6.91.tar.gz', len(self.stage_rootfs), sha(self.stage_rootfs)),
+                'boot': ('techo5-boot-v1.6.91.img', len(IMG49), sha(IMG49))}
+
+        def fetch(url):
+            self.asked_urls.append(url)
+            if url not in self.web:
+                raise OSError('404 ' + url)
+            return self.web[url]
+
+        def save(url, path):
+            data = fetch(url)
+            with open(path, 'wb') as f:
+                f.write(data)
+        keys = {'kewe87/reverbox': base64.b64encode(OURS.public).decode(),
+                'HuskerMinion/techo5': base64.b64encode(THEIRS.public).decode()}
+        patches = [unittest.mock.patch.dict(lib.RELEASE_KEYS, keys, clear=True),
+                   unittest.mock.patch.dict(show.STAGE_FILES, pins),
+                   unittest.mock.patch.object(lib, 'fetch', fetch), unittest.mock.patch.object(lib, '_save', save),
+                   unittest.mock.patch.object(inst, 'SshUnit', lambda *a, **kw: self.unit),
+                   unittest.mock.patch.object(inst, 'POLL_SECONDS', 0)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def publish(self, base, signer, manifest, files):
+        raw = json.dumps(manifest).encode()
+        self.web[base + 'manifest.json'] = raw
+        self.web[base + 'manifest.json.sig'] = signer.sign(raw)
+        for name, data in files.items():
+            self.web[base + name] = data
+
+    def publish_reverbox(self, signer=OURS, rootfs=None, key='arm-cronos618'):
+        data = self.reverbox_rootfs if rootfs is None else rootfs
+        url = REVERBOX_URL + 'reverbox-rootfs-cronos618-v9.9.9.tar.gz'
+        for base in (REVERBOX_URL, 'https://github.com/kewe87/reverbox/releases/download/v9.9.9/'):
+            self.publish(base, signer, {'version': 'v9.9.9', 'rootfs': {key: {'url': url, 'sha256': sha(data)}}},
+                         {url.rsplit('/', 1)[1]: data})
+
+    def publish_stage(self, signer=THEIRS, rootfs_sha=None):
+        url = STAGE_URL + 'rootfs-v1.6.91.tar.gz'
+        boot = 'techo5-boot-v1.6.91.img'
+        self.publish(STAGE_URL, signer, {
+            'version': 'v1.6.91', 'rootfs': {'arm': {'url': url, 'sha256': rootfs_sha or sha(self.stage_rootfs)}},
+            'assets': {boot: {'url': STAGE_URL + boot, 'sha256': sha(IMG49)}}},
+            {'rootfs-v1.6.91.tar.gz': self.stage_rootfs, boot: IMG49})
+
+    def install(self, *extra, adb_sees=('SIMULATED',)):
+        """install-show.py main; what it wrote in step one is in self.writes and self.console_commands."""
+        case = self
+
+        class Adb:
+            def __init__(self, *a):
+                pass
+
+            def state(self):
+                return 'device'
+
+            def sh(self, cmd):
+                if cmd.startswith('getprop'):
+                    return 'cronos'
+                if cmd == 'uname -r':
+                    return show.KERNEL_RELEASE
+                if cmd == 'id':
+                    return 'uid=2000(shell)'
+                if cmd.startswith('md5sum'):
+                    return 'md5'
+                return '1'
+
+            def root(self):
+                pass
+
+            def reboot(self, *a):
+                case.writes.append('reboot ' + ' '.join(a))
+
+            def push(self, source, remote, **kw):
+                case.writes.append('push ' + os.path.basename(source))
+
+        class Fastboot:
+            def __init__(self, *a):
+                pass
+
+            def present(self):
+                return True
+
+            def run(self, *args, **kw):
+                if args[0] == 'flash':
+                    with open(args[2], 'rb') as f:
+                        case.writes.append('flash %s %s' % (args[1], sha(f.read())))
+                return 0, ''
+
+        class Console:
+            port = 'COM0'
+
+            def __init__(self, *a):
+                pass
+
+            def run(self, cmd, timeout=10):
+                case.console_commands.append(cmd)
+                if 'HAVE-STORE' in cmd:
+                    return ''
+                if cmd.startswith('ip -4'):
+                    return '192.0.2.5\nv1.6.91'
+                return 'VENDOR-SAVED MKSTORE-OK VENDOR-OK INSTALL-OK SLOT-VENDOR-OK PROV-OK'
+
+        def once(what, seconds, test, every=5, hint=None):
+            if not test():
+                raise Fail('timed out waiting for ' + what)
+
+        argv = ['install-show.py', '--serial', 'SIMULATED', '--backups', self.backups,
+                '--work', os.path.join(self.dir, 'work'), '--name', 'Kitchen', '--identity', self.identity,
+                '--amazon-logo', '--force', '--any-unlock'] + list(extra)
+        fakes = dict(Adb=Adb, Fastboot=Fastboot, Console=Console, need=unittest.mock.Mock(), wait_for=once,
+                     wait_for_rescue=unittest.mock.Mock(), first_boot=unittest.mock.Mock(return_value=False),
+                     fastboot_getvar=unittest.mock.Mock(return_value=''), md5=lambda p: 'md5',
+                     check_serial_access=unittest.mock.Mock(), load_cronos618=lambda: inst,
+                     adb_devices=lambda exe: [(s, 'device', '') for s in adb_sees])
+        with unittest.mock.patch.multiple(show, **fakes), unittest.mock.patch.object(sys, 'argv', argv), \
+                contextlib.redirect_stdout(self.out):
+            show.main()
+
+    def pending(self):
+        return os.path.exists(os.path.join(self.backups, 'SIMULATED', show.STAGE_PENDING))
+
+    def test_from_lineageos_to_reverbox_in_one_run(self):
+        self.install()
+        self.assertEqual(self.writes, ['push rootfs-v1.6.91.tar.gz', 'reboot bootloader', 'flash boot ' + sha(IMG49)])
+        provision = [c for c in self.console_commands if 'PROV-OK' in c]
+        self.assertEqual(len(provision), 1)
+        self.assertIn('"auto_install":false', provision[0])
+        self.assertIn('"ssh":true', provision[0])
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618, 'step two did not write the 6.18 boot image')
+        self.assertFalse(self.pending())
+        for url in self.asked_urls:
+            self.assertTrue(url.startswith('https://github.com/kewe87/reverbox/') or url.startswith(STAGE_URL), url)
+        self.assertIn('appears for a few minutes as an intermediate step', self.out.getvalue())
+
+    def test_an_interrupted_run_goes_on_with_step_two(self):
+        self.unit.ready = False
+        with self.assertRaises(Fail):
+            self.install()
+        self.assertTrue(self.pending())
+        self.assertEqual(self.unit.events, [])
+        del self.writes[:], self.console_commands[:]
+        self.unit.ready = True
+        self.install(adb_sees=())
+        self.assertEqual((self.writes, self.console_commands), ([], []), 'step one ran again')
+        self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
+        self.assertFalse(self.pending())
+
+    def rejected(self, text):
+        with self.assertRaises(Fail) as cm:
+            self.install()
+        self.assertIn(text, str(cm.exception))
+        self.assertEqual((self.writes, self.console_commands), ([], []))
+        self.no_unit_writes()
+        self.assertFalse(self.pending())
+
+    def test_reverbox_signed_by_a_stranger(self):
+        self.publish_reverbox(signer=STRANGER)
+        self.rejected('NOT signed by the release key')
+
+    def test_reverbox_signed_with_techo5s_key(self):
+        self.publish_reverbox(signer=THEIRS)
+        self.rejected('NOT signed by the release key')
+
+    def test_stage_signed_with_our_key(self):
+        self.publish_stage(signer=OURS)
+        self.rejected('NOT signed by the release key')
+
+    def test_stage_with_a_wrong_checksum(self):
+        self.web[STAGE_URL + 'rootfs-v1.6.91.tar.gz'] = b'tampered on the way'
+        self.rejected('does not match its checksum')
+
+    def test_stage_manifest_naming_another_file(self):
+        self.publish_stage(rootfs_sha='0' * 64)
+        self.rejected('no longer names')
+
+    def test_release_without_a_cronos_package(self):
+        self.publish_reverbox(key='arm-athena')
+        self.rejected('no root filesystem for arm-cronos618')
+
+    def test_release_with_a_file_missing(self):
+        del self.web[REVERBOX_URL + 'reverbox-rootfs-cronos618-v9.9.9.tar.gz']
+        with self.assertRaises(OSError):
+            self.install()
+        self.assertEqual((self.writes, self.console_commands), ([], []))
+        self.no_unit_writes()
+
+    def test_boot_image_the_check_refuses(self):
+        with unittest.mock.patch.object(inst.Install, 'check_boot',
+                                        lambda s, p: (1, 'FAIL: release system ramdisk has no rescue loader')):
+            self.rejected('check-boot.py refused')
 
 
 class Ssh(unittest.TestCase):

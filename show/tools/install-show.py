@@ -1,55 +1,45 @@
 #!/usr/bin/env python3
-"""Install TECHO5 on an Echo Show running LineageOS 18.1, or straight from TWRP, in one command.
-
-Three boards install the same way and run the same daemon, which tells them apart at run time from the
-panel the bootloader names in the kernel command line: the Echo Show 5 2nd gen (cronos), the Show 5
-1st gen (checkers) and the Show 8 1st gen (crown). All three run the same kernel commit, and the
-partitions this script writes are numbered the same on each. Each board takes its own boot image from
-the release, since the kernel configuration and the device trees differ.
+"""Install Reverbox on an Echo Show 5 2nd gen (cronos), from LineageOS 18.1 or straight from TWRP, in one command.
 
     python3 tools/install-show.py
     python3 tools/install-show.py --serial <serial> --name Kitchen --dry-run
-    python3 tools/install-show.py --serial <serial> --name Kitchen --force
-    python3 tools/install-show.py --serial <serial> --for-someone-else
     python3 tools/install-show.py --lineage-zip ~/Downloads/lineage-18.1-20260904-UNOFFICIAL-cronos.zip --wifi "<wifi-name>"
+    python3 tools/install-show.py --host <address>        # go on with step 2 after an interruption
+
+The Show gets there in two steps, and this command does both. Step 1 installs TECHO5 v1.6.91 (Linux 4.9), which
+appears for a few minutes and is downloaded unchanged from TECHO5's own release. Step 2 takes it to Reverbox
+(Linux 6.18) over your network with SSH (install-cronos618.py). Everything both steps need is downloaded and
+checked before anything is written. If step 2 is interrupted, run this again: it goes on from there.
+
+The Echo Show 5 1st gen (checkers) and the Echo Show 8 1st gen (crown) have no Reverbox package: they are
+refused before anything is written. --for-someone-else and --let-home-assistant-add are refused too, since
+step 2 needs the Show on your network. The Echo Show 8 2nd gen (athena) has its own install-athena.py.
 
 From TWRP (--lineage-zip), a unit fresh from its unlock never has to start LineageOS: the installer
 formats userdata, installs the LineageOS zip from TWRP only for the drivers on its system partition, and
-goes on from there. Wi-Fi is then given with --wifi, or chosen on the Show's own screen afterward.
-
---for-someone-else is for a Show you are giving away. It asks for no Wi-Fi network, name or key, writes none,
-and marks the Show to start its own setup when it is next powered on; the new owner's Home Assistant can then
-add it with nothing typed. It cannot be used with --name, --wifi, --wifi-passphrase-file or --key-file.
-
---let-home-assistant-add is for a Show you install for yourself and want Home Assistant to add with nothing
-typed. Name, Wi-Fi and SSH key are written as usual, but no Home Assistant key: a key already on the unit
-is removed, and none is kept in backups/<serial>/. On its first start with a network the Show lets a Home
-Assistant add it for 30 minutes; that Home Assistant sets the key. It cannot be used with --key-file or
---for-someone-else.
+goes on from there. Wi-Fi is then given with --wifi, or chosen on the Show's own screen.
 
 Run with nothing, it finds the unit (asking which, when there are several), asks for a name, and asks
 once before anything is erased. Every question has a switch, for running it from a script.
 
-Windows, Linux and macOS alike; needs Python 3, adb and fastboot. Nothing is built: the release's boot
-image (LineageOS's kernel rebuilt with Bluetooth, and TECHO5's rescue environment, with no SSH key) and
-root filesystem are downloaded and checked. Each step is checked before the next:
+Windows, Linux and macOS alike; needs Python 3, adb, fastboot and OpenSSH (ssh, ssh-keygen). Nothing is built.
 
-  1. checks    adb sees the unit as one of the three boards, on the LineageOS kernel TECHO5's is built from
+  1. checks    adb sees a Show 5 2nd gen, on the LineageOS kernel TECHO5's is built from
   2. backup    with Rooted debugging on, LineageOS's boot image into backups/<serial>/ (the way back)
-  3. release   the boot image and root filesystem, checked against the release's signed manifest
-  4. push      the root filesystem onto the unit's storage, checked by md5
-  5. flash     the boot image, from the bootloader's fastboot
+  3. releases  Reverbox's root filesystem and the boot image it carries, checked against Reverbox's signed
+               manifest; TECHO5's two files, held against their pinned size and SHA-256
+  4. push      TECHO5's root filesystem onto the unit's storage, checked by md5
+  5. flash     TECHO5's boot image, from the bootloader's fastboot
   6. store     over the USB serial console: this unit's own vendor tree (Wi-Fi and Bluetooth drivers,
                firmware) is kept, LineageOS's system partition becomes the slot store (THIS ERASES
-               LINEAGEOS), the root filesystem goes into slot a, and the name, the Home Assistant key and
-               an SSH key (--ssh-key) are written
-  7. watch     the first boot from slot a to a running daemon
+               LINEAGEOS), the root filesystem goes into slot a, and the name, the Home Assistant key, an
+               SSH key and the step's settings (no updates on its own) are written
+  7. Reverbox  once the intermediate system keeps its slot, install-cronos618.py takes it to Linux 6.18
 
 From TWRP the steps before the flash differ: the unit's small partitions are saved into
 backups/<serial>/partitions/ first, and after the one question userdata is formatted, LineageOS's zip is
-installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. On a Show 5 (1st or 2nd gen) or
-a Show 8 the Reverbox logo then replaces Amazon's at boot (--logo techo5 puts TECHO5's, --amazon-logo keeps
-Amazon's); see put_logo.
+installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. The Reverbox logo replaces
+Amazon's at boot (--logo techo5 puts TECHO5's, --amazon-logo keeps Amazon's); see put_logo.
 
 The Home Assistant key is kept in backups/<serial>/home-assistant.key (api.psk on a unit installed
 before that name) and reused on a later run, so Home Assistant keeps the device. Undo: TWRP stays in
@@ -59,6 +49,8 @@ import argparse
 import base64
 import glob
 import hashlib
+import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -67,12 +59,32 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, LOGO_NOW, Adb, Console, Fail, Fastboot, Release,  # noqa: E402
-                       warn_boot_logo, ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, check_serial_access, collect_evidence, confirm,
-                       console_hint, default_dir, fail, fetch_json, let_add_done, list_consoles, md5, need,
-                       new_api_key, note, pick_unit, run_main, step, valid_api_key, wait_for, wifi_conf,
-                       write_private)
+                       adb_devices, ask, warn_boot_logo, ask_name, ask_wifi, check_gift, check_let_add, check_serial_access,
+                       collect_evidence, confirm, console_hint, default_dir, fail, hash_file, interactive, let_add_done,
+                       list_consoles, md5, need, new_api_key, note, pick_unit, run_main, step, valid_api_key, wait_for,
+                       wifi_conf, write_private)
 
-REPO = 'HuskerMinion/techo5'
+REPO = 'kewe87/reverbox'                # whose releases carry what the Show ends up running
+
+# The Show 5 2nd gen gets Reverbox (Linux 6.18) by way of a working TECHO5 system on Linux 4.9. That intermediate
+# step is not in Reverbox's releases: it is downloaded unchanged from one fixed TECHO5 release, and only exactly
+# these two files are taken. TECHO5's release key is trusted for this step and for nothing else.
+STAGE_REPO = 'HuskerMinion/techo5'
+STAGE_TAG = 'v1.6.91'
+STAGE_FILES = {                                     # name in that release, size, SHA-256
+    'rootfs': ('rootfs-v1.6.91.tar.gz', 73304672,
+               '344308738e4c320a31d752fd39a3e193ad8c24377a4ea83a741627c63e7e06b1'),
+    'boot': ('techo5-boot-v1.6.91.img', 13576192,
+             '795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531'),
+}
+STAGE_NOTICE = ('TECHO5 %s appears for a few minutes as an intermediate step; the Show ends up on Reverbox. '
+                'Do not install an update offered for it.' % STAGE_TAG)
+# What the intermediate system starts with: SSH for step two, no first-run questions, no updates on its own.
+STAGE_STATE = '{"security":{"ssh":true},"first_run":{"seen":true,"done":true},"update":{"auto_install":false}}'
+# backups/<serial>/: a Show on the intermediate system, not yet on Reverbox. A later run goes on from there.
+STAGE_PENDING = 'reverbox-stage.json'
+# How long the intermediate system gets to answer over SSH and keep its slot (five healthy minutes).
+STAGE_SECONDS = 900
 # The LineageOS kernel commit TECHO5's kernel is rebuilt from: the vendor modules only load on it.
 # All three boards run this same commit, which is why one daemon and one installer serve them.
 KERNEL_RELEASE = '4.9.337-g8d928c5176cc'
@@ -492,6 +504,7 @@ def logo_only(a):
     dev = adb.sh('getprop ro.product.device')
     if dev not in LOGO_KAERU:
         fail("%s reports '%s': no boot logo for it" % (a.serial, dev))
+    only_cronos(a.serial, dev)
     n = expdb_partition(adb)
     if not n:
         fail('no single partition named expdb; nothing was written')
@@ -633,68 +646,167 @@ def default_key_file(backup):
     return old if os.path.exists(old) and not os.path.exists(new) else new
 
 
-def show_version(tag):
-    m = re.match(r'^v(\d+)\.(\d+)\.(\d+)$', tag)
-    return tuple(int(x) for x in m.groups()) if m else None
+def check_stage_file(path, which):
+    """Stops unless path is exactly the pinned file of the intermediate step."""
+    name, size, want = STAGE_FILES[which]
+    if not os.path.isfile(path) or os.path.getsize(path) != size or hash_file(path) != want:
+        fail('%s is not %s of TECHO5 %s (%d bytes, SHA-256 %s...), the only one this installer goes through. '
+             'Nothing was written' % (path, name, STAGE_TAG, size, want[:12]))
 
 
-def boot_name(dev, tag):
-    """What a release calls the boot image for this board: each has its own kernel configuration and
-    device trees, so a 1st gen Show 5 or a Show 8 needs the one built for it. The 2nd gen Show 5 is
-    the unqualified name, because it was the first."""
-    return 'techo5-boot-%s.img' % tag if dev == 'cronos' else 'techo5-boot-%s-%s.img' % (dev, tag)
+def stage_files(work, boot=None, rootfs=None):
+    """The (boot image, root filesystem) of the intermediate step: downloaded from the pinned TECHO5 release,
+    or the copies given, and in both cases held against the pins."""
+    rel = None
+    if not (boot and rootfs):
+        rel = Release(STAGE_REPO, STAGE_TAG, work)
+        for which, entry in (('rootfs', (rel.manifest.get('rootfs') or {}).get('arm')),
+                             ('boot', rel.signed(STAGE_FILES['boot'][0]))):
+            if not entry or entry.get('sha256') != STAGE_FILES[which][2]:
+                fail('TECHO5 %s no longer names the %s this installer pins (%s); nothing was written'
+                     % (STAGE_TAG, which, STAGE_FILES[which][0]))
+    boot = os.path.abspath(boot) if boot else rel.asset(STAGE_FILES['boot'][0])
+    check_stage_file(boot, 'boot')
+    rootfs = os.path.abspath(rootfs) if rootfs else rel.rootfs('arm')
+    check_stage_file(rootfs, 'rootfs')
+    return boot, rootfs
 
 
-def list_releases():
-    """Every release GitHub lists, newest first. The list comes a page at a time, and there are far
-    more releases than one page holds, so it is read until a page comes back empty."""
-    releases = []
-    page = 1
-    while True:
-        got = fetch_json('https://api.github.com/repos/%s/releases?per_page=100&page=%d' % (REPO, page))
-        if not got:
-            return releases
-        releases += got
-        page += 1
+def only_cronos(serial, dev):
+    """Reverbox has a package for the Show 5 2nd gen only: any other board stops here, before a write."""
+    if dev != 'cronos':
+        fail('%s is a %s (%s): Reverbox has no package for it yet, so nothing was written to it.'
+             % (serial, BOARDS.get(dev, 'board this installer does not know'), dev))
 
 
-def boot_image(rel, work, dev):
-    """The release's boot image for this generation, or, when it carries none (the boot image changes
-    rarely, so most releases don't), the one from the newest earlier Show release that does."""
-    name = boot_name(dev, rel.version)
-    if rel.signed(name):
-        return rel.asset(name)
-    want = show_version(rel.version)
+def load_cronos618():
+    """install-cronos618.py, the second step, as a module."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'install-cronos618.py')
+    spec = importlib.util.spec_from_file_location('install_cronos618', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def public_line(path):
+    with open(path) as f:
+        line = f.read().strip()
+    if not line.startswith(('ssh-', 'ecdsa-', 'sk-')):
+        fail('%s does not look like an SSH public key' % path)
+    return line
+
+
+def install_key(a, backup, pub):
+    """(private key file, public line) step two logs in with: yours (--ssh-key and its private half), or one
+    made for this Show and kept in backups/<serial>/. A dry run makes none."""
+    identity = os.path.expanduser(a.identity) if a.identity else ''
+    if not identity and a.ssh_key:
+        identity = os.path.expanduser(a.ssh_key)
+        identity = identity[:-len('.pub')] if identity.endswith('.pub') else ''
+    if a.ssh_key or a.identity:
+        if not os.path.isfile(identity):
+            fail('step 2 logs in to the Show with the private key that belongs to --ssh-key; give its file with --identity')
+        pub = pub or public_line(identity + '.pub')
+    else:
+        identity = os.path.join(backup, 'ssh-key')
+        if a.dry_run:
+            return identity, pub
+        os.makedirs(backup, exist_ok=True)
+        if not os.path.isfile(identity):
+            r = subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'reverbox-install', '-f', identity],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if r.returncode != 0:
+                fail('ssh-keygen could not make a key: %s' % r.stdout.decode('utf-8', 'replace').strip())
+            note('SSH key for this Show: %s' % identity)
+        pub = public_line(identity + '.pub')
+    return os.path.abspath(identity), pub
+
+
+def save_stage(backup, stage):
+    os.makedirs(backup, exist_ok=True)
+    path = os.path.join(backup, STAGE_PENDING)
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        json.dump(stage, f, indent=1)
+    os.replace(path + '.part', path)
+
+
+def pending_stage(a):
+    """(backup folder, saved state) of a Show that is on the intermediate step and is to go on now, or None.
+    A Show that adb sees is installed from the start: it is another one, or it went back to LineageOS."""
+    found = {}
+    for path in glob.glob(os.path.join(glob.escape(a.backups), '*', STAGE_PENDING)):
+        serial = os.path.basename(os.path.dirname(path))
+        if a.serial in (None, serial):
+            found[serial] = path
+    if not found or a.lineage_zip:
+        return None
+    seen = [u[0] for u in adb_devices(a.adb) if u[1] in ('device', 'recovery')]
+    if a.serial in seen or (not a.serial and seen):
+        if not a.serial:
+            note('step 2 is still open for %s; to finish that one instead, pass --serial with its number'
+                 % ', '.join(sorted(found)))
+        return None
+    if len(found) > 1:
+        fail('step 2 is open for several Shows; pass --serial with one of: %s' % ', '.join(sorted(found)))
+    path = next(iter(found.values()))
     try:
-        releases = list_releases()
-    except Exception as e:
-        code = getattr(e, 'code', None)
-        hint = (' GitHub allows an anonymous computer only 60 requests an hour, so wait a while and run '
-                'this again.') if code in (403, 429) else ''
-        fail('release %s has no boot image of its own, and the GitHub list of earlier releases could not '
-             'be read (%s).%s Run this again later, or pass the boot image with --boot.'
-             % (rel.version, e, hint))
-    for r in releases:
-        v = show_version(r['tag_name'])
-        name = boot_name(dev, r['tag_name'])
-        if not (v and want and v < want and any(x['name'] == name for x in r['assets'])):
-            continue
-        # An image is only usable when that release's signed manifest names it. A checksum in
-        # SHA256SUMS is not enough: nothing signs that file, so it proves only that whoever served the
-        # image also served the list. Releases made before the manifest covered boot images are passed
-        # over here rather than trusted, which is why the search keeps going.
-        earlier = Release(REPO, r['tag_name'], work)
-        if not earlier.signed(name):
-            note('release %s has %s but does not name it in its signed manifest; looking further back'
-                 % (r['tag_name'], name))
-            continue
-        note('release %s has no boot image of its own; using %s\'s' % (rel.version, r['tag_name']))
-        return earlier.asset(name)
-    fail('no release up to %s names a boot image for the %s in its signed manifest, so this computer '
-         'has no way to tell the real one from a substitute. Releases before the manifest covered boot '
-         'images carry one only in SHA256SUMS, which nothing signs. Install from a newer release, or '
-         'build the boot image yourself (docs/building.md) and pass it with --boot.'
-         % (rel.version, dev))
+        with open(path, encoding='utf-8') as f:
+            stage = json.load(f)
+        if not (stage['identity'] and stage['release']):
+            raise ValueError('incomplete')
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        fail('cannot read %s (%s); move it away to start over, or run install-cronos618.py directly' % (path, e))
+    return os.path.dirname(path), stage
+
+
+def stage_ready(unit):
+    """True once the intermediate system answers over SSH and has kept its slot, which step two requires."""
+    rc, out = unit.exec('uname -r; cat /store/slots/$(cat /store/active).state', timeout=30)
+    lines = out.decode('utf-8', 'replace').split()
+    return rc == 0 and len(lines) >= 2 and (lines[0].startswith('6.') or lines[1] == 'good')
+
+
+def second_step(a, backup, stage, confirmed):
+    """Step two: the Show runs TECHO5 on Linux 4.9; install-cronos618.py takes it to Reverbox on Linux 6.18."""
+    step('Reverbox (step 2 of 2)')
+    note(STAGE_NOTICE)
+    host = a.host or stage.get('host')
+    again = 'run this again with --host <address> (on the Show: swipe down, Settings, Connections)'
+    if not host:
+        if not interactive():
+            fail("the Show's address on your network is not known: " + again)
+        note('the Show must be on your network now (without Wi-Fi: set it up on its screen)')
+        host = ask("   The Show's address on your network: ").strip()
+        if not host:
+            fail('no address given: ' + again)
+    if a.host or stage.get('host') != host:
+        stage = dict(stage, host=host)
+        if not a.dry_run:
+            save_stage(backup, stage)
+    identity = os.path.expanduser(a.identity) if a.identity else stage['identity']
+    shared = load_cronos618()
+    unit = shared.SshUnit(host, identity, 'ssh')
+    try:
+        note('waiting for the Show to answer over SSH and to keep its first start (about five minutes)')
+        wait_for('the intermediate system at %s' % host, STAGE_SECONDS, lambda: stage_ready(unit), every=15,
+                 hint=lambda: 'if the Show has another address, ' + again)
+    finally:
+        unit.close()
+    argv = ['--host', host, '--ssh-key', identity, '--release', stage['release'],
+            '--backups', a.backups, '--work', a.work]
+    if a.dry_run:
+        argv.append('--dry-run')
+    if confirmed:
+        argv.append('--yes')
+    shared.main(argv, shared.CRONOS, shared.__doc__)
+    if a.dry_run:
+        return
+    os.remove(os.path.join(backup, STAGE_PENDING))
+    print("\nDone. The Show runs Reverbox %s." % stage['release'])
+    if stage.get('key_file'):
+        print('Home Assistant finds it as an ESPHome device. When it asks for the encryption key, paste the line in\n'
+              '    %s' % stage['key_file'])
+    print("Later versions arrive through Home Assistant's update card.")
 
 
 # The unlock the Show 5 2nd gen install is tested on, amonet-cronos v2.0.1, as its bootloader names
@@ -784,7 +896,7 @@ def locked_help(board):
 
 
 # The Show install doc, and its section that finishes a stopped install by hand.
-INSTALL_DOC = 'https://github.com/' + REPO + '/blob/main/docs/install.md'
+INSTALL_DOC = 'https://github.com/' + REPO + '/blob/main/show/docs/install.md'
 BY_HAND = INSTALL_DOC + '#if-the-install-stops-at-the-slot-store'
 
 
@@ -959,9 +1071,10 @@ def provision_command(gift, name, psk, pub, wifi, let_add=False):
         prov = ("mkdir -p /data/misc/techo5 && printf '%%s\\n' %s > /data/misc/techo5/name && "
                 "(umask 077; printf '%%s\\n' %s > /data/misc/techo5/psk)" % (quote(name), quote(psk)))
     if pub:
+        state = '/data/misc/techo5/state.json'
         prov += (" && mkdir -p -m 700 /data/misc/techo5/ssh && (umask 077; printf '%%s\\n' %s > /data/misc/techo5/ssh/authorized_keys)"
-                 " && { [ -e /data/misc/techo5/state.json ] || printf '{\"security\":{\"ssh\":true}}\\n' > /data/misc/techo5/state.json; }"
-                 % quote(pub))
+                 " && { [ ! -e %s ] || mv -f %s %s.before-reverbox; } && printf '%%s\\n' %s > %s"
+                 % (quote(pub), state, state, state, quote(STAGE_STATE), state))
     if wifi:
         prov += (" && mkdir -p /data/techo5-linux && (umask 077; printf '%s' %s %s > /data/techo5-linux/wpa_supplicant.conf)"
                  % (WIFI_CONF_FORMAT, wifi[0], wifi[1]))
@@ -972,11 +1085,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--serial', help="the unit's adb serial (adb devices); found, or asked for, when missing")
     ap.add_argument('--name', help='the name Home Assistant shows, e.g. Kitchen; asked for when missing')
-    ap.add_argument('--release', default='latest', help='a release tag, or latest')
+    ap.add_argument('--release', default='latest', help='a Reverbox release tag, or latest')
     ap.add_argument('--key-file', help='where the Home Assistant key is kept (default backups/<serial>/home-assistant.key)')
-    ap.add_argument('--ssh-key', help='an SSH public key the unit accepts from the start (SSH is switched on)')
-    ap.add_argument('--boot', help='a boot image you built (docs/building.md) instead of the release\'s')
-    ap.add_argument('--rootfs', help='a root filesystem you built instead of the release\'s')
+    ap.add_argument('--ssh-key', help='your SSH public key for the Show (default: a key is made in backups/<serial>/)')
+    ap.add_argument('--identity', help='the private key of --ssh-key (default: the same file without .pub)')
+    ap.add_argument('--host', help="the Show's address on your network, for step 2 (asked for when it cannot be read)")
+    ap.add_argument('--boot', help="TECHO5 %s's boot image, already downloaded (held against the pinned checksum)" % STAGE_TAG)
+    ap.add_argument('--rootfs', help="TECHO5 %s's root filesystem, already downloaded (held against the pinned checksum)" % STAGE_TAG)
     ap.add_argument('--lineage-zip', help='install from TWRP: the LineageOS 18.1 zip for this board, installed only for its drivers')
     ap.add_argument('--wifi', help="a Wi-Fi network to join (its passphrase is asked for); otherwise LineageOS's saved one, or the Show's screen")
     ap.add_argument('--wifi-passphrase-file', help='a file holding the --wifi passphrase, for running from a script')
@@ -1005,6 +1120,16 @@ def main():
     check_gift(a, **{'--name': a.name, '--wifi': a.wifi, '--wifi-passphrase-file': a.wifi_passphrase_file,
                      '--key-file': a.key_file, '--ssh-key': a.ssh_key})
     check_let_add(a, **{'--key-file': a.key_file, '--for-someone-else': a.for_someone_else})
+    if a.for_someone_else or a.let_home_assistant_add:
+        fail('--for-someone-else and --let-home-assistant-add are not possible on this Show: step 2 (Reverbox) needs '
+             'this computer to reach it over your network with SSH. Nothing was written.')
+    if a.key_file:
+        a.key_file = os.path.expanduser(a.key_file)
+    pending = pending_stage(a)
+    if pending:
+        need('ssh', 'install OpenSSH (ssh and ssh-keygen)')
+        second_step(a, *pending, confirmed=a.force)
+        return
     gift = a.for_someone_else
     let_add = a.let_home_assistant_add
 
@@ -1012,12 +1137,12 @@ def main():
     step('checks')
     need(a.adb, 'install the Android platform tools (adb and fastboot)')
     need(a.fastboot, 'install the Android platform tools (adb and fastboot)')
+    need('ssh', 'install OpenSSH (ssh and ssh-keygen)')
+    need('ssh-keygen', 'install OpenSSH (ssh and ssh-keygen)')
     if a.boot:
         a.boot = os.path.expanduser(a.boot)
     if a.rootfs:
         a.rootfs = os.path.expanduser(a.rootfs)
-    if a.key_file:
-        a.key_file = os.path.expanduser(a.key_file)
     if a.wifi_passphrase_file:
         a.wifi_passphrase_file = os.path.expanduser(a.wifi_passphrase_file)
     twrp = bool(a.lineage_zip)
@@ -1035,10 +1160,7 @@ def main():
     if a.ssh_key:
         if not os.path.isfile(os.path.expanduser(a.ssh_key)):
             fail('nothing at %s' % a.ssh_key)
-        with open(os.path.expanduser(a.ssh_key)) as f:
-            pub = f.read().strip()
-        if not pub.startswith(('ssh-', 'ecdsa-', 'sk-')):
-            fail('%s does not look like an SSH public key' % a.ssh_key)
+        pub = public_line(os.path.expanduser(a.ssh_key))
     for f in (a.boot, a.rootfs):
         if f and not os.path.exists(f):
             fail('no file at %s' % f)
@@ -1053,6 +1175,7 @@ def main():
     if dev not in BOARDS:
         fail("%s reports '%s', which is none of: %s"
              % (a.serial, dev, ', '.join('%s (%s)' % (b, n) for b, n in BOARDS.items())))
+    only_cronos(a.serial, dev)
     if twrp:
         zdev = lineage_board(a.lineage_zip)
         if zdev != dev:
@@ -1135,24 +1258,19 @@ def main():
             note('make sure LineageOS is on your Wi-Fi: TECHO5 joins the network it saved')
 
     # ------------------------------------------------------------------------------------ 3. release
-    step('the release')
-    rel = Release(REPO, a.release, a.work)
-    version = rel.version
-    check_let_add_release(a, None if a.rootfs else rel.version)
-    if a.rootfs:
-        rootfs = os.path.abspath(a.rootfs)
-        note('root filesystem: your own, %s' % rootfs)
-    else:
-        rootfs = rel.rootfs('arm')
-        note('root filesystem %s checked against the signed manifest' % os.path.basename(rootfs))
-    if a.boot:
-        boot = os.path.abspath(a.boot)
-        note('boot image: your own, %s' % boot)
-    else:
-        boot = boot_image(rel, a.work, dev)
-        note('boot image %s checked' % os.path.basename(boot))
+    # Both steps' files are downloaded and checked here, before anything is written: nobody is left on the
+    # intermediate step for want of a Reverbox package.
+    step('the releases')
+    note('Reverbox (what the Show ends up running):')
+    version = load_cronos618().check_release_files(a.release, a.work)
+    note('TECHO5 %s (the intermediate step):' % STAGE_TAG)
+    boot, rootfs = stage_files(a.work, a.boot, a.rootfs)
+    note('both checked: %s and %s' % (os.path.basename(boot), os.path.basename(rootfs)))
+    note(STAGE_NOTICE)
+    identity, pub = install_key(a, backup, pub)
     if a.dry_run:
-        print('\nDry run: TECHO5 %s downloaded and checked in %s; nothing written to the unit.' % (version, rel.dir))
+        print('\nDry run: Reverbox %s and TECHO5 %s downloaded and checked in %s; nothing written to the unit.'
+              % (version, STAGE_TAG, a.work))
         return
 
     if twrp:
@@ -1160,9 +1278,12 @@ def main():
         if dev in LOGO_KAERU and not a.amazon_logo:
             warn_boot_logo()
         confirm(a.force, [
-            "About to install TECHO5 %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
+            "About to install Reverbox %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
             "This formats userdata (Fire OS's data), installs LineageOS for its drivers without starting it,",
             "flashes TECHO5's boot image, then erases the system partition (mmcblk0p12) to make the slot store.",
+            STAGE_NOTICE,
+            "It then goes on to Reverbox (Linux 6.18): that keeps the 4.9 boot image here and on the Show,",
+            "and writes the boot partition once more.",
         ])
         step('LineageOS, for its drivers')
         install_lineage(adb, a.lineage_zip)
@@ -1223,9 +1344,12 @@ def main():
         if dev in LOGO_KAERU and not a.amazon_logo:
             warn_boot_logo()
         confirm(a.force, [
-            "About to install TECHO5 %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
+            "About to install Reverbox %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
             "This flashes TECHO5's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
             'make the slot store. The way back is in docs/install.md.',
+            STAGE_NOTICE,
+            "It then goes on to Reverbox (Linux 6.18): that keeps the 4.9 boot image here and on the Show,",
+            "and writes the boot partition once more.",
         ])
         if dev not in LOGO_KAERU:
             note("boot logo: Amazon's is kept (the logo is made for the Show 5 and the Show 8)")
@@ -1330,6 +1454,9 @@ def main():
              % (a.name, ', SSH key' if pub else '', ', Wi-Fi' if wifi else ''))
     else:
         note("name '%s' and Home Assistant key%s%s written" % (a.name, ', SSH key' if pub else '', ', Wi-Fi' if wifi else ''))
+    stage = {'identity': identity, 'release': version, 'host': a.host,
+             'key_file': os.path.abspath(key_file) if psk else None}
+    save_stage(backup, stage)
     console.run('sync; (sleep 2; /bin/busybox.static reboot -f) >/dev/null 2>&1 &', 3)
 
     # ------------------------------------------------------------------------------------ 7. watch
@@ -1340,27 +1467,15 @@ def main():
     o = console.run('ip -4 addr show wlan0 | sed -n "s/.*inet \\([0-9.]*\\).*/\\1/p"; cat /etc/techo5-release', 8) or ''
     for line in o.split('\n'):
         note(line)
-
+        if not stage['host'] and re.fullmatch(r'[0-9]{1,3}(\.[0-9]{1,3}){3}', line.strip()):
+            stage['host'] = line.strip()
+            save_stage(backup, stage)
     if probably_up:
-        print("\nProbably done. The unit started slot a, and then its console went away, as it does once TECHO5 is up.")
-        if not gift:
-            print("Check Home Assistant (it should list '%s' as a discovered ESPHome device) or the unit's setup page" % a.name)
-        print('before looking for a fault. If its screen says RESCUE instead, see "If the install stops at the slot')
-        print('store" in docs/install.md: ' + BY_HAND)
-    elif gift:
-        print("\nDone. TECHO5 %s runs from slot a; the slot commits itself after five healthy minutes." % version)
-    else:
-        print("\nDone. '%s' runs TECHO5 %s from slot a; the slot commits itself after five healthy minutes." % (a.name, version))
-    if gift:
-        print("\nThe Show's screen is now showing its own setup. It can be unplugged and given away as it is.")
-        print("Its owner's Home Assistant can add it with nothing typed.")
-    elif let_add:
-        print(let_add_done(a.name))
-    else:
-        print('Home Assistant finds it as an ESPHome device. When it asks for the encryption key, paste:\n\n    %s\n\n(kept in %s)' % (psk, key_file))
-    if twrp and not wifi and not gift:
-        print('It has no Wi-Fi yet: on the Show, swipe down for Settings, then Connections, then Wi-Fi.')
-    print("Later versions arrive through Home Assistant's update card.")
+        note('the console is gone, as it does once TECHO5 is up; if the screen says RESCUE instead, see "If the')
+        note('install stops at the slot store": ' + BY_HAND)
+    if twrp and not wifi:
+        note('the Show has no Wi-Fi yet: on it, swipe down for Settings, then Connections, then Wi-Fi')
+    second_step(a, backup, stage, confirmed=True)
 
 
 if __name__ == '__main__':

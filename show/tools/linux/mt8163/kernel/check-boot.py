@@ -555,7 +555,7 @@ def system_code_errors(name, text, allowed=()):
 
 
 def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_trial=False, cpufreq_full=False, system=False,
-          speaker_trial=False):
+          speaker_trial=False, require_loader=False):
     errors = []
 
     def want(cond, msg):
@@ -1066,6 +1066,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
                          "Spot system-mode ramdisk carries the bench FPGA bitstream (lib/techo5-fw)")
         elif system:
             rescue = eff_board == "cronos" and any(n in ents for n in SYSTEM_RESCUE_FILES)
+            want(rescue or not require_loader,
+                 "release system ramdisk has no rescue loader (/%s): build it with T5R_SIGVERIFY" % ", /".join(SYSTEM_RESCUE_FILES))
             known = SYSTEM_RELEASE_ENTRIES + (("sbin",) + SYSTEM_RESCUE_FILES if rescue else ())
             unknown = sorted(k for k in ents if k not in known)
             want(not unknown, "release system ramdisk has unexpected entries: %s" % ", ".join(unknown[:5]))
@@ -1125,6 +1127,8 @@ def main(argv):
     )
     ap.add_argument("--system", action="store_true",
                     help="cronos, checkers, crown or rook: release image with the release init; with --bench: a trial with system mode")
+    ap.add_argument("--require-loader", action="store_true",
+                    help="with --system on cronos: fail an image whose ramdisk carries no rescue loader (release images)")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos or checkers bench image of the speaker trial (codec modules in /lib/speaker, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
@@ -1152,10 +1156,13 @@ def main(argv):
 
     if args.cpufreq_trial and not args.bench:
         ap.error("--cpufreq-trial needs --bench")
+    if args.require_loader and not (args.system and not args.bench and args.board == "cronos"):
+        ap.error("--require-loader needs --system and --board cronos")
     if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers", "crown")):
         ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos, checkers or crown")
     errors = check(img, bench=args.bench, kernel_of=other, baseline=args.baseline, board=args.board,
-                   cpufreq_trial=args.cpufreq_trial, cpufreq_full=args.cpufreq_full, system=args.system, speaker_trial=args.speaker_trial)
+                   cpufreq_trial=args.cpufreq_trial, cpufreq_full=args.cpufreq_full, system=args.system, speaker_trial=args.speaker_trial,
+                   require_loader=args.require_loader)
     for e in errors:
         print("FAIL:", e)
     if errors:

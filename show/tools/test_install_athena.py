@@ -16,11 +16,13 @@ Fire OS's real boot images are not in the repository. To check the extraction on
 They are read in place; nothing is copied.
 """
 import argparse
+import base64
 import gzip
 import hashlib
 import http.client
 import importlib.util
 import io
+import json
 import os
 import re
 import shlex
@@ -2439,6 +2441,123 @@ class VendorWakeStep(unittest.TestCase):
         self.assertIn('Done. Alexa is ready.', out)
         self.assertIn("Amazon's wake engine copied", out)
         self._assert_port_closed(calls[0][2])
+
+
+# ------------------------------------------------------------------------------------------ from a release
+
+lib = sys.modules['techo5lib']
+RELEASE_URL = 'https://github.com/kewe87/reverbox/releases/download/v9.9.9/'
+
+
+class FromRelease(unittest.TestCase):
+    """A full install from a release folder signed with a key made up here (test_install_cronos618.Signer)."""
+    # SimulatedTWRP's unit and images, without running its tests a second time.
+    tearDown, unit, install = SimulatedTWRP.tearDown, SimulatedTWRP.unit, SimulatedTWRP.install
+
+    def setUp(self):
+        SimulatedTWRP.setUp(self)
+        from test_install_cronos618 import OURS, STRANGER, THEIRS
+        self.ours, self.theirs, self.stranger = OURS, THEIRS, STRANGER
+        with open(self.store, 'rb') as f:
+            self.files = {'reverbox-system-athena-v9.9.9.img.gz': gzip.compress(f.read(), mtime=0)}
+        with open(self.boot, 'rb') as f:
+            self.files['reverbox-boot-athena-v9.9.9.img'] = f.read()
+        self.web, self.asked_urls, self.loader_checked = {}, [], []
+        self.publish()
+
+        def fetch(url):
+            self.asked_urls.append(url)
+            if url not in self.web:
+                raise OSError('404 ' + url)
+            return self.web[url]
+
+        def save(url, path):
+            data = fetch(url)
+            with open(path, 'wb') as f:
+                f.write(data)
+        key = base64.b64encode(OURS.public).decode()
+        other = base64.b64encode(THEIRS.public).decode()
+        for p in (mock.patch.dict(lib.RELEASE_KEYS, {'kewe87/reverbox': key, 'HuskerMinion/techo5': other}, clear=True),
+                  mock.patch.object(lib, 'fetch', fetch), mock.patch.object(lib, '_save', save)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def publish(self, signer=None, files=None):
+        files = self.files if files is None else files
+        manifest = json.dumps({'version': 'v9.9.9', 'assets': {
+            n: {'url': RELEASE_URL + n, 'sha256': hashlib.sha256(d).hexdigest()} for n, d in files.items()}}).encode()
+        self.web = {RELEASE_URL + 'manifest.json': manifest,
+                    RELEASE_URL + 'manifest.json.sig': (signer or self.ours).sign(manifest)}
+        self.web.update({RELEASE_URL + n: d for n, d in files.items()})
+
+    def run_release(self, loader=True):
+        unit = self.unit()
+        check = self.loader_checked.append if loader else inst.check_rescue_loader
+        with mock.patch.object(inst, 'check_rescue_loader', check):
+            out, err = self.install(unit, '--release', 'v9.9.9')
+        return unit, out, err
+
+    def refused(self, text, loader=True):
+        unit, out, err = self.run_release(loader)
+        self.assertIsNotNone(err, out)
+        self.assertIn(text, err)
+        self.assertFalse([c for c in unit.log if 'of=/dev/block/' in c], 'the unit was written')
+        self.assertFalse(unit.rebooted)
+
+    def test_installs_the_releases_two_images(self):
+        unit, out, err = self.run_release()
+        self.assertIsNone(err, out)
+        self.assertTrue([c for c in unit.log if 'of=/dev/block/mmcblk1p21' in c])
+        self.assertTrue([c for c in unit.log if 'of=/dev/block/mmcblk1p20' in c])
+        self.assertEqual(len(self.loader_checked), 1)
+        for url in self.asked_urls:
+            self.assertTrue(url.startswith('https://github.com/kewe87/reverbox/'), url)
+
+    def test_signed_by_a_stranger_or_by_techo5(self):
+        for signer in (self.stranger, self.theirs):
+            self.publish(signer)
+            self.refused('NOT signed by the release key')
+
+    def test_a_cronos_package_is_not_an_athena_one(self):
+        self.publish(files={'reverbox-rootfs-cronos618-v9.9.9.tar.gz': b'cronos'})
+        self.refused('does not name reverbox-system-athena-v9.9.9.img.gz')
+
+    def test_a_file_named_but_missing(self):
+        del self.web[RELEASE_URL + 'reverbox-boot-athena-v9.9.9.img']
+        unit = self.unit()
+        with mock.patch.object(inst, 'check_rescue_loader', self.loader_checked.append), self.assertRaises(OSError):
+            self.install(unit, '--release', 'v9.9.9')
+        self.assertFalse([c for c in unit.log if 'of=/dev/block/' in c], 'the unit was written')
+
+    def test_a_store_image_without_the_loader(self):
+        self.refused('carries no rescue loader', loader=False)
+
+    def test_the_boot_layer_needs_your_own_u_boot(self):
+        out, err = self.install(self.unit(), '--boot-layer', name=False)
+        self.assertIn('Reverbox releases carry no U-Boot', err or out)
+
+
+class RescueLoaderCheck(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('mke2fs') and os.name != 'nt', 'needs mke2fs')
+    def test_a_real_file_system(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, image = os.path.join(d, 'root'), os.path.join(d, 'img')
+            for name, data in (('sbin/t5-sigverify', b'\x7fELF program'), ('usr/local/lib/rescue-loader.sh', b'#!/bin/sh\n:\n')):
+                path = os.path.join(root, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'wb') as f:
+                    f.write(data)
+
+            def build():
+                if os.path.exists(image):
+                    os.remove(image)
+                subprocess.run(['mke2fs', '-q', '-t', 'ext4', '-d', root, image, '4M'], check=True)
+            build()
+            inst.check_rescue_loader(image)
+            os.remove(os.path.join(root, 'sbin', 't5-sigverify'))
+            build()
+            with self.assertRaises(Fail):
+                inst.check_rescue_loader(image)
 
 
 if __name__ == '__main__':

@@ -53,6 +53,7 @@ tools/repack_show.py
 tools/rescue_rootfs.py
 tools/reverbox_rootfs.py
 tools/show-wifi.py
+tools/sparrow_ext4.py
 tools/techo5lib.py
 tools/vdec/
 

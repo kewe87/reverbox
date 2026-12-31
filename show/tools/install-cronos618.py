@@ -243,7 +243,7 @@ def issue_url(install):
     body = '\n'.join(['Device: %s (%s)' % (b.name, b.key), 'Installer: %s' % installer_line(b),
                       'Release: %s' % release_word(install.version), '', 'Worked or not:', 'What did not work:', '',
                       'Parts report (paste the text of %s here, not what the terminal printed):' % PARTS_REPORT, ''])
-    return 'https://github.com/%s/issues/new?%s' % (b.repo, urllib.parse.urlencode(
+    return 'https://github.com/%s/issues/new?%s' % (b.repo or CRONOS.repo, urllib.parse.urlencode(
         {'title': 'Linux 6.18 on %s: hardware report' % b.name, 'body': body}, quote_via=urllib.parse.quote))
 
 
@@ -340,7 +340,9 @@ class Board:
         self.name = kw.pop('name')                  # for people
         self.script = kw.pop('script')              # this tool's path, for the commands it prints
         self.installer = kw.pop('installer')        # what put TECHO5 on 4.9 there
-        self.repo = kw.pop('repo')                  # whose releases carry the board's 6.18 files
+        self.repo = kw.pop('repo')                  # whose releases carry the board's 6.18 files; None: nobody's
+        # The release has no boot image of its own: it is the one the root filesystem carries for its slot.
+        self.boot_from_rootfs = kw.pop('boot_from_rootfs', False)
         self.boot_asset = kw.pop('boot_asset')
         self.rootfs_key = kw.pop('rootfs_key')
         self.rescue_link = kw.pop('rescue_link')
@@ -414,7 +416,7 @@ CRONOS_HARDWARE = (
 
 CRONOS = Board(
     key='cronos', name='Echo Show 5 2nd gen', script='tools/install-cronos618.py', installer='install-show.py',
-    repo='HuskerMinion/techo5', boot_asset=BOOT_ASSET, rootfs_key=ROOTFS_KEY,
+    repo='kewe87/reverbox', boot_from_rootfs=True, boot_asset=BOOT_ASSET, rootfs_key=ROOTFS_KEY,
     rescue_link='docs/install.md#cronos-618-rescue', data_part='mmcblk0p16', fpga_name=FPGA_NAME,
     daemon_mark=DAEMON_MARK, modules=('extra/mt76x8_wlan.ko', 'modules.dep'),
     wifi_count='find /store/vendor/firmware -type f -name "WIFI_RAM_CODE*" 2>/dev/null | wc -l',
@@ -470,7 +472,7 @@ CHECKERS_HARDWARE = (
 
 CHECKERS = Board(
     key='checkers', name='Echo Show 5 1st gen', script='tools/install-checkers618.py', installer='install-show.py',
-    repo='HuskerMinion/techo5', boot_asset='techo5-boot-checkers618-%s.img', rootfs_key='arm-checkers618',
+    repo=None, boot_asset='techo5-boot-checkers618-%s.img', rootfs_key='arm-checkers618',
     rescue_link='docs/install.md#checkers-618-rescue', data_part='mmcblk0p16', fpga_name='i2s_to_spi_4ch_v193.bin',
     daemon_mark=(OWN_49.encode(), b'arm-checkers618'),
     modules=('extra/mt76x8_wlan.ko', 'extra/btmtk.ko', 'extra/btmtksdio.ko', 'extra/mtk-vcodec-legacy.ko',
@@ -529,7 +531,7 @@ CROWN_HARDWARE = (
 
 CROWN = Board(
     key='crown', name='Echo Show 8 1st gen', script='tools/install-crown618.py', installer='install-show.py',
-    repo='HuskerMinion/techo5', boot_asset='techo5-boot-crown618-%s.img', rootfs_key='arm-crown618',
+    repo=None, boot_asset='techo5-boot-crown618-%s.img', rootfs_key='arm-crown618',
     rescue_link='docs/install.md#crown-618-rescue', data_part='mmcblk0p16', fpga_name='i2s_to_spi_6ch_v183.bin',
     daemon_mark=(OWN_49.encode(), b'arm-crown618'), modules=CHECKERS.modules,
     wifi_count=CRONOS.wifi_count, wifi_need=1, wifi_what=CRONOS.wifi_what, pins=None, to618=False,
@@ -927,22 +929,34 @@ class Install:
 
     # -------------------------------------------------------------- 1. checks
 
+    def carried_boot(self, folder):
+        """The boot image the root filesystem carries for its slot, written into folder."""
+        try:
+            with tarfile.open(self.rootfs) as tar:
+                for member in tar:
+                    if posixpath.normpath(member.name).lstrip('/') == self.board.slot_boot and member.isfile():
+                        if member.size > PART_BYTES:
+                            fail('the boot image in %s is larger than the boot partition; nothing was written' % self.rootfs)
+                        data = tar.extractfile(member).read()
+                        break
+                else:
+                    fail('%s carries no boot image (%s); nothing was written' % (self.rootfs, self.board.slot_boot))
+        except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+            fail('cannot read the root filesystem %s: %s; nothing was written' % (self.rootfs, e))
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, 'boot-%s-carried.img' % self.board.key)
+        with open(path, 'wb') as f:
+            f.write(data)
+        return path
+
     def resolve_assets(self):
         a = self.a
         rel = None
-        if not (a.boot_image and a.rootfs):
+        carried = self.board.boot_from_rootfs
+        if not a.rootfs or not (a.boot_image or carried):
             rel = Release(self.board.repo, a.release, a.work)
             self.version = rel.version
             note('release %s' % rel.version)
-        if a.boot_image:
-            self.boot = os.path.abspath(os.path.expanduser(a.boot_image))
-            want = (a.boot_sha256 or '').lower()
-            note('boot image: your own, %s' % self.boot)
-        else:
-            name = self.board.boot_asset % rel.version
-            self.boot = rel.asset(name)
-            want = ''
-            note('boot image %s checked against the signed manifest' % name)
         if a.rootfs:
             self.rootfs = os.path.abspath(os.path.expanduser(a.rootfs))
             wantfs = (a.rootfs_sha256 or '').lower()
@@ -951,6 +965,18 @@ class Install:
             self.rootfs = rel.rootfs(self.board.rootfs_key)
             wantfs = ''
             note('root filesystem %s checked against the signed manifest (%s)' % (os.path.basename(self.rootfs), self.board.rootfs_key))
+        want = ''
+        if a.boot_image:
+            self.boot = os.path.abspath(os.path.expanduser(a.boot_image))
+            want = (a.boot_sha256 or '').lower()
+            note('boot image: your own, %s' % self.boot)
+        elif carried:
+            self.boot = self.carried_boot(rel.dir if rel else a.work)
+            note('boot image: the one the root filesystem carries')
+        else:
+            name = self.board.boot_asset % rel.version
+            self.boot = rel.asset(name)
+            note('boot image %s checked against the signed manifest' % name)
         self.check_boot_image(want)
         self.check_rootfs(wantfs)
 
@@ -1000,8 +1026,11 @@ class Install:
         """Run check-boot.py with the board's shipped LLVM baseline: (status, output)."""
         if not os.path.isfile(CHECK_BOOT):
             fail('%s is missing; run this from a complete techo5 checkout' % CHECK_BOOT)
-        p = subprocess.run([sys.executable, CHECK_BOOT, '--board', self.board.key, '--system',
-                            '--baseline', os.path.join(KERNEL_DIR, self.board.baseline), path],
+        cmd = [sys.executable, CHECK_BOOT, '--board', self.board.key, '--system',
+               '--baseline', os.path.join(KERNEL_DIR, self.board.baseline)]
+        if self.board.boot_from_rootfs and not getattr(self.a, 'boot_image', None):
+            cmd.append('--require-loader')          # a release's image: without the rescue loader it is not one of ours
+        p = subprocess.run(cmd + [path],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return p.returncode, p.stdout.decode('utf-8', 'replace')
 
@@ -2303,7 +2332,7 @@ def parse_args(argv=None, board=CRONOS, doc=None):
     ap.add_argument('--ssh-host-key', help='the unit\'s SSH host key, "<type> <base64>" (read it off the unit), to trust it from the first connection')
     ap.add_argument('--host618', help='where to look for the unit on 6.18 (default: the same address)')
     ap.add_argument('--release', default='latest', help='a release tag, or latest')
-    ap.add_argument('--boot-image', help="a 6.18 boot image you built (needs --boot-sha256) instead of the release's " + board.boot_asset % '<version>')
+    ap.add_argument('--boot-image', help="a 6.18 boot image you built (needs --boot-sha256) instead of the release's")
     ap.add_argument('--boot-sha256', help='the SHA-256 you expect of --boot-image')
     ap.add_argument('--rootfs', help="a 6.18 root filesystem .tar.gz you built (needs --rootfs-sha256) instead of the release's")
     ap.add_argument('--rootfs-sha256', help='the SHA-256 you expect of --rootfs')
@@ -2337,8 +2366,18 @@ def parse_args(argv=None, board=CRONOS, doc=None):
     return a
 
 
+def check_release_files(release, work, board=CRONOS):
+    """Downloads and checks everything an install takes from a release, touching no unit; the release's version."""
+    a = parse_args(['--host', '-', '--release', release, '--work', work, '--dry-run'], board)
+    install = Install(a, None, board=board)
+    install.resolve_assets()
+    return install.version
+
+
 def main(argv=None, board=CRONOS, doc=None):
     a = parse_args(argv, board, doc)
+    if board.repo is None and not (a.abort or a.finish_choice):
+        fail('Reverbox has no package for the %s (%s) yet. Nothing was written.' % (board.name, board.key))
     unit = SshUnit(a.host, a.ssh_key, a.ssh, host_key=a.ssh_host_key)
     # Another address after the reboot has no key of its own to check: it is trusted on first sight, and the
     # eMMC id read there must be the unit's.

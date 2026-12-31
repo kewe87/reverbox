@@ -286,7 +286,7 @@ class Ramdisk(unittest.TestCase):
         cls.check = load('t5_check_boot', os.path.join(KERNEL, 'check-boot.py'))
         cls.recipe = load('t5_test_recipe', os.path.join(KERNEL, 'test_recipe.py'))
 
-    def complaints(self, board='cronos', loader=True, change=lambda root: None):
+    def complaints(self, board='cronos', loader=True, change=lambda root: None, **rules):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         root = os.path.join(d.name, 'root')
@@ -310,11 +310,17 @@ class Ramdisk(unittest.TestCase):
         pack = self.check.pack
         image = pack.pack(self.recipe.build_synthetic_image_gz(config_bytes=b''), self.recipe.build_synthetic_fdt({}, {}),
                           self.recipe.build_cpio_gz(sorted(entries)), cmdline=pack.CMDLINE, board=board)
-        return [e for e in self.check.check(image, board=board, system=True) if 'ramdisk' in e or 'may not contain' in e]
+        return [e for e in self.check.check(image, board=board, system=True, **rules)
+                if 'ramdisk' in e or 'may not contain' in e]
 
     def test_with_and_without_the_loader(self):
         self.assertEqual(self.complaints(), [])
         self.assertEqual(self.complaints(loader=False), [])
+
+    def test_a_release_image_without_the_loader_is_refused(self):
+        self.assertEqual(self.complaints(require_loader=True), [])
+        out = self.complaints(loader=False, require_loader=True)
+        self.assertTrue(any(e.startswith('release system ramdisk has no rescue loader') for e in out), out)
 
     def test_half_of_it_and_the_wrong_board_are_refused(self):
         for gone in ('lib/rescue-loader.sh', 'sbin/t5-sigverify'):

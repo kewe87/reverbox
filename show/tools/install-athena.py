@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Install TECHO5 on an Echo Show 8 2nd gen (athena) from TWRP, in one command.
+"""Install Reverbox on an Echo Show 8 2nd gen (athena) from TWRP, in one command.
+
+The release's two images (reverbox-system-athena-<version>.img.gz and reverbox-boot-athena-<version>.img) come from
+Reverbox's releases only, named in their signed manifest; the store image must carry the rescue loader.
 
 athena is not like the other Shows. There is no LineageOS for it. TECHO5 brings its own 64-bit
 mainline Linux kernel, written to the `boot` partition, and the slot store, written to the `system`
@@ -7,12 +10,12 @@ partition: the boot and rescue environment at its root and the two root filesyst
 beside it. The kernel mounts `system` read-only as / and runs /init there. TECHO5's state goes into
 one folder on userdata (userdata/techo5); nothing else of Fire OS's data is touched.
 
-    python3 tools/install-athena.py --release v1.4.0
-    python3 tools/install-athena.py --release v1.4.0 --name Kitchen --wifi MyNetwork
-    python3 tools/install-athena.py --release v1.4.0 --for-someone-else
+    python3 tools/install-athena.py
+    python3 tools/install-athena.py --release v2026.12.5 --name Kitchen --wifi MyNetwork
+    python3 tools/install-athena.py --for-someone-else
     python3 tools/install-athena.py --image system.img --boot boot.img --dry-run
     python3 tools/install-athena.py --kernel amazon --image system.img
-    python3 tools/install-athena.py --boot-layer --release v1.4.0
+    python3 tools/install-athena.py --boot-layer --uboot u-boot.bin --boot boot.img
     python3 tools/install-athena.py --boot-layer-off
 
 --for-someone-else is for a Show you are giving away. It asks for no Wi-Fi network, name or key, writes none,
@@ -107,12 +110,13 @@ import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sparrow_ext4 import Ext4, Ext4Error  # noqa: E402
 from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, LOGO_NOW, Adb, Console, Fail, Release,  # noqa: E402
                        warn_boot_logo, ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, confirm,
                        default_dir, fail, let_add_done, need, new_api_key, note, pick_unit, run_main, step,
                        valid_api_key, wifi_conf, write_private)
 
-REPO = 'HuskerMinion/techo5'
+REPO = 'kewe87/reverbox'
 BOARD_NAME = 'Echo Show 8 2nd gen'
 
 # The eMMC as TWRP's kernel names it (mmcblk1; TECHO5's mainline kernel calls it mmcblk0). Found again
@@ -218,12 +222,12 @@ PANELS_TESTED = ('ili9881c_wxga_dsi_vdo_st_boe', 'jd936x_wxga_dsi_vdo_athena_st_
 
 def image_name(version):
     """What a release calls athena's store image."""
-    return 'techo5-system-athena-%s.img.gz' % version
+    return 'reverbox-system-athena-%s.img.gz' % version
 
 
 def boot_name(version):
     """What a release calls athena's mainline boot image."""
-    return 'techo5-boot-athena-%s.img' % version
+    return 'reverbox-boot-athena-%s.img' % version
 
 
 def quote(s):
@@ -945,6 +949,20 @@ def raw_image(path, work):
         shutil.copyfileobj(src, dst, 1 << 20)
     os.replace(out + '.partial', out)
     return out
+
+
+def check_rescue_loader(path):
+    """A release's store image carries the rescue loader: the check program and the script /init runs in rescue."""
+    try:
+        with open(path, 'rb') as f:
+            fs = Ext4(f)
+            program, script = fs.read('/sbin/t5-sigverify'), fs.read('/usr/local/lib/rescue-loader.sh')
+    except (Ext4Error, struct.error, ValueError, ArithmeticError, IndexError) as e:
+        fail('%s carries no rescue loader (%s): it is not a Reverbox store image; nothing was written'
+             % (os.path.basename(path), e))
+    if program[:4] != b'\x7fELF' or not script.strip():
+        fail('%s: its rescue loader is not one (/sbin/t5-sigverify, /usr/local/lib/rescue-loader.sh); nothing was written'
+             % os.path.basename(path))
 
 
 def check_image(path):
@@ -2571,9 +2589,9 @@ def main(argv=None):
         fail('--uboot goes with --boot-layer')
     if a.boot_layer_off and a.boot:
         fail('--boot-layer-off writes back the kernel --boot-layer saved; it takes no --boot')
-    if a.boot_layer and bool(a.uboot) != bool(a.boot):
-        fail('give both --uboot and --boot (your builds: U-Boot is packed into that boot image), or neither '
-             "(the release's)")
+    if a.boot_layer and not (a.uboot and a.boot):
+        fail('Reverbox releases carry no U-Boot: give both --uboot and --boot (your builds: U-Boot is packed into '
+             'that boot image)')
     if mainline and not layer and bool(a.image) != bool(a.boot):
         fail('give both --image and --boot (images you built), or neither (the release\'s): a store and a '
              'kernel from different builds may not fit')
@@ -2723,6 +2741,8 @@ def main(argv=None):
             note('boot image %s checked against the signed manifest' % os.path.basename(boot_src))
     image = raw_image(src, a.work)
     size = check_image(image)
+    if not a.image:
+        check_rescue_loader(image)
     want = sha256_file(image)
     if size > parts[SYSTEM][1]:
         fail('the image (%d MiB) is larger than the system partition (%d MiB)' % (size >> 20, parts[SYSTEM][1] >> 20))

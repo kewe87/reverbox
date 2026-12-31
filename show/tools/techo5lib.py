@@ -28,11 +28,14 @@ IS_MACOS = sys.platform == 'darwin'
 ALPINE_URL = 'https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.2-armv7.tar.gz'
 ALPINE_SHA256 = '5552f1ef2398cee46ef2cf733f8f1258f39a77ad065dfd47282fc0df9fe1976c'
 
-# The public half of the key releases are signed with, the same one the daemon's updater trusts
-# (echod/internal/update/trust.go, releaseKey). An installer writes a root filesystem to a unit, so a
-# manifest is believed only when this key signed it: HTTPS alone would let anything that can present a
-# certificate this computer accepts hand the installer a root filesystem of its own.
-RELEASE_KEY = 'KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk='
+# The public halves of the keys releases are signed with, one per project, the same ones the daemon's updater
+# trusts (echod/internal/update/trust.go, releaseKey). An installer writes a root filesystem to a unit, so a
+# manifest is believed only when the key of the project it came from signed it: HTTPS alone would let anything
+# that can present a certificate this computer accepts hand the installer a root filesystem of its own.
+RELEASE_KEYS = {
+    'kewe87/reverbox': 'O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM=',
+    'HuskerMinion/techo5': 'KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk=',
+}
 
 # The USB serial consoles: TECHO5 Linux on the Show 5 and the Spot (Linux Foundation ids, told apart by
 # the serial number on the kernel command line), and on the Dot (Google ids, with the unit's serial
@@ -386,16 +389,16 @@ def ed25519_verify(public_key, message, signature):
     return _point_equal(_point_mul(s, _G), _point_add(r, _point_mul(h, a)))
 
 
-def verify_manifest(manifest, signature):
-    """Stops unless the release key signed these manifest bytes. The signature file holds base64 of the
+def verify_manifest(manifest, signature, repo):
+    """Stops unless repo's release key signed these manifest bytes. The signature file holds base64 of the
     64-byte signature over the manifest exactly as served, which is the form the daemon's updater
     checks, so the two agree byte for byte about what was signed."""
     try:
-        key = base64.b64decode(RELEASE_KEY, validate=True)
+        key = base64.b64decode(RELEASE_KEYS.get(repo, ''), validate=True)
     except Exception:
         key = b''
     if len(key) != 32:
-        fail('no usable release key in this copy of the tools; do not install from it')
+        fail('no usable release key for %s in this copy of the tools; do not install from it' % repo)
     try:
         raw = base64.b64decode(signature.strip(), validate=True)
     except Exception:
@@ -431,7 +434,7 @@ class Release:
                  'its signature is not installed' % (self.dl, e))
         # Checked before the manifest is parsed, the way the daemon's updater does it: until the release
         # key has vouched for them these are bytes off the network and nothing more.
-        verify_manifest(raw, sig)
+        verify_manifest(raw, sig, repo)
         note('release manifest signed by the project key')
         try:
             self.manifest = json.loads(raw.decode('utf-8'))

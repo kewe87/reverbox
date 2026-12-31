@@ -188,7 +188,10 @@ t5_kbuild_pack_source() { # t5_kbuild_pack_source KTREE WORK CACHE OUT SRCNAME C
 	_t5_count() { grep -aoiE "$pat" | tr 'A-Z' 'a-z' | sort | uniq -c; }
 	ours=$(tar -xJOf "$srctar" | _t5_count || true)
 	theirs=$(tar -xJOf "$cache/linux-$kver.tar.xz" | _t5_count || true)
-	names=$(tar -tJf "$srctar" | grep -iE "$pat" || true)
+	# Names the same way: only what kernel.org's tarball does not carry too (it has a "runner.sh", and a
+	# build user may be called runner). The top folder is left out, the two trees differ there.
+	_t5_names() { tar -tJf "$1" | sed 's|^[^/]*/||' | grep -iE "$pat" | sort || true; }
+	names=$(comm -23 <(_t5_names "$srctar") <(_t5_names "$cache/linux-$kver.tar.xz"))
 	if [ -n "$names" ] || [ "$ours" != "$theirs" ]; then
 		echo "$srctar carries something of this computer:" >&2
 		echo "  kernel.org's: $theirs" >&2

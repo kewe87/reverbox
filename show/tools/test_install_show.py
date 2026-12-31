@@ -185,55 +185,114 @@ class Whereabouts(unittest.TestCase):
         self.assertIn('RESCUE', inst.SCREEN_HINT)
 
 
-class FakeRelease:
-    def __init__(self, version, names):
-        self.version = version
-        self.names = names
+class StagePins(unittest.TestCase):
+    """The intermediate step is one fixed TECHO5 release, and only exactly its two files."""
 
-    def signed(self, name):
-        return {'sha256': 'x'} if name in self.names else None
-
-    def asset(self, name):
-        return '/work/' + name
-
-
-class BootImage(unittest.TestCase):
     def setUp(self):
-        self.saved = (inst.fetch_json, inst.Release)
-        self.pages = {}
-        self.urls = []
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        self.paths = {}
+        pins = {}
+        for which, data in (('rootfs', b'a root filesystem'), ('boot', b'a boot image')):
+            name = inst.STAGE_FILES[which][0]
+            self.paths[which] = os.path.join(self.dir, name)
+            with open(self.paths[which], 'wb') as f:
+                f.write(data)
+            pins[which] = (name, len(data), hashlib.sha256(data).hexdigest())
+        p = mock.patch.dict(inst.STAGE_FILES, pins)
+        p.start()
+        self.addCleanup(p.stop)
 
-        def fetch_json(url):
-            self.urls.append(url)
-            page = int(url.split('&page=')[1])
-            if isinstance(self.pages.get(page), Exception):
-                raise self.pages[page]
-            return self.pages.get(page, [])
-        inst.fetch_json = fetch_json
-        inst.Release = lambda repo, tag, work: FakeRelease(tag, ['techo5-boot-crown-%s.img' % tag])
+    def release(self, **shas):
+        outer = self
 
-    def tearDown(self):
-        inst.fetch_json, inst.Release = self.saved
+        class Fake:
+            def __init__(self, repo, tag, work):
+                outer.asked = (repo, tag)
+                self.manifest = {'rootfs': {'arm': {'sha256': shas.get('rootfs', inst.STAGE_FILES['rootfs'][2])}}}
 
-    def test_walks_past_the_first_page(self):
-        self.pages[1] = [{'tag_name': 'v1.2.%d' % n, 'assets': []} for n in range(30, 10, -1)]
-        self.pages[2] = [{'tag_name': 'v1.2.10', 'assets': [{'name': 'techo5-boot-crown-v1.2.10.img'}]}]
-        got = inst.boot_image(FakeRelease('v1.2.40', []), '/work', 'crown')
-        self.assertEqual(got, '/work/techo5-boot-crown-v1.2.10.img')
-        self.assertEqual(len(self.urls), 3)
+            def signed(self, name):
+                return {'sha256': shas.get('boot', inst.STAGE_FILES['boot'][2])}
 
-    def test_own_image_needs_no_list(self):
-        rel = FakeRelease('v1.2.40', ['techo5-boot-crown-v1.2.40.img'])
-        self.assertEqual(inst.boot_image(rel, '/work', 'crown'), '/work/techo5-boot-crown-v1.2.40.img')
-        self.assertEqual(self.urls, [])
+            def rootfs(self, arch):
+                return outer.paths['rootfs']
 
-    def test_unreadable_list_says_so(self):
-        self.pages[1] = lib.urllib.error.HTTPError('u', 403, 'rate limit exceeded', {}, None)
-        with self.assertRaises(lib.Fail) as c:
-            inst.boot_image(FakeRelease('v1.2.40', []), '/work', 'crown')
-        self.assertIn('could not be read', str(c.exception))
-        self.assertIn('60 requests an hour', str(c.exception))
-        self.assertIn('--boot', str(c.exception))
+            def asset(self, name):
+                return outer.paths['boot']
+        p = mock.patch.object(inst, 'Release', Fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_downloads_from_the_one_fixed_release(self):
+        self.release()
+        self.assertEqual(inst.stage_files(self.dir), (self.paths['boot'], self.paths['rootfs']))
+        self.assertEqual(self.asked, ('HuskerMinion/techo5', 'v1.6.91'))
+
+    def test_a_manifest_naming_other_files_is_refused(self):
+        for which in ('rootfs', 'boot'):
+            with self.subTest(which):
+                self.release(**{which: '0' * 64})
+                with self.assertRaises(lib.Fail) as c:
+                    inst.stage_files(self.dir)
+                self.assertIn('no longer names', str(c.exception))
+
+    def test_a_wrong_checksum_is_refused(self):
+        self.release()
+        for which in ('rootfs', 'boot'):
+            with self.subTest(which):
+                with open(self.paths[which], 'r+b') as f:
+                    good = f.read(1)
+                    f.seek(0)
+                    f.write(b'X')
+                with self.assertRaises(lib.Fail) as c:
+                    inst.stage_files(self.dir)
+                self.assertIn('the only one', str(c.exception))
+                with self.assertRaises(lib.Fail):                  # a copy passed on the command line, the same
+                    inst.stage_files(self.dir, self.paths['boot'], self.paths['rootfs'])
+                with open(self.paths[which], 'r+b') as f:
+                    f.write(good)
+
+
+class OtherBoards(unittest.TestCase):
+    """The 1st gen Show 5 and Show 8 have no Reverbox package: refused on every path before anything is written."""
+
+    def run_main(self, device, *extra, state='device'):
+        adb = mock.MagicMock()
+        adb.return_value.state.return_value = state
+        adb.return_value.sh.side_effect = lambda cmd: device if cmd.startswith('getprop') else ''
+        fastboot = mock.MagicMock()
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        argv = ['install-show.py', '--serial', 'SIMULATED', '--backups', d.name, '--work', d.name, '--force'] + list(extra)
+        fakes = dict(Adb=adb, Fastboot=fastboot, Console=mock.MagicMock(), Release=mock.MagicMock(), need=mock.Mock(),
+                     pick_unit=mock.Mock(return_value='SIMULATED'), resolve_lineage_zip=lambda z: z,
+                     lineage_board=lambda z: device, lineage_zip_date=lambda z: None)
+        with mock.patch.multiple(inst, **fakes), mock.patch.object(sys, 'argv', argv), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(lib.Fail) as c:
+            inst.main()
+        for write in ('push', 'root', 'reboot', 'exec_out_to_file'):
+            getattr(adb.return_value, write).assert_not_called()
+        self.assertEqual([c_.args[0] for c_ in adb.return_value.sh.call_args_list], ['getprop ro.product.device'])
+        fastboot.return_value.run.assert_not_called()
+        self.assertEqual(os.listdir(d.name), [], 'something was written on this computer')
+        return str(c.exception)
+
+    def test_refused(self):
+        zip_path = __file__
+        for device in ('checkers', 'crown'):
+            for extra, state in (((), 'device'), (('--lineage-zip', zip_path), 'recovery'),
+                                 (('--logo-only',), 'recovery')):
+                with self.subTest(device=device, extra=extra):
+                    self.assertIn('Reverbox has no package', self.run_main(device, *extra, state=state))
+
+    def test_gift_and_let_add_are_refused(self):
+        for extra in ('--for-someone-else', '--let-home-assistant-add'):
+            with self.subTest(extra), mock.patch.object(sys, 'argv', ['install-show.py', extra]), \
+                    mock.patch.object(inst, 'need', mock.Mock(side_effect=AssertionError('went on'))):
+                with self.assertRaises(lib.Fail) as c:
+                    inst.main()
+                self.assertIn('not possible on this Show', str(c.exception))
 
 
 class LockedBootloader(unittest.TestCase):
@@ -772,8 +831,8 @@ class BootLogoWarning(unittest.TestCase):
         for p in (image, os.path.join(d.name, 'SIMULATED', 'boot-lineage.img')):
             with open(p, 'wb') as f:
                 f.write(b'x')
-        argv = ['install-show.py', '--serial', 'SIMULATED', '--backups', d.name, '--work', d.name, '--boot', image,
-                '--rootfs', image, '--for-someone-else', '--any-unlock'] + list(extra)
+        argv = ['install-show.py', '--serial', 'SIMULATED', '--backups', d.name, '--work', d.name, '--name', 'Kitchen',
+                '--any-unlock'] + list(extra)
         if path == 'twrp':
             argv += ['--lineage-zip', image]
         fakes = dict(Adb=Adb, Console=Console, Fastboot=mock.MagicMock(), Release=mock.MagicMock(), need=mock.Mock(),
@@ -782,7 +841,9 @@ class BootLogoWarning(unittest.TestCase):
                      save_partitions=mock.Mock(return_value=1), save_expdb=mock.Mock(), confirm=question,
                      install_lineage=mock.Mock(), check_lineage_driver=mock.Mock(), wait_for=mock.Mock(),
                      wait_for_rescue=mock.Mock(), fastboot_getvar=mock.Mock(return_value=''), md5=lambda p: 'x',
-                     put_logo=stop, put_logo_console=stop, provision_command=stop)
+                     put_logo=stop, put_logo_console=stop, provision_command=stop,
+                     load_cronos618=mock.MagicMock(), stage_files=mock.Mock(return_value=(image, image)),
+                     install_key=mock.Mock(return_value=(image, 'ssh-ed25519 AAAA')))
         fakes['Fastboot'].return_value.run.return_value = (0, '')
         with mock.patch.multiple(inst, **fakes), mock.patch.object(sys, 'argv', argv), \
                 contextlib.redirect_stdout(out), self.assertRaises(self.Stop):
@@ -800,13 +861,10 @@ class BootLogoWarning(unittest.TestCase):
 
     def test_no_warning_without_a_logo_to_write(self):
         for path in ('twrp', 'rooted', 'console'):
-            for extra, device in ((['--amazon-logo'], 'cronos'), ([], 'other')):
-                boards = dict(inst.BOARDS, other='Echo Show without our logo')
-                with self.subTest(path=path, device=device, extra=extra), mock.patch.object(inst, 'BOARDS', boards), \
-                        mock.patch.object(inst, 'boot_image', lambda *a: 'x'):
-                    out, _ = self.install(path, *extra, device=device)
-                    self.assertNotIn('WARNING: this install also writes', out)
-                    self.assertNotIn(lib.LOGO_NOW, out)
+            with self.subTest(path=path):
+                out, _ = self.install(path, '--amazon-logo')
+                self.assertNotIn('WARNING: this install also writes', out)
+                self.assertNotIn(lib.LOGO_NOW, out)
 
 
 class BootLogoMultiEntryAndRestore(unittest.TestCase):
