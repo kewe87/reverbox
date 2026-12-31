@@ -127,13 +127,21 @@ jobs:
   # The Echo Shows' kernels (tools/ci-build-show.sh), cached the same way. The Show 5's is built a second time from
   # its source archive alone, which has to give the same bytes.
   show-kernel:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
       matrix:
-        board: [athena, cronos618]
+        # The Show 5's kernel is a Clang 21 build, which Ubuntu 26.04 has.
+        include:
+          - board: athena
+            os: ubuntu-24.04
+            compiler: gcc-aarch64-linux-gnu
+          - board: cronos618
+            os: ubuntu-26.04
+            compiler: gcc-aarch64-linux-gnu clang-21 lld-21 llvm-21
     env:
       BOARD: ${{ matrix.board }}
+      COMPILER: ${{ matrix.compiler }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,7 +160,8 @@ jobs:
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q bc bison flex libssl-dev libelf-dev cpio kmod gcc-aarch64-linux-gnu
+          # shellcheck disable=SC2086 # a list of packages
+          sudo apt-get install -y -q bc bison flex libssl-dev libelf-dev cpio kmod $COMPILER
           # The Show 8's kernel is built in a user namespace (tools/ci-build-show.sh).
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bash tools/ci-build-show.sh kernel "$BOARD"

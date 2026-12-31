@@ -334,7 +334,8 @@ python3 tools/import-show.py --source <repository with the Shows' source> --comm
 
 [tools/ci-build-show.sh](../tools/ci-build-show.sh) builds everything a release has for them, on Linux (Ubuntu
 24.04), from public sources: the two kernels, then the daemon, the root filesystems, the Rescue Mode packages and
-the source archive.
+the source archive. The Show 5's kernel is a Clang build and needs Clang and LLD 21 (`clang-21 lld-21 llvm-21`, as in
+Ubuntu 26.04); the workflow builds that one kernel on Ubuntu 26.04.
 
 ```
 bash tools/ci-build-show.sh kernel athena

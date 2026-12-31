@@ -693,6 +693,12 @@ class BuildScript(Temp):
 
 
 class Workflows(unittest.TestCase):
+    def test_the_show_5_kernel_is_built_with_clang(self):
+        with open(os.path.join(HERE, 'ci-build-show.sh'), encoding='utf-8') as f:
+            self.assertIn('BOARD=cronos LLVM=1 ', f.read())
+        self.assertRegex(self.read('build.yml'),
+                         r'- board: cronos618\s+os: ubuntu-26\.04\s+compiler: [^\n]*clang-21 lld-21 llvm-21\b')
+
     def read(self, name):
         return ci.read_text(os.path.join(ROOT, '.github', 'workflows', name))
 

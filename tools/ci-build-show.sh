@@ -17,6 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 SHOW=$ROOT/show
 CI_WORK=${CI_WORK:-$ROOT/build/ci}
+LLVM_BIN=${LLVM_BIN:-/usr/lib/llvm-21/bin}
 export PYTHONDONTWRITEBYTECODE=1
 
 # Everything fetched is pinned here by its checksum.
@@ -114,10 +115,13 @@ kernel() {
 		cp "$work"/out/linux-*-techo5-athena-source.tar.xz "$out/reverbox-kernel-athena-618-source.tar.xz"
 		return
 	fi
+	# The Show 5's kernel is a Clang 21 build (show/docs/building.md): GCC leaves out two of its hardening options.
+	[ -x "$LLVM_BIN/clang" ] && [ -x "$LLVM_BIN/ld.lld" ] ||
+		die "the Show 5's kernel needs Clang and LLD 21 (Ubuntu 26.04: clang-21 lld-21 llvm-21)"
 	inputs
 	wifi_source "$CI_WORK/mt76x8"
-	BOARD=cronos WORK=$work OUT=$work/out AMZSRC=$CI_WORK/mt76x8 BUSYBOX=$INPUTS/busybox.static \
-		bash "$SHOW/tools/linux/mt8163/kernel/build.sh"
+	PATH=$LLVM_BIN:$PATH BOARD=cronos LLVM=1 WORK=$work OUT=$work/out AMZSRC=$CI_WORK/mt76x8 \
+		BUSYBOX=$INPUTS/busybox.static bash "$SHOW/tools/linux/mt8163/kernel/build.sh"
 	cp "$work/out/boot-cronos.img" "$work/out/rootfs-modules-cronos.tar.gz" "$out/"
 	cp "$work/out/kernel.config" "$out/reverbox-kernel-cronos618.config"
 	cp "$work"/out/linux-*-techo5-mt8163-source.tar.xz "$out/reverbox-kernel-cronos618-source.tar.xz"
