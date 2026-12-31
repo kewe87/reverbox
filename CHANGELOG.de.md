@@ -16,10 +16,14 @@ Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
 ### 📺 Echo Show 5 und Echo Show 8 (2. Generation)
 
 - Zum ersten Mal bringt ein Release auch sie: System, Kernel (Linux 6.18.71) und Sprachdienst, signiert wie beim Echo.
-- Ein Show, auf dem schon Reverbox läuft, aktualisiert sich in Home Assistant. Einen Show neu einzurichten, gehört
-  noch nicht zu Reverbox.
-- Die Dateien für den Rettungsmodus der Shows liegen beim Release. Vorerst sind sie nur für Fortgeschrittene:
+- Ein Show, auf dem schon Reverbox läuft, aktualisiert sich in Home Assistant.
+- Einen Show ohne Reverbox richtest du mit den Installationsprogrammen aus der ZIP-Datei ein:
+  [Reverbox auf einem Echo Show installieren](docs/install-show.de.md). Sie sind noch nicht an einem echten Gerät
+  getestet. Beim Show 5 erscheint für einige Minuten TECHO5 als Zwischenschritt.
+- Die Startabbilder beider Shows enthalten den Lader für den Rettungsmodus. Die Dateien des Rettungsmodus selbst
+  liegen beim Release. Vorerst sind sie nur für Fortgeschrittene:
   [so geht es](docs/building.md#rescue-mode-package-of-a-show) (englisch).
+- Die Shows der 1. Generation werden nicht unterstützt. Das Programm lehnt sie ab, ohne etwas zu schreiben.
 - Ihr Quellcode liegt in [show/](show/), aus einem Stand übernommen mit `tools/import-show.py`.
 
 ### ⚠️ Vor dem Update wichtig

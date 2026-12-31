@@ -33,8 +33,8 @@ Echo Show zeigt außerdem dein Dashboard.
 | Gerät | Stand |
 |---|---|
 | Echo 2. Generation (2017, Modell **XC56PY**) | Veröffentlicht |
-| Echo Show 8 2. Generation | Updates sind veröffentlicht; noch kein Installationsprogramm |
-| Echo Show 5 2. Generation | Updates sind veröffentlicht; noch kein Installationsprogramm |
+| Echo Show 8 2. Generation | Veröffentlicht; [Installationsprogramm](docs/install-show.de.md) noch nicht an einem Gerät getestet |
+| Echo Show 5 2. Generation | Veröffentlicht; [Installationsprogramm](docs/install-show.de.md) noch nicht an einem Gerät getestet |
 
 Andere Echo-Geräte werden nicht unterstützt. Reverbox ist für alle, die Home Assistant betreiben.
 
@@ -61,7 +61,8 @@ Sie gelten für den Echo der 2. Generation.
 ## Erste Schritte
 
 Ein Programm richtet einen neuen Echo der 2. Generation ein, aktualisiert ihn und installiert ihn neu. Laden,
-entpacken, doppelklicken. Programm und Anleitung decken die Echo Shows noch nicht ab.
+entpacken, doppelklicken. Für die Echo Shows liegen eigene Installationsprogramme im selben Download:
+[Reverbox auf einem Echo Show installieren](docs/install-show.de.md).
 
 1. Lade `Reverbox-<Version>.zip` aus dem [neuesten Release](https://github.com/kewe87/reverbox/releases/latest).
 2. Entpacke die ZIP-Datei vollständig.
@@ -105,9 +106,8 @@ Was sich in jeder Version geändert hat, steht im Änderungsprotokoll:
 
 **Bekannte Einschränkungen**
 
-- Echo Shows: Ein Release bringt Updates für einen Show, auf dem schon Reverbox läuft. Einen Show neu einzurichten,
-  gehört noch nicht zu Reverbox. Das Update aus einem Release und der Rettungsmodus aus einem Release sind noch nicht
-  an einem Gerät getestet.
+- Echo Shows: Die Installation mit den Show-Programmen, das Update aus einem Release und der Rettungsmodus aus einem
+  Release sind noch nicht an einem Gerät getestet. Die 1. Generation wird nicht unterstützt.
 - Eine Neuinstallation mit dem aktuellen Installationsprogramm ist noch nicht an einem Gerät getestet.
 - Die Ersteinrichtung eines Echo der 2. Generation über das USB-Kabel ist noch nicht an einem echten Gerät getestet.
 - Das eigene WLAN des Rettungsmodus ist noch nicht an einem Gerät getestet.

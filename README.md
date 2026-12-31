@@ -33,8 +33,8 @@ Echo Show also shows your dashboard.
 | Device | State |
 |---|---|
 | Echo 2nd gen (2017, model **XC56PY**) | Released |
-| Echo Show 8 2nd gen | Updates are released; no installer yet |
-| Echo Show 5 2nd gen | Updates are released; no installer yet |
+| Echo Show 8 2nd gen | Released; [installer](docs/install-show.md) not yet tested on a device |
+| Echo Show 5 2nd gen | Released; [installer](docs/install-show.md) not yet tested on a device |
 
 Other Echo devices are not supported. Reverbox is for people who run Home Assistant.
 
@@ -59,8 +59,8 @@ These apply to the Echo 2nd gen.
 
 ## Getting started
 
-One program sets up a new Echo 2nd gen, updates it and reinstalls it. Download, unpack, double-click. The program and
-the guide do not cover the Echo Shows yet.
+One program sets up a new Echo 2nd gen, updates it and reinstalls it. Download, unpack, double-click. The Echo Shows
+have their own installers in the same download: [Putting Reverbox on an Echo Show](docs/install-show.md).
 
 1. Download `Reverbox-<version>.zip` from the [latest release](https://github.com/kewe87/reverbox/releases/latest).
 2. Unpack the whole ZIP.
@@ -106,8 +106,8 @@ What changed in each version is in the changelog:
 
 **Known limitations**
 
-- Echo Shows: a release brings updates for a Show that already runs Reverbox. Setting up a Show from scratch is not
-  part of Reverbox yet. Updating from a release, and Rescue Mode from a release, are not tested on a device yet.
+- Echo Shows: installing with the Show installers, updating from a release and Rescue Mode from a release are not
+  tested on a device yet. The 1st gen models are not supported.
 - A new installation with the current installer has not been tested on a device yet.
 - Setting up a new Echo 2nd gen with the program, over the USB cable, has not been tested on a real device yet.
 - Rescue Mode's own Wi-Fi network has not been tested on a device yet.

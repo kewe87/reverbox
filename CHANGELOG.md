@@ -15,10 +15,13 @@ in this repository. Compared with 2026.12.4:
 ### 📺 Echo Show 5 and Echo Show 8 (2nd gen)
 
 - For the first time, a release brings them too: system, kernel (Linux 6.18.71) and daemon, signed like the Echo's.
-- A Show that already runs Reverbox updates in Home Assistant. Setting up a Show from scratch is not part of
-  Reverbox yet.
-- The files for Rescue Mode on the Shows come with the release. For now they are only for experienced users:
-  [how it works](docs/building.md#rescue-mode-package-of-a-show).
+- A Show that already runs Reverbox updates in Home Assistant.
+- A Show without Reverbox is set up with the installers in the program's ZIP:
+  [Putting Reverbox on an Echo Show](docs/install-show.md). They are not yet tested on a real device. On a Show 5,
+  TECHO5 appears for a few minutes as an intermediate step.
+- The boot images of both Shows contain the Rescue Mode loader. Rescue Mode's own files come with the release. For now
+  they are only for experienced users: [how it works](docs/building.md#rescue-mode-package-of-a-show).
+- The 1st gen Shows are not supported; the installer refuses them without writing anything.
 - Their source is in [show/](show/), taken from one commit by `tools/import-show.py`.
 
 ### ⚠️ Good to know before you update
