@@ -66,8 +66,8 @@ import sys
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Adb, Console, Fail, Fastboot, Release,  # noqa: E402
-                       ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, check_serial_access, collect_evidence, confirm,
+from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, LOGO_NOW, Adb, Console, Fail, Fastboot, Release,  # noqa: E402
+                       warn_boot_logo, ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, check_serial_access, collect_evidence, confirm,
                        console_hint, default_dir, fail, fetch_json, let_add_done, list_consoles, md5, need,
                        new_api_key, note, pick_unit, run_main, step, valid_api_key, wait_for, wifi_conf,
                        write_private)
@@ -1157,6 +1157,8 @@ def main():
 
     if twrp:
         # From TWRP the first thing written is userdata, so the one question comes before it.
+        if dev in LOGO_KAERU and not a.amazon_logo:
+            warn_boot_logo()
         confirm(a.force, [
             "About to install TECHO5 %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
             "This formats userdata (Fire OS's data), installs LineageOS for its drivers without starting it,",
@@ -1180,6 +1182,7 @@ def main():
         elif a.amazon_logo:
             note("boot logo: Amazon's is kept (--amazon-logo)")
         else:
+            note(LOGO_NOW)
             note('boot logo: ' + put_logo(adb, parts, dev, a.logo))
 
     # ------------------------------------------------------------------------------------ 4. push
@@ -1217,6 +1220,8 @@ def main():
     # Asked here, once, rather than halfway through the store: the flash is where the unit stops being
     # a LineageOS unit, so this is the last moment a "no" leaves it as it was.
     if not twrp:
+        if dev in LOGO_KAERU and not a.amazon_logo:
+            warn_boot_logo()
         confirm(a.force, [
             "About to install TECHO5 %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
             "This flashes TECHO5's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
@@ -1227,6 +1232,7 @@ def main():
         elif a.amazon_logo:
             note("boot logo: Amazon's is kept (--amazon-logo)")
         elif los_rooted:
+            note(LOGO_NOW)
             note('boot logo: ' + put_logo(adb, parts, dev, a.logo))
     step('flash the boot image')
     adb.reboot('bootloader')
@@ -1311,6 +1317,7 @@ def main():
         if line.startswith('slot a'):
             note(line)
     if not twrp and not los_rooted and dev in LOGO_KAERU and not a.amazon_logo:
+        note(LOGO_NOW)
         note('boot logo: ' + put_logo_console(console, dev, a.logo))
     prov = provision_command(gift, a.name, psk, pub, wifi, let_add)
     o = console.run(prov + ' && sync && echo PROV-OK', 15)

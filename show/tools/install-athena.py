@@ -107,8 +107,8 @@ import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Adb, Console, Fail, Release,  # noqa: E402
-                       ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, confirm,
+from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, LOGO_NOW, Adb, Console, Fail, Release,  # noqa: E402
+                       warn_boot_logo, ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, confirm,
                        default_dir, fail, let_add_done, need, new_api_key, note, pick_unit, run_main, step,
                        valid_api_key, wifi_conf, write_private)
 
@@ -2790,6 +2790,7 @@ def main(argv=None):
     if not a.amazon_logo:
         lines += ["The bootloader's logo becomes %s's (only its logo slot in lk, checked before and" % lk_logo(a.logo)[2],
                   'after; --amazon-logo leaves it as it is).']
+        warn_boot_logo()
     confirm(a.force, lines)
     for n in targets:
         mounted = mounts_of(adb, dev(n))
@@ -2884,6 +2885,7 @@ def main(argv=None):
         adb.sh('sync')
     note('%s written to userdata/techo5' % ', '.join(done))
     if not a.amazon_logo:
+        note(LOGO_NOW)
         note('boot logo: %s' % put_logo(adb, folder, a.logo))
 
     # ------------------------------------------------------------------------------------ 7. boot

@@ -709,6 +709,106 @@ class ResolveLineageZip(unittest.TestCase):
             self.assertIn('lineage-18.1-cronos-v0.4', msg)
 
 
+class BootLogoWarning(unittest.TestCase):
+    """An install that writes the boot logo says so, with the danger, before its one question."""
+
+    class Stop(Exception):
+        pass
+
+    def install(self, path, *extra, device='cronos'):
+        """main up to the logo write (or, without one, past the question) against made-up everything.
+        path is 'twrp', 'rooted' or 'console'. Returns (output, output at the question)."""
+        out = io.StringIO()
+        asked = []
+
+        class Adb:
+            def __init__(self, *a):
+                pass
+
+            def state(self):
+                return 'recovery' if path == 'twrp' else 'device'
+
+            def sh(self, cmd):
+                if cmd.startswith('getprop'):
+                    return device
+                if cmd == 'uname -r':
+                    return inst.KERNEL_RELEASE
+                if cmd == 'id':
+                    return 'uid=0(root)' if path == 'rooted' else 'uid=2000(shell)'
+                if cmd.startswith('md5sum'):
+                    return 'x'
+                return '1'
+
+            def root(self):
+                pass
+
+            def reboot(self, *a):
+                pass
+
+            def push(self, *a, **kw):
+                pass
+
+        class Console:
+            port = 'COM0'
+
+            def __init__(self, *a):
+                pass
+
+            def run(self, cmd, timeout=10):
+                if 'HAVE-STORE' in cmd:
+                    return ''
+                return 'VENDOR-SAVED MKSTORE-OK VENDOR-OK INSTALL-OK SLOT-VENDOR-OK'
+
+        def stop(*a):
+            raise self.Stop
+
+        def question(force, lines, word='ERASE'):
+            asked.append(out.getvalue())
+
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        image = os.path.join(d.name, 'image')
+        os.makedirs(os.path.join(d.name, 'SIMULATED'))
+        for p in (image, os.path.join(d.name, 'SIMULATED', 'boot-lineage.img')):
+            with open(p, 'wb') as f:
+                f.write(b'x')
+        argv = ['install-show.py', '--serial', 'SIMULATED', '--backups', d.name, '--work', d.name, '--boot', image,
+                '--rootfs', image, '--for-someone-else', '--any-unlock'] + list(extra)
+        if path == 'twrp':
+            argv += ['--lineage-zip', image]
+        fakes = dict(Adb=Adb, Console=Console, Fastboot=mock.MagicMock(), Release=mock.MagicMock(), need=mock.Mock(),
+                     pick_unit=mock.Mock(return_value='SIMULATED'), resolve_lineage_zip=lambda z: z,
+                     lineage_board=lambda z: device, lineage_zip_date=lambda z: None, check_serial_access=mock.Mock(),
+                     save_partitions=mock.Mock(return_value=1), save_expdb=mock.Mock(), confirm=question,
+                     install_lineage=mock.Mock(), check_lineage_driver=mock.Mock(), wait_for=mock.Mock(),
+                     wait_for_rescue=mock.Mock(), fastboot_getvar=mock.Mock(return_value=''), md5=lambda p: 'x',
+                     put_logo=stop, put_logo_console=stop, provision_command=stop)
+        fakes['Fastboot'].return_value.run.return_value = (0, '')
+        with mock.patch.multiple(inst, **fakes), mock.patch.object(sys, 'argv', argv), \
+                contextlib.redirect_stdout(out), self.assertRaises(self.Stop):
+            inst.main()
+        return out.getvalue(), asked[0]
+
+    def test_warned_before_the_question_and_again_before_the_write(self):
+        for path in ('twrp', 'rooted', 'console'):
+            with self.subTest(path):
+                out, at_question = self.install(path)
+                for line in lib.LOGO_WARNING:
+                    self.assertIn(line, at_question)
+                self.assertNotIn(lib.LOGO_NOW, at_question)
+                self.assertTrue(out.rstrip().endswith(lib.LOGO_NOW), out[-300:])
+
+    def test_no_warning_without_a_logo_to_write(self):
+        for path in ('twrp', 'rooted', 'console'):
+            for extra, device in ((['--amazon-logo'], 'cronos'), ([], 'other')):
+                boards = dict(inst.BOARDS, other='Echo Show without our logo')
+                with self.subTest(path=path, device=device, extra=extra), mock.patch.object(inst, 'BOARDS', boards), \
+                        mock.patch.object(inst, 'boot_image', lambda *a: 'x'):
+                    out, _ = self.install(path, *extra, device=device)
+                    self.assertNotIn('WARNING: this install also writes', out)
+                    self.assertNotIn(lib.LOGO_NOW, out)
+
+
 class BootLogoMultiEntryAndRestore(unittest.TestCase):
     def _make_kaeru(self, length=8192, offset=1024, fill=b'\x11'):
         with open(inst.LOGO_FILE, 'rb') as f:

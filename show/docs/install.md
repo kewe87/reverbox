@@ -59,6 +59,10 @@ then, and `fastboot continue` starts the Show again.
 
 ## Straight from TWRP, without starting LineageOS
 
+**Don't unplug the power or the USB cable until the install is done.** It also writes the boot logo into the
+Show's bootloader, and if that write is cut off the Show can stay dark for good. `--amazon-logo` leaves the logo
+out. The same holds for installing from a running LineageOS, below.
+
 This is what [the guide](show-quick-start.md) does. Here's what happens, in order:
 
 1. It checks that the zip is for your Show, and that it's the **2026-09-04** build.
@@ -107,6 +111,9 @@ python3 tools/install-show.py
 ```
 
 It asks what to call the Show, shows a summary, and asks once before it erases LineageOS.
+
+**Don't unplug the power or the USB cable until it is done**: it writes the boot logo into the bootloader too,
+and a cut-off write can leave the Show dark for good. `--amazon-logo` leaves the logo out.
 
 ### Other options
 

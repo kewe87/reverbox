@@ -672,6 +672,29 @@ class SimulatedTWRP(unittest.TestCase):
     def has(self, u, rel):
         return os.path.exists(os.path.join(u.root, rel))
 
+    def test_the_boot_logo_warning_comes_before_the_first_write(self):
+        u = self.unit()
+        run, before = u.run, []
+
+        def watched(cmd, **kw):
+            if 'of=/dev/block/' in cmd and not before:
+                before.append(sys.stdout.getvalue())
+            return run(cmd, **kw)
+
+        u.run = watched
+        out, err = self.install(u, *self.mainline_args())
+        self.assertIsNone(err, out)
+        for line in inst.warn_boot_logo.__globals__['LOGO_WARNING']:
+            self.assertIn(line, before[0])
+        self.assertLess(out.index(inst.LOGO_NOW), out.index('boot logo: kept'))
+
+    def test_amazon_logo_has_no_boot_logo_warning(self):
+        u = self.unit()
+        out, err = self.install(u, '--amazon-logo', *self.mainline_args())
+        self.assertIsNone(err, out)
+        self.assertNotIn('WARNING: this install also writes the boot logo', out)
+        self.assertNotIn(inst.LOGO_NOW, out)
+
     def test_gift_install_writes_only_the_marker(self):
         u = self.unit()
         out, err = self.install(u, '--for-someone-else', *self.mainline_args(), name=False)

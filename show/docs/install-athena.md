@@ -89,6 +89,10 @@ It checks the unit, the screen, the images and the speaker tuning, and writes no
 python3 tools/install-athena.py --name Kitchen --wifi MyNetwork
 ```
 
+**Don't unplug the power or the USB cable until the install is done.** It also writes the boot logo into the
+Show's bootloader, and if that write is cut off the Show can stay dark for good. `--amazon-logo` leaves the logo
+out.
+
 | Option | What it does |
 | --- | --- |
 | `--name` | The name in Home Assistant. Left out, a unit that has one keeps it; otherwise it asks. |

@@ -57,6 +57,21 @@ def note(what):
     print('   ' + what, flush=True)
 
 
+# Said by the Show installers before an install that writes the boot logo (not --amazon-logo, not a model
+# without one), and LOGO_NOW again right before the logo itself is written.
+LOGO_WARNING = (
+    "WARNING: this install also writes the boot logo into the Show's bootloader.",
+    'Do not unplug the power or the USB cable until the whole install is done, or the Show can stay dark for good.',
+    'To leave the boot logo out, use --amazon-logo.',
+)
+LOGO_NOW = 'writing the boot logo into the bootloader now: do not unplug the power or the USB cable'
+
+
+def warn_boot_logo():
+    for line in LOGO_WARNING:
+        note(line)
+
+
 def in_windows_folder(path, windows):
     """Whether path is the Windows folder, as %SystemRoot% names it, or inside it."""
     at, top = (ntpath.normcase(ntpath.normpath(p)) for p in (path, windows))
