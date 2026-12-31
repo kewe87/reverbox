@@ -336,16 +336,62 @@ class NotWritten(WithStandIn):
             os.remove(os.path.join(self.backup_home, 'backups', SERIAL, 'state.json'))
 
     def test_a_missing_driver_is_named(self):
-        with mock.patch.object(shows, 'usb_interfaces', lambda ctx: [('fastboot', False, True, '18d1')]):
-            text = self.nothing()
+        with mock.patch.object(shows, 'usb_interfaces', lambda ctx: [('fastboot', False, True, '0bb4:0c01')]):
+            text = self.nothing(typed='\n')
         for needle in ('Google USB Driver', 'Android Bootloader Interface', 'Geräte-Manager', shows.DRIVER_PAGE):
             self.assertIn(needle, text)
 
     def test_missing_rights_on_linux_are_said(self):
-        with mock.patch.object(shows, 'usb_interfaces', lambda ctx: [('adb', True, False, '1949')]):
-            text = self.nothing()
+        with mock.patch.object(shows, 'usb_interfaces', lambda ctx: [('adb', True, False, '1949:02a1')]):
+            text = self.nothing(typed='\n')
         self.assertIn('ATTR{idVendor}=="1949"', text)
         self.assertIn('/etc/udev/rules.d/51-reverbox.rules', text)
+
+
+class OtherThingsOnTheCable(WithStandIn):
+    """Only what goes by an Echo Show's USB ids is spoken of; anything else never holds up the search for Echos."""
+
+    def seen(self, *interfaces):
+        patcher = mock.patch.object(shows, 'usb_interfaces', lambda ctx: list(interfaces))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.cable([])
+
+    def test_a_phone_without_driver_or_access_is_passed_over(self):
+        for interface in (('adb', False, True, '2717:ff48'), ('adb', True, False, '04e8:6860'),
+                          ('adb', False, True, '18d1:4ee7'), ('fastboot', False, True, '18d1:d00d')):
+            self.seen(interface)
+            code, text = self.run_program(typed='0\n')
+            self.assertEqual(code, 0, (interface, text))
+            self.assertIn('5  Echo Show am USB-Kabel einrichten', text)
+            for word in ('Treiber', 'udev', 'Ohne das Kabel'):
+                self.assertNotIn(word, text, interface)
+
+    def test_a_show_without_driver_is_said_and_the_cable_can_be_left(self):
+        for ids in ('1949:02a1', '0e8d:201c', '18d1:d001', '0bb4:0c01'):
+            self.seen(('adb', False, True, ids))
+            code, text = self.run_program(typed='j\n0\n')
+            self.assertEqual(code, 0, (ids, text))
+            self.assertLess(text.index('Google USB Driver'), text.index('Ohne das Kabel weitermachen?'))
+            self.assertIn('5  Echo Show am USB-Kabel einrichten', text)
+            code, text = self.run_program(typed='\n')
+            self.assertEqual(code, 1, (ids, text))
+            self.assertIn('Richte den Zugriff wie oben beschrieben ein', text)
+            self.assertNotIn('5  Echo Show', text)
+            self.assertEqual(self.calls(), [])
+
+    def test_at_the_show_entry_there_is_no_way_without_the_cable(self):
+        self.seen(('adb', False, True, '18d1:d001'))
+        code, text = self.run_program(typed='j\n5\n')
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.count('Ohne das Kabel weitermachen?'), 1)
+        self.assertEqual(text.count('Google USB Driver'), 2)
+
+    def test_unattended_it_goes_on_without_the_cable(self):
+        self.seen(('adb', False, True, '18d1:d001'))
+        code, text = self.run_program('--yes')
+        self.assertNotIn('Ohne das Kabel weitermachen?', text)
+        self.assertNotIn('Richte den Zugriff wie oben', text)
 
 
 class Unfinished(WithStandIn):
@@ -465,9 +511,10 @@ class Looking(unittest.TestCase):
     """What the computer sees on USB by itself."""
 
     def test_windows_says_it(self):
-        out = b'usb 1 0 18D1\r\nusb 3 28 0BB4\r\nsomething else\r\n'
+        out = b'usb 1 0 18D1:D001\r\nusb 3 28 0BB4:0C01\r\nsomething else\r\n'
         with mock.patch.object(shows.subprocess, 'run', lambda *a, **k: types.SimpleNamespace(stdout=out)):
-            self.assertEqual(shows.windows_usb(), [('adb', True, True, '18d1'), ('fastboot', False, True, '0bb4')])
+            self.assertEqual(shows.windows_usb(), [('adb', True, True, '18d1:d001'),
+                                                   ('fastboot', False, True, '0bb4:0c01')])
 
     @unittest.skipUnless(os.name == 'nt', 'Windows only')
     def test_the_question_to_windows_runs(self):
@@ -485,15 +532,15 @@ class Looking(unittest.TestCase):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, 'w') as f:
                     f.write(text + '\n')
-            for name, value in (('idVendor', '18d1'), ('busnum', '1'), ('devnum', '7')):
+            for name, value in (('idVendor', '18d1'), ('idProduct', 'd001'), ('busnum', '1'), ('devnum', '7')):
                 put(os.path.join(sysfs, '1-2', name), value)
             for name, value in (('bInterfaceClass', 'ff'), ('bInterfaceSubClass', '42'), ('bInterfaceProtocol', '01')):
                 put(os.path.join(sysfs, '1-2:1.0', name), value)
             node = os.path.join(devfs, '001', '007')
             put(node, '')
-            self.assertEqual(shows.linux_usb(sysfs, devfs), [('adb', True, True, '18d1')])
+            self.assertEqual(shows.linux_usb(sysfs, devfs), [('adb', True, True, '18d1:d001')])
             os.remove(node)
-            self.assertEqual(shows.linux_usb(sysfs, devfs), [('adb', True, False, '18d1')])
+            self.assertEqual(shows.linux_usb(sysfs, devfs), [('adb', True, False, '18d1:d001')])
 
     def test_nothing_is_asked_in_a_rehearsal(self):
         with mock.patch.dict(os.environ, {'REVERBOX_ADB': ''}):

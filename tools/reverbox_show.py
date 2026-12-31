@@ -40,14 +40,18 @@ BY_HAND = ('cronos', 'athena')  # those the guide installs with their own tools
 WAIT, EVERY, HINT_EVERY = 20 * 60, 3, 60
 SYSFS, DEVFS = '/sys/bus/usb/devices', '/dev/bus/usb'
 # Every USB device Windows has now with the interface of adb (protocol 1) or fastboot (3): "usb <protocol> <problem
-# code of its driver> <vendor>". No double quotes: it is handed to powershell.exe as one argument.
+# code of its driver> <vendor>:<product>". No double quotes: it is handed to powershell.exe as one argument.
 WINDOWS_USB = (
     "Get-CimInstance Win32_PnPEntity -Filter 'PNPDeviceID LIKE ''USB%''' | ForEach-Object { "
     "if (($_.CompatibleID -join ' ') -match 'Class_ff&SubClass_42&Prot_0([13])') { $p = $matches[1]; $v = ''; "
-    "if ($_.PNPDeviceID -match 'VID_([0-9A-F]{4})') { $v = $matches[1] }; "
+    "if ($_.PNPDeviceID -match 'VID_([0-9A-F]{4})&PID_([0-9A-F]{4})') { $v = $matches[1] + ':' + $matches[2] }; "
     "'usb {0} {1} {2}' -f $p, $_.ConfigManagerErrorCode, $v } }"
 )
 KINDS = {'1': 'adb', '3': 'fastboot'}
+# The USB ids an Echo Show may go by, as the starts of "vendor:product": Amazon's, MediaTek's, the one recovery's adb
+# has unless its builder changed it (TWRP), and the fastboot of MediaTek's bootloader. Anything else on the cable is
+# somebody's phone and none of this program's business.
+SHOW_IDS = ('1949:', '0e8d:', '18d1:d001', '0bb4:0c01')
 
 
 class Show:
@@ -97,13 +101,14 @@ def linux_usb(sysfs, devfs):
         if not kind or not bus.isdigit() or not number.isdigit():
             continue
         node = os.path.join(devfs, '%03d' % int(bus), '%03d' % int(number))
-        out.append((kind, True, os.access(node, os.R_OK | os.W_OK), read(device, 'idVendor')))
+        ids = '%s:%s' % (read(device, 'idVendor'), read(device, 'idProduct'))
+        out.append((kind, True, os.access(node, os.R_OK | os.W_OK), ids))
     return out
 
 
 def usb_interfaces(ctx):
     """The adb and fastboot interfaces this computer sees by itself, without either program: (kind, driver there,
-    access allowed, vendor id). Nothing where it cannot be asked, and in a rehearsal with a stand-in for adb."""
+    access allowed, "vendor:product"). Nothing where it cannot be asked, and in a rehearsal with a stand-in for adb."""
     if os.environ.get('REVERBOX_ADB') is not None:
         return []
     try:
@@ -117,16 +122,34 @@ def usb_interfaces(ctx):
 
 
 def check_usb(ctx):
-    """What the computer sees on the cable. Stops where adb and fastboot could not reach it."""
-    present = usb_interfaces(ctx)
-    for kind, driver, access, vendor in present:
-        if not driver:
-            raise Stop('s_driver', 's_driver_todo', '%s, vendor %s: no driver' % (kind, vendor), url=DRIVER_PAGE,
-                       interface='Android Bootloader Interface' if kind == 'fastboot' else 'Android ADB Interface')
-        if not access:
-            raise Stop('s_rights', 's_rights_todo', '%s, vendor %s: no access' % (kind, vendor),
-                       vendor=vendor if re.fullmatch(r'[0-9a-f]{4}', vendor) else '18d1')
-    return present
+    """What the computer sees on the cable: (whether adb and fastboot can reach something there, the Stop that says why
+    they cannot reach what may be a Show, or None)."""
+    reach, blocked = False, None
+    for kind, driver, access, ids in usb_interfaces(ctx):
+        if driver and access:
+            reach = True
+        elif blocked is None and ids.startswith(SHOW_IDS):
+            if not driver:
+                blocked = Stop('s_driver', 's_driver_todo', '%s, %s: no driver' % (kind, ids), url=DRIVER_PAGE,
+                               interface='Android %s Interface' % ('Bootloader' if kind == 'fastboot' else 'ADB'))
+            else:
+                blocked = Stop('s_rights', 's_rights_todo', '%s, %s: no access' % (kind, ids),
+                               vendor=ids.split(':')[0])
+    return reach, blocked
+
+
+def without_cable(ctx, hint):
+    """Says how to get at what is on the cable, and returns if the program is to go on without it."""
+    ui = ctx.ui
+    ctx.log.write('usb: %s' % hint.detail)
+    if ctx.args.yes:
+        return
+    ui.say()
+    ui.say(hint.what, **hint.values)
+    ui.say(hint.todo, **hint.values)
+    ui.say()
+    if not ui.yes('s_without', default=False):
+        raise Stop('s_set_up_access')
 
 
 def board_of(text):
@@ -158,7 +181,11 @@ def on_the_cable(ctx):
     try:
         if ctx.cable is None:
             ctx.cable = usb.Cable(ctx)
-        if check_usb(ctx):
+        reach, blocked = check_usb(ctx)
+        if blocked:
+            without_cable(ctx, blocked)
+            return None
+        if reach:
             ctx.cable.fetch(both=True)
         found = ctx.cable.scan()
         unit = one_show(ctx, ctx.cable, found)
@@ -232,7 +259,10 @@ def wait(ctx, cable, kinds):
     ui.say('s_waiting')
     started = hinted = time.time()
     while time.time() - started < WAIT:
-        if check_usb(ctx):
+        reach, blocked = check_usb(ctx)
+        if blocked:  # a Show was asked for: there is no way round its cable
+            raise blocked
+        if reach:
             cable.fetch(both=True)
         unit = one_show(ctx, cable)
         if unit:
@@ -530,6 +560,9 @@ texts({
                       'sudo tee /etc/udev/rules.d/51-reverbox.rules\n'
                       'sudo udevadm control --reload-rules\n'
                       'Then unplug the USB cable, plug it in again and start Reverbox again.'),
+    's_without': ('Ohne das Kabel weitermachen?', 'Go on without the cable?'),
+    's_set_up_access': ('Richte den Zugriff wie oben beschrieben ein und starte das Programm noch einmal.',
+                        'Set up the access as described above and start the program again.'),
     's_no_installer': ('Diese Fassung des Programms kann den Echo Show noch nicht einrichten. Am Gerät wurde nichts '
                        'geändert.',
                        'This version of the program cannot set up the Echo Show yet. Nothing was changed on it.'),
