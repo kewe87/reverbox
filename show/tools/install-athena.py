@@ -2799,7 +2799,7 @@ def main(argv=None):
         return
 
     as_name = "as '%s'" % a.name if a.name else 'as a gift'
-    lines = ["About to install TECHO5 (%s) on %s (%s) %s, from TWRP." % (version, a.serial, BOARD_NAME, as_name),
+    lines = ["About to install Reverbox (%s) on %s (%s) %s, from TWRP." % (version, a.serial, BOARD_NAME, as_name),
              'This writes the system partition (%s), which replaces Fire OS (or the TECHO5 there now).' % dev(SYSTEM)]
     if mainline:
         lines += ["It also writes the boot partition (%s) with TECHO5's mainline kernel." % dev(BOOT),
@@ -2911,7 +2911,7 @@ def main(argv=None):
     # ------------------------------------------------------------------------------------ 7. boot
     step('first boot')
     adb.reboot()
-    note('restarting into TECHO5; the first boot grows the store to fill the partition, then starts slot a')
+    note('restarting into Reverbox; the first boot grows the store to fill the partition, then starts slot a')
     boot_console = None
     daemon_up = False
     if not a.no_watch:
@@ -2972,14 +2972,14 @@ def main(argv=None):
             )
 
     if gift:
-        print('\nDone. TECHO5 is on slot a; the slot commits itself after five healthy minutes.')
+        print('\nDone. Reverbox is on slot a; the slot commits itself after five healthy minutes.')
         print("\nThe Show's screen is now showing its own setup. It can be unplugged and given away as it is.")
         print("Its owner's Home Assistant can add it with nothing typed.")
     elif let_add:
-        print("\nDone. '%s' runs TECHO5 from slot a; the slot commits itself after five healthy minutes." % a.name)
+        print("\nDone. '%s' runs Reverbox from slot a; the slot commits itself after five healthy minutes." % a.name)
         print(let_add_done(a.name))
     else:
-        print("\nDone. '%s' runs TECHO5 from slot a; the slot commits itself after five healthy minutes." % a.name)
+        print("\nDone. '%s' runs Reverbox from slot a; the slot commits itself after five healthy minutes." % a.name)
         print('Home Assistant finds it as an ESPHome device. When it asks for the encryption key, paste:\n\n    %s\n\n'
               '(kept in %s)' % (psk, key_file))
     if backup_not_fire_os:

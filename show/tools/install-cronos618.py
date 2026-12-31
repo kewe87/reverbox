@@ -2078,7 +2078,7 @@ class Install:
             note('FPGA: %s' % r['fpga'][-60:])
         else:
             note('WARNING: no FPGA revision in the kernel log yet; microphones may not work')
-        print('\nDone. This unit now runs TECHO5 on Linux 6.18 (slot 618).')
+        print('\nDone. This unit now runs Reverbox on Linux 6.18 (slot 618).')
         print('The kernel is on trial: it commits as good after about 5 minutes of a healthy run (daemon up,')
         print('hardware found, a network route). A boot that starts the system but never settles is put back to 4.9')
         print('by itself after three tries; a dark or restarting screen is not, and needs the rescue (%s).' % self.board.rescue_link)
@@ -2293,7 +2293,7 @@ class Install:
             print('\nDry run: nothing will be written on the unit or in %s. The steps below say what a real run does.' % a.backups)
         else:
             confirm_go(a.yes, [
-                'This unit (%s) goes from TECHO5 on Linux 4.9 to TECHO5 on Linux 6.18, with a plain reboot at the end.' % self.serial,
+                'This unit (%s) goes from TECHO5 on Linux 4.9 to Reverbox on Linux 6.18, with a plain reboot at the end.' % self.serial,
                 'It will keep the 4.9 boot image in %s and on the unit, add the 618 slot, and write the' % os.path.join(a.backups, self.serial),
                 'boot partition. Slots a and b stay. The unit can go back to 4.9 (see --help).'], word='INSTALL')
             # The answer may have taken a while: the slots must still be what the checks saw, before any write.
