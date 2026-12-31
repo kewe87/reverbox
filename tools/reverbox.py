@@ -87,6 +87,7 @@ class Run:
         self.ssh = None
         self.writing = False
         self.cable = None  # usb.Cable, once it has been looked at
+        self.show = False  # an Echo Show is what this run is about
         self.running = set()  # the Wi-Fi addresses of the Echos seen running
 
     def backups_of(self, serial):
@@ -162,6 +163,8 @@ def find(ctx):
             return rescue.Found('ap' if args.address == rescue.ap_address() else 'home', args.address)
         return net.Device('', '', args.address, net.API_PORT, '', 'radar')
     if not (wifi_only(args) or args.linux_61):
+        if shows.show_only(ctx):
+            return shows.Show()
         show = shows.on_the_cable(ctx)
         if show:
             return show
@@ -539,11 +542,15 @@ def main(argv=None):
         return run(ctx)
     except Stop as e:
         ctx.log.write('stopped: %s %s' % (e.what, e.detail))
+        if ctx.show and shows.after_writing(ctx, e):
+            return 1
         ui.say()
         ui.say(e.what, **e.values)
         if e.todo:
             ui.say(e.todo, **e.values)
     except KeyboardInterrupt:
+        if ctx.show and shows.interrupted(ctx):
+            return 130
         ui.say()
         ui.say('cancelled_writing' if ctx.writing else 'cancelled_clean')
         return 130

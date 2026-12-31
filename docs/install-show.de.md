@@ -56,7 +56,9 @@ Das Startlogo von Reverbox setzt das Programm nur nach amonet-checkers 2.0.1. So
 
 | Was das Programm sagt | Was du tust |
 | --- | --- |
-| Windows fehlt der Treiber | Installiere den genannten Treiber, wie das Programm es beschreibt, und starte es neu. |
+| Noch kein Show zu sehen | Nimm ein Datenkabel, prüfe, ob TWRP zu sehen ist, und folge den genannten Schritten für Treiber oder USB-Rechte. Das Programm wartet weiter. |
+| Lass den Strom dran, zieh ihn nicht ab | Zieh das Netzteil nicht ab und starte den Show nicht neu. Steck nur das USB-Kabel neu und starte das Programm erneut: Es repariert den Bootloader zuerst. |
+| Windows fehlt der Treiber | Installiere den genannten Treiber, wie das Programm es beschreibt. |
 | Dein Benutzer darf nicht zugreifen (Linux) | Gib die zwei genannten Zeilen in einem Terminal ein und steck das Kabel neu. |
 | Der Show hat sich nicht gemeldet | Prüfe, ob das Kabel Daten überträgt und ob TWRP zu sehen ist. |
 | Der Bootloader ist gesperrt | Entsperre den Show zuerst. |

@@ -34,7 +34,8 @@ FILES = (
     # Echo's tool of that name.
     'show/LICENSE', 'show/NOTICE',
     'show/tools/cronos49-pins.txt', 'show/tools/install-athena.py', 'show/tools/install-cronos618.py',
-    'show/tools/install-show.py', 'show/tools/sparrow_ext4.py', 'show/tools/techo5lib.py',
+    'show/tools/install-show.py', 'show/tools/install-show5.py', 'show/tools/sparrow_ext4.py',
+    'show/tools/techo5lib.py',
     'show/tools/linux/athena/uboot/pack-uboot.py',
     'show/tools/linux/mt8163/kernel/check-boot.py', 'show/tools/linux/mt8163/kernel/check-hardening.py',
     'show/tools/linux/mt8163/kernel/extract_fpga.py',
@@ -42,9 +43,6 @@ FILES = (
     'show/tools/linux/mt8163/kernel/hardening-baseline-cronos-llvm.json',
     'show/tools/linux/mt8163/kernel/install-fpga-fw.sh', 'show/tools/linux/mt8163/kernel/pack.py',
 )
-# Taken once the commit has it: it arrives with the Show tree (tools/import-show.py). Without it the program says it
-# cannot set up the Show 5 1st gen yet.
-LATER = ('show/tools/install-show5.py',)
 FOLDERS = ('tools/linux/rootfs', 'show/tools/boot-logo')  # with everything in them
 START = ('tools/program-start.txt', 'START-HERE.txt')  # in the repository, in the ZIP
 
@@ -56,9 +54,6 @@ def git(root, *args):
 def entries(root=ROOT):
     """{name in the ZIP: its bytes}."""
     paths = list(FILES)
-    for path in LATER:
-        if git(root, 'ls-tree', '--name-only', 'HEAD', '--', path):
-            paths.append(path)
     for folder in FOLDERS:
         listed = git(root, 'ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', folder).decode('utf-8')
         paths += [p for p in listed.split('\0') if p]

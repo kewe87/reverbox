@@ -70,6 +70,8 @@ else:
 FAKE_INSTALLER = r'''
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
+KEEP_POWER = ('Am Show ist noch etwas nicht fertig. Lass den Strom dran, zieh ihn nicht ab. Die Sicherung liegt in %s',
+              'Something on the Show is not finished. Keep the power plugged in. The backup is in %s')
 
 
 class Fail(Exception):
@@ -86,19 +88,50 @@ def note(*words):
         f.write(json.dumps(list(words)) + '\n')
 
 
+def read(*path):
+    try:
+        with open(os.path.join(*path), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 class Show5:
     def __init__(self, ui, work=None, adb='adb', fastboot='fastboot', packages=None, serial=None):
-        self.ui, self.work, self.serial = ui, work, serial
-        note('new', work, adb, fastboot, packages, serial)
+        self.ui, self.serial = ui, serial
+        self.work = work or os.path.join(os.path.expanduser('~'), 'Reverbox-Backup')
+        if adb != 'adb':    # the one that is to reach the Show; the others only read this computer's disk
+            note('new', work, adb, fastboot, packages, serial)
 
     def t(self, german, english):
         return german if self.ui.lang == 'de' else english
 
-    def state(self, **kw):
-        folder = os.path.join(self.work, 'backups', self.serial)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, 'state.json'), 'w', encoding='utf-8') as f:
-            json.dump(kw, f)
+    def folder(self):
+        return os.path.join(self.work, 'show5-20260101')
+
+    def state(self):
+        return read(self.folder(), 'state.json')
+
+    def set_state(self, **kw):
+        os.makedirs(self.folder(), exist_ok=True)
+        with open(os.path.join(self.folder(), 'unit.json'), 'w', encoding='utf-8') as f:
+            json.dump({'serial': self.serial}, f)
+        state = dict(self.state(), stage=kw.pop('stage', 'install'), since=1, **kw)
+        with open(os.path.join(self.folder(), 'state.json'), 'w', encoding='utf-8') as f:
+            json.dump(state, f)
+
+    def pending(self):
+        state, unit = self.state(), read(self.folder(), 'unit.json')
+        unsafe = state.get('bootloader') == 'unsafe'
+        if not (unsafe or state.get('writing') and not state.get('installed')):
+            return None
+        if self.serial not in (None, unit.get('serial')):
+            return None
+        return {'stage': state['stage'], 'since': 1, 'folder': self.folder(),
+                'bootloader': 'unsafe' if unsafe else 'ok'}
+
+    def keep_power(self, run):
+        return KEEP_POWER[0 if self.ui.lang == 'de' else 1] % run['folder']
 
     def check(self):
         note('check')
@@ -124,9 +157,17 @@ class Show5:
         word = self.ui.secret(self.t('WLAN-Kennwort', 'Wi-Fi password')) if ssid else ''
         name = self.ui.ask(self.t('Name für diesen Show', 'A name for this Show'), 'Reverbox Show')
         note('answers', ssid, len(word), name)
-        self.state(writing=True, installed=False)
+        if (self.pending() or {}).get('bootloader') == 'unsafe':
+            note('repair')
+            self.set_state(bootloader='ok')
+        self.set_state(writing=True, installed=False)
         self.ui.progress(1, 2, self.t('Lösche die Benutzerdaten …', 'Erasing the user data …'))
         broken = what().get('breaks')
+        if broken == 'interrupt':
+            raise KeyboardInterrupt
+        if broken == 'logo':
+            self.set_state(bootloader='unsafe')
+            raise Fail('ACHTUNG: Der Bootloader des Show ließ sich nicht prüfen oder reparieren.')
         if broken == 'fail':
             raise Fail('Schritt „Kopiere Reverbox …“ ist auf dem Show fehlgeschlagen. Programm einfach erneut starten.')
         if broken == 'disk':
@@ -134,7 +175,7 @@ class Show5:
         if broken == 'bug':
             raise ValueError('a bug')
         self.ui.progress(2, 2, self.t('Schreibe den Start …', 'Writing the start-up …'))
-        self.state(writing=True, installed=True)
+        self.set_state(installed=True)
         self.ui.say(self.t('Fertig. Reverbox läuft.', 'Done. Reverbox is running.'))
         return {'confirmed': True}
 
@@ -143,7 +184,7 @@ class Show5:
         if not self.ui.confirm(self.t('Fire OS zurückspielen?', 'Put Fire OS back?')):
             raise Fail(self.t('Abgebrochen. Am Gerät wurde nichts geändert.',
                               'Cancelled. Nothing was changed on the unit.'))
-        self.state(writing=False, installed=False)
+        self.set_state(writing=False, installed=False, stage='restore', bootloader='ok')
         self.ui.say(self.t('Fire OS ist wieder da. Der Show startet neu.', 'Fire OS is back. The Show is restarting.'))
 '''
 
@@ -212,14 +253,24 @@ class WithStandIn(Cabled):
         calls = self.lines('calls.log')
         return [c[0] for c in calls] if kind is None else [c[1:] for c in calls if c[0] == kind]
 
+    def unit_folder(self):
+        return os.path.join(self.backup_home, 'show5-20260101')
+
     def state_is(self, **state):
-        folder = os.path.join(self.backup_home, 'backups', SERIAL)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, 'state.json'), 'w') as f:
-            json.dump(state, f)
+        os.makedirs(self.unit_folder(), exist_ok=True)
+        with open(os.path.join(self.unit_folder(), 'unit.json'), 'w') as f:
+            json.dump({'serial': SERIAL}, f)
+        with open(os.path.join(self.unit_folder(), 'state.json'), 'w') as f:
+            json.dump(dict({'stage': 'install', 'since': 1}, **state), f)
 
     def saved_state(self):
-        return shows.state_of(os.path.join(self.backup_home, 'backups', SERIAL))
+        """What of the note about the Show the tests look at."""
+        try:
+            with open(os.path.join(self.unit_folder(), 'state.json')) as f:
+                state = json.load(f)
+        except OSError:
+            return {}
+        return {k: v for k, v in state.items() if k not in ('stage', 'since')}
 
 
 class Installing(WithStandIn):
@@ -228,16 +279,12 @@ class Installing(WithStandIn):
         code, text = self.run_program(typed=ANSWERS)
         self.assertEqual(code, 0, text)
         self.assertIn('Gefunden: Echo Show 5 (1. Generation) am USB-Kabel.', text)
-        self.assertEqual(text.count('ACHTUNG, bitte vor der Antwort lesen'), 1)
-        for needle in ('Alle Daten auf dem Show werden gelöscht', 'Strom und USB-Kabel nicht ab', 'in den Bootloader'):
-            self.assertIn(needle, text)
-        self.assertLess(text.index('Sichere den Show: 1 von 2'), text.index('ACHTUNG'))
-        self.assertLess(text.index('ACHTUNG'), text.index('Jetzt installieren?'))
-        self.assertIn('Behalte diesen Ordner', text)
-        self.assertIn(self.backup_home, text)
+        self.assertEqual(text.count('alle Daten auf dem Show werden gelöscht'), 1)
+        self.assertLess(text.index('Sichere den Show: 1 von 2'), text.index('Jetzt installieren?'))
+        self.assertIn('Gib den Ordner mit der Sicherung nicht weiter', text)
         self.assertEqual(self.calls(), ['new', 'install', 'check', 'answers'])
-        self.assertEqual(self.calls('new')[0],
-                         [self.backup_home, self.path('adb.py'), self.path('fastboot.py'), None, SERIAL])
+        # where the copies go is the installer's to say
+        self.assertEqual(self.calls('new')[0], [None, self.path('adb.py'), self.path('fastboot.py'), None, SERIAL])
         self.assertEqual(self.calls('answers'), [[SSID, len(TYPED_WORD), 'Küche']])
         self.assertNotIn('Suche deinen Echo', text)
         log = self.log()
@@ -250,8 +297,8 @@ class Installing(WithStandIn):
         code, text = self.run_program(typed=ANSWERS.replace('j\n', 'y\n', 1))
         self.assertEqual(code, 0, text)
         self.assertIn('Found: Echo Show 5 (1st gen) on the USB cable.', text)
-        self.assertIn('All data on the Show is erased', text)
-        self.assertIn('Keep this folder', text)
+        self.assertIn('all data on the Show is erased', text)
+        self.assertIn('Keep the folder with the backup to yourself', text)
         self.assertNotIn('Gefunden', text)
 
     def test_the_warning_is_not_passed_by_enter(self):
@@ -266,7 +313,7 @@ class Installing(WithStandIn):
         code, text = self.run_program(typed=ANSWERS)
         self.assertEqual(code, 1, text)
         self.assertIn('Es fehlt: WLAN-Firmware. Am Gerät wurde nichts geändert.', text)
-        self.assertNotIn('ACHTUNG', text)
+        self.assertNotIn('Jetzt installieren?', text)
         self.assertIn(os.path.join(self.dir, 'home', 'logs'), text)
         self.assertEqual(self.saved_state(), {})
 
@@ -339,7 +386,7 @@ class NotWritten(WithStandIn):
             self.assertIn('noch nicht in TWRP', text)
             self.assertIn('Halte die Taste „Lauter“ gedrückt', text)
             self.assertIn('install', self.calls())
-            os.remove(os.path.join(self.backup_home, 'backups', SERIAL, 'state.json'))
+            os.remove(os.path.join(self.unit_folder(), 'state.json'))
 
     def test_a_missing_driver_is_named(self):
         with mock.patch.object(shows, 'usb_interfaces', lambda ctx: [('fastboot', False, True, '0bb4:0c01')]):
@@ -386,18 +433,138 @@ class OtherThingsOnTheCable(WithStandIn):
             self.assertNotIn('5  Echo Show', text)
             self.assertEqual(self.calls(), [])
 
-    def test_at_the_show_entry_there_is_no_way_without_the_cable(self):
+    def test_at_the_show_entry_it_says_what_is_missing_and_waits_on(self):
         self.seen(('adb', False, True, '18d1:d001'))
         code, text = self.run_program(typed='j\n5\n')
         self.assertEqual(code, 1, text)
         self.assertEqual(text.count('Ohne das Kabel weitermachen?'), 1)
-        self.assertEqual(text.count('Google USB Driver'), 2)
+        self.assertEqual(text.count('Google USB Driver'), 2)  # not once more for every look
+        self.assertIn('Ich warte weiter', text)
+        self.assertIn('ich warte noch', text)
+        self.assertNotIn('Noch kein Show zu sehen', text)  # the driver is the reason, said already
 
     def test_unattended_it_goes_on_without_the_cable(self):
         self.seen(('adb', False, True, '18d1:d001'))
         code, text = self.run_program('--yes')
         self.assertNotIn('Ohne das Kabel weitermachen?', text)
         self.assertNotIn('Richte den Zugriff wie oben', text)
+
+
+class NothingSeen(WithStandIn):
+    """A minute without a Show: the usual reasons, and it waits on."""
+
+    def waits(self, windows):
+        self.cable([])
+        patcher = mock.patch.object(shows, 'IS_WINDOWS', windows)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        code, text = self.run_program(typed='5\n')
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.count('Noch kein Show zu sehen'), 1)
+        for needle in ('Ladekabel', 'TWRP', 'Ich warte weiter'):
+            self.assertIn(needle, text[text.index('Noch kein Show'):])
+        self.assertLess(text.index('Noch kein Show'), text.index('ich warte noch'))
+        return text
+
+    def test_on_windows(self):
+        text = self.waits(True)
+        for needle in ('Geräte-Manager', 'Windows-Taste + X', 'android_winusb.inf', shows.DRIVER_PAGE):
+            self.assertIn(needle, text)
+        self.assertNotIn('udev', text)
+
+    def test_on_linux(self):
+        text = self.waits(False)
+        self.assertIn('ATTR{idVendor}=="1949|0e8d|18d1|0bb4"', text)
+        self.assertNotIn('Geräte-Manager', text)
+
+    def test_a_show_that_comes_later_is_taken(self):
+        self.cable([], looks=40, later=[show()])  # longer than the minute
+        code, text = self.run_program(typed='5\n' + ANSWERS)
+        self.assertEqual(code, 0, text)
+        self.assertIn('Noch kein Show zu sehen', text)
+        self.assertIn('install', self.calls())
+
+
+PLUG = ('Netzteil', 'Zieh den Strom', 'Zieh das', 'Unplug', 'unplug the power')
+
+
+class Unchecked(WithStandIn):
+    """While the bootloader is unchecked the Show keeps its power: keep_power() is said, and nothing about a plug."""
+
+    def held(self, text):
+        self.assertIn('Lass den Strom dran', text)
+        self.assertIn(self.unit_folder(), text)
+        for word in PLUG:
+            self.assertNotIn(word, text)
+
+    def test_a_stop_at_the_logo(self):
+        self.goes_wrong(breaks='logo')
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 1, text)
+        self.held(text[text.index('Lösche die Benutzerdaten'):])
+        self.assertNotIn('Starte Reverbox noch einmal: Dann', text)
+
+    def test_the_next_start_repairs_and_goes_on(self):
+        self.state_is(writing=True, installed=False, bootloader='unsafe')
+        code, text = self.run_program(typed='\n' + ANSWERS)
+        self.assertEqual(code, 0, text)
+        self.held(text[:text.index('Weitermachen')])
+        self.assertIn('repair', self.calls())
+        self.assertIn('Fertig. Reverbox läuft.', text)
+
+    def test_no_show_in_sight(self):
+        self.state_is(writing=True, installed=False, bootloader='unsafe')
+        self.cable([])
+        code, text = self.run_program(typed='\n')  # yes, go on: it waits, without end
+        self.assertEqual(code, 130, text)
+        self.held(text)
+        self.assertNotIn('nichts geändert', text)
+        self.assertNotIn('hat sich nicht gemeldet', text)
+
+    def setUp(self):
+        super().setUp()
+        clock, self.looks = programm.Clock(), 0
+
+        def sleep(seconds):  # an hour of looking, then somebody presses Ctrl+C
+            self.looks += 1
+            if self.looks > 1200:
+                raise KeyboardInterrupt
+            clock.sleep(seconds)
+        patcher = mock.patch.object(shows, 'time', types.SimpleNamespace(time=clock.time, sleep=sleep))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_show_in_android_is_not_told_to_be_unplugged(self):
+        self.state_is(writing=True, installed=False, bootloader='unsafe')
+        self.cable([show('device')], looks=30, later=[show()])
+        code, text = self.run_program(typed=ANSWERS.replace('j\n', '\nj\n', 1))
+        self.assertEqual(code, 0, text)
+        self.held(text[:text.index('Weitermachen')])
+
+    def test_ctrl_c_while_writing(self):
+        self.goes_wrong(breaks='interrupt')
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 130, text)
+        after = text[text.index('Lösche die Benutzerdaten'):]
+        self.assertIn('Lass den Strom dran', after)
+        self.assertNotIn('nichts', after)
+
+    def test_the_first_ctrl_c_says_it_too(self):
+        said = []
+        guard = shows.Guard(types.SimpleNamespace(say=said.append, put=said.append), lambda: 'keep the power')
+        guard.pressed_once()
+        self.assertEqual(said, ['do_not_stop', 'keep the power'])
+        with self.assertRaises(KeyboardInterrupt):
+            guard.pressed_once()
+
+    def test_another_stop_does_not_say_untouched(self):
+        self.state_is(writing=True, installed=False, bootloader='unsafe')
+        self.cable([show(), show(serial='G090FAKE00000002')])
+        code, text = self.run_program(typed='\n')
+        self.assertEqual(code, 1, text)
+        self.assertIn('mehrere Geräte', text)
+        self.assertNotIn('nichts geändert', text)
+        self.assertIn('Lass den Strom dran', text)
 
 
 class Unfinished(WithStandIn):
@@ -408,7 +575,7 @@ class Unfinished(WithStandIn):
         code, text = self.run_program(typed=ANSWERS)
         self.assertEqual(code, 1, text)
         self.assertIn('Starte ihn nicht neu', text)
-        self.assertIn(self.backup_home, text)
+        self.assertIn(self.unit_folder(), text)
         self.assertIn(os.path.join(self.dir, 'home', 'logs'), text)
         after = text[text.index('Lösche die Benutzerdaten'):]
         self.assertNotIn('nichts geändert', after)
@@ -439,7 +606,13 @@ class Unfinished(WithStandIn):
         code, text = self.run_program(typed='2\nj\n')
         self.assertEqual(code, 0, text)
         self.assertEqual(self.calls(), ['new', 'restore'])
-        self.assertEqual(self.saved_state(), {'writing': False, 'installed': False})
+        self.assertEqual(self.saved_state(), {'writing': False, 'installed': False, 'bootloader': 'ok'})
+
+    def test_a_way_back_that_stopped_is_gone_on_with_as_one(self):
+        self.state_is(writing=True, installed=False, stage='restore')
+        code, text = self.run_program(typed='\nj\n')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.calls(), ['new', 'restore'])
 
     def test_saying_no_then_does_not_claim_the_show_is_untouched(self):
         self.state_is(writing=True, installed=False)
@@ -461,6 +634,7 @@ class Unfinished(WithStandIn):
         self.cable([], looks=3, later=[show()])
         code, text = self.run_program(typed='\n\n' + ANSWERS)
         self.assertIn('angefangen und nicht beendet', text)
+        self.assertLess(text.index('Zeigt der Show noch TWRP'), text.index('1. Zieh das Netzteil ab'))
         self.assertEqual(code, 0, text)
         self.assertIn('install', self.calls())
 
@@ -476,10 +650,9 @@ class Unfinished(WithStandIn):
 class OwnRelease(WithStandIn):
     """A folder "packages" beside the starter."""
 
-    def release(self, key_of_the_program=True, signature=True):
+    def release(self, key_of_the_program=True, signature=True, raw=b'{"version": "v1"}'):
         folder = os.path.join(self.dir, 'start', 'packages')
         os.makedirs(folder, exist_ok=True)
-        raw = b'{"version": "v1"}'
         public, signed = sign(os.urandom(32), raw)
         with open(os.path.join(folder, 'manifest.json'), 'wb') as f:
             f.write(raw)
@@ -511,6 +684,27 @@ class OwnRelease(WithStandIn):
         code, text = self.run_program(typed=ANSWERS)
         self.assertEqual(code, 1, text)
         self.assertEqual(self.calls(), [])
+
+    def test_a_release_for_shows_alone_goes_straight_to_the_show(self):
+        self.release(raw=b'{"version": "v1", "rootfs": {"arm-checkers618": {}}}')
+        with mock.patch.object(shows, 'usb_interfaces', lambda ctx: [('adb', False, True, '18d1:d001')]):
+            self.cable([])
+            code, text = self.run_program(typed='')
+        self.assertEqual(code, 1, text)
+        self.assertNotIn('deinen Echo', text)
+        self.assertNotIn('Ohne das Kabel', text)
+        self.assertIn('Google USB Driver', text)
+        self.cable([show()])
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('Verbinde den Show', text)  # it is there already
+
+    def test_a_release_with_an_echo_in_it_looks_for_echos_as_ever(self):
+        self.release(raw=b'{"version": "v1", "rootfs": {"arm-checkers618": {}, "arm-radar": {}}}')
+        self.cable([])
+        code, text = self.run_program(typed='0\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('Keinen Echo gefunden', text)
 
 
 class Looking(unittest.TestCase):
@@ -562,6 +756,34 @@ class Looking(unittest.TestCase):
             cable.fetch(both=True)
 
 
+class Words(unittest.TestCase):
+    """install-show5.py's partition names, said as what they are."""
+
+    def test_partitions_by_what_they_are(self):
+        for said, wanted in (
+                ('Spiele system zurück: 20 von 48 MB', 'Spiele das alte System zurück: 20 von 48 MB'),
+                ('Putting boot back: 4 of 4 MB', 'Putting the old start-up software back: 4 of 4 MB'),
+                ('Schreibe die Startpartition …', 'Schreibe die Startsoftware …'),
+                ('Writing the boot partition …', 'Writing the start-up software …'),
+                ('system ließ sich nicht richtig zurückspielen.', 'Das alte System ließ sich nicht richtig '
+                                                                  'zurückspielen.'),
+                ('boot did not come back correctly.', 'The old system did not come back correctly.')):
+            self.assertEqual(shows.plain(said), wanted)
+
+    def test_none_of_the_installers_texts_for_the_steps_keeps_one(self):
+        spec = importlib.util.spec_from_file_location('show5_words', os.path.join(SHOW_TOOLS, 'install-show5.py'))
+        theirs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(theirs)
+        for key in ('erase_data', 'store', 'system', 'drivers', 'settings', 'boot', 'logo', 'restoring', 'restored',
+                    'restore_failed', 'boot_restored', 'boot_broken', 'space_unit'):
+            for language, text in enumerate(theirs.TEXTS[key]):
+                if '%' in text:
+                    text = text % {'restoring': ('boot', 1, 2), 'restore_failed': 'system'}[key]
+                said = shows.plain(text)
+                for word in ('partition', 'Partition', 'boot zurück', 'system zurück'):
+                    self.assertNotIn(word, said, (key, language))
+
+
 class Zip(unittest.TestCase):
     def test_holds_what_the_show_needs(self):
         spec = importlib.util.spec_from_file_location('program_zip', os.path.join(HERE, 'program-zip.py'))
@@ -595,7 +817,8 @@ class RealInstaller(Cabled):
         self.addCleanup(self.rig.doCleanups)
 
         def installer(ui, work=None, adb=None, fastboot=None, packages=None, serial=None):
-            app = self.rig.app(ui=ui, work=work, packages=packages)
+            app = self.rig.app(ui=ui, packages=packages)
+            app.work = work or self.backup_home  # its own default, in the made-up user's folder
             app.serial = serial
             return app
         # Its own words name the files of its copy ("p12-system"), which the program's words never do.
@@ -606,21 +829,62 @@ class RealInstaller(Cabled):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def saved(self, name):
+        found = [os.path.join(self.backup_home, folder, name) for folder in os.listdir(self.backup_home)
+                 if os.path.isfile(os.path.join(self.backup_home, folder, name))]
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def no_partition_names(self, text):
+        for word in ('partition', 'Partition', 'system zurück', 'boot zurück', 'mmcblk'):
+            self.assertNotIn(word, text)
+
     def test_saved_warned_installed_then_restored(self):
         unit, before = self.rig.unit, dict(self.rig.unit.parts)
         code, text = self.run_program(typed=ANSWERS)
         self.assertEqual(code, 0, text)
-        self.assertEqual(text.count('ACHTUNG, bitte vor der Antwort lesen'), 1)
+        self.assertEqual(text.count('Lies das vor dem Installieren'), 1)
         self.assertIn('Fertig. Reverbox läuft.', text)
+        self.assertIn('[6/7] Schreibe die Startsoftware', text)
+        self.no_partition_names(as_a_terminal_shows(text))
         self.assertTrue(unit.booted)
-        with open(os.path.join(self.backup_home, 'backups', SERIAL, 'p12-system.img'), 'rb') as f:
+        with open(self.saved('p12-system.img'), 'rb') as f:
             self.assertEqual(f.read(), before['mmcblk0p12'])
         for hidden in (SERIAL, self.theirs.MAC, SSID, TYPED_WORD):
             self.assertNotIn(hidden.lower(), self.log().lower(), hidden)
         code, text = self.run_program(typed='2\nj\n')
         self.assertEqual(code, 0, text)
+        self.assertIn('[3/3] Spiele das alte System zurück: 48 von 48 MB', text)
+        self.assertIn('Das alte System ist bitgleich', text)
+        self.no_partition_names(text)
         self.assertEqual(unit.parts['mmcblk0p12'], before['mmcblk0p12'])
         self.assertEqual(unit.parts['mmcblk0p9'], before['mmcblk0p9'])
+
+    def test_the_cable_out_in_the_middle_of_the_logo_and_the_next_start_repairs_first(self):
+        unit, stock = self.rig.unit, self.rig.unit.parts['mmcblk0p11']
+        unit.torn = 'mmcblk0p11'
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 1, text)
+        self.assertNotEqual(unit.parts['mmcblk0p11'], stock)
+        after = text[text.index('Setze das Startlogo'):]
+        self.assertIn('Lass den Strom dran, zieh ihn nicht ab', after)
+        for word in PLUG:
+            self.assertNotIn(word, after)
+        unit.dead = False
+        code, text = self.run_program(typed='\n' + ANSWERS)
+        self.assertEqual(code, 0, text)
+        self.assertLess(text.index('wiederhergestellt und geprüft'), text.index('Jetzt installieren?'))
+        self.assertIn('Fertig. Reverbox läuft.', text)
+        self.assertTrue(unit.booted)
+
+    def test_ctrl_c_in_the_middle_of_the_logo(self):
+        self.rig.unit.interrupt_on = 'of=/dev/block/mmcblk0p11'
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 130, text)
+        after = text[text.index('Setze das Startlogo'):]
+        self.assertIn('Lass den Strom dran, zieh ihn nicht ab', after)
+        for word in PLUG:
+            self.assertNotIn(word, after)
 
     def test_the_cable_out_after_the_first_write_and_carrying_on(self):
         unit = self.rig.unit
@@ -641,7 +905,7 @@ class RealInstaller(Cabled):
         screen = as_a_terminal_shows(text)
         self.assertEqual(screen.count('Sichere den Show:'), 1)
         self.assertRegex(screen, r'Sichere den Show: (\d+) von \1\n')
-        before_the_yes = screen.split('ACHTUNG')[0]
+        before_the_yes = screen.split('Lies das vor dem Installieren')[0]
         for jargon in ('p12', 'p1-', 'boot0', 'expdb', ' MB)', 'Panel:', 'Revision:', 'partition', 'FPGA', 'Ergebnis:',
                        'kaeru'):
             self.assertNotIn(jargon, before_the_yes)
@@ -667,10 +931,11 @@ class RealInstaller(Cabled):
     def test_an_untried_screen_is_pointed_out(self):
         unit = self.rig.unit
         unit.cmdline = unit.cmdline.replace(self.theirs.PANEL, 'st7701s_wsvga_dsi_vdo_checkers_other')
-        code, text = self.run_program(typed='n\n')
+        code, text = self.run_program(typed='j\nn\n')  # its screen first, then the one warning
         self.assertEqual(code, 0, text)
         self.assertIn('Das Display dieses Show ist noch nicht erprobt.', text)
         self.assertEqual(text.count('Alle Daten auf dem Show werden gelöscht'), 1)
+        self.assertEqual(self.rig.unit.writes, [])
 
     def test_what_is_lacking_in_plain_words(self):
         self.rig.patch(self.theirs.m.extract_fpga.KNOWN, 'i2s_to_spi_4ch_v193.bin', (1, '0' * 64))
@@ -679,7 +944,7 @@ class RealInstaller(Cabled):
         for needle in ('Echo Show 5 (1. Generation): Es fehlt etwas:', '- das Steuerprogramm der Mikrofone',
                        'Der Show lässt sich so nicht einrichten. Am Gerät wurde nichts geändert.'):
             self.assertIn(needle, text)
-        for jargon in ('FPGA', 'Ergebnis:', 'alles Nötige', 'ACHTUNG'):
+        for jargon in ('FPGA', 'Ergebnis:', 'alles Nötige', 'Jetzt installieren?'):
             self.assertNotIn(jargon, text)
         self.assertEqual(self.rig.unit.writes, [])
 

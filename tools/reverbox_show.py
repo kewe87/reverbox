@@ -2,6 +2,9 @@
 Show 5 1st gen (checkers) to show/tools/install-show5.py, which saves it, checks it and writes. Nothing here writes to
 a Show. Other Show models are named and left alone.
 
+Where the copies are kept and what a run left unfinished is install-show5.py's to know: its pending() says it, and
+while the bootloader of a Show is unchecked, its keep_power() is what is said here instead of anything about a plug.
+
 A folder "packages" beside Reverbox.cmd or reverbox.sh that holds a release signed with the project's key is used in
 place of the release on GitHub.
 """
@@ -14,6 +17,7 @@ import re
 import subprocess
 import sys
 import time
+import types
 
 import reverbox_update as update
 import reverbox_usb as usb
@@ -24,7 +28,6 @@ from reverboxlib import IS_WINDOWS, Fail
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER = os.path.join(os.path.dirname(HERE), 'show', 'tools', 'install-show5.py')
 LOCAL = 'packages'  # the folder beside the starter with a release of one's own
-BACKUP = 'Reverbox-Backup'  # in the user's own folder
 GUIDE = ('https://github.com/kewe87/reverbox/blob/main/docs/install-show.de.md',
          'https://github.com/kewe87/reverbox/blob/main/docs/install-show.md')
 DRIVER_PAGE = 'https://developer.android.com/studio/run/win-usb'
@@ -38,6 +41,7 @@ NAMES = {
 INSTALLS = 'checkers'  # the one this program sets up
 BY_HAND = ('cronos', 'athena')  # those the guide installs with their own tools
 WAIT, EVERY, HINT_EVERY = 20 * 60, 3, 60
+NOTHING_AFTER = 60  # seconds without a Show before the usual causes are said
 SYSFS, DEVFS = '/sys/bus/usb/devices', '/dev/bus/usb'
 # Every USB device Windows has now with the interface of adb (protocol 1) or fastboot (3): "usb <protocol> <problem
 # code of its driver> <vendor>:<product>". No double quotes: it is handed to powershell.exe as one argument.
@@ -52,6 +56,27 @@ KINDS = {'1': 'adb', '3': 'fastboot'}
 # has unless its builder changed it (TWRP), and the fastboot of MediaTek's bootloader. Anything else on the cable is
 # somebody's phone and none of this program's business.
 SHOW_IDS = ('1949:', '0e8d:', '18d1:d001', '0bb4:0c01')
+# Sentences that are not so once a Show has been written to.
+UNTOUCHED = ('Am Gerät wurde nichts geändert.', 'Nothing was changed on the device.', 'Nothing was changed on it.',
+             'Nothing was changed.', 'Nichts wurde geändert.', 'Am Echo wurde nichts verändert.',
+             'Nothing was changed on the Echo.')
+# install-show5.py names partitions, whose names tell a person nothing; these say what they are.
+PLAIN = (
+    ('Spiele system zurück:', 'Spiele das alte System zurück:'),
+    ('Spiele boot zurück:', 'Spiele die alte Startsoftware zurück:'),
+    ('Putting system back:', 'Putting the old system back:'),
+    ('Putting boot back:', 'Putting the old start-up software back:'),
+    (r'(?m)^(?:system|boot) ließ sich', 'Das alte System ließ sich'),
+    (r'(?m)^(?:system|boot) did not come back', 'The old system did not come back'),
+    ('System- und Startpartition sind', 'Das alte System ist'),
+    ('The system and boot partitions are', 'The old system is'),
+    ('Die Systempartition des Show ist zu klein', 'Auf dem Show ist zu wenig Platz'),
+    ("The Show's system partition is too small", 'There is too little room on the Show'),
+    ('Startpartition', 'Startsoftware'),
+    ('The system partition', 'The Show'),
+    ('The boot partition', 'The start-up software'),
+    ('boot partition', 'start-up software'),
+)
 
 
 class Show:
@@ -145,7 +170,8 @@ def without_cable(ctx, hint):
     if ctx.args.yes:
         return
     ui.say()
-    ui.say(hint.what, **hint.values)
+    said = ui.t(hint.what, **hint.values)
+    ui.put(touched(said) if unfinished(ctx) else said)
     ui.say(hint.todo, **hint.values)
     ui.say()
     if not ui.yes('s_without', default=False):
@@ -191,8 +217,11 @@ def on_the_cable(ctx):
         unit = one_show(ctx, ctx.cable, found)
         if not unit:
             ctx.cable.seen = found  # the search for Echos goes on with this look, not a second one
+        else:
+            ctx.show = True
         return unit
     except Stop:
+        ctx.show = True
         raise
     except Exception as e:  # what looks at the cable never ends the search on the network
         ctx.log.write('looking for a Show: %r' % (e,))
@@ -201,38 +230,97 @@ def on_the_cable(ctx):
 
 # ------------------------------------------------------------------------------------------ what a run left behind
 
-def backup_home():
-    """Where the Shows' copies are kept: in the user's own folder, not in the unpacked program that may be thrown
-    away. A copy cannot be taken a second time once the Show has been written to."""
-    return os.path.join(os.path.expanduser('~'), BACKUP)
+def reader(ctx, module, serial=None):
+    """install-show5.py for what it knows of the runs on this computer; it is asked nothing that reaches a Show."""
+    screen = types.SimpleNamespace(lang='de' if ctx.ui.language == 'de' else 'en')
+    return module.Show5(screen, serial=serial)
 
 
-def saved_folder(serial):
-    return os.path.join(backup_home(), 'backups', re.sub(r'[^A-Za-z0-9_-]', '_', serial))
-
-
-def state_of(folder):
-    """install-show5.py's note about a unit: 'writing' once it has written to it, 'installed' once it got through."""
+def unfinished(ctx, serial=None):
+    """(install-show5.py, its pending() run) for a Show this computer has written to and not finished, or None."""
+    if not os.path.isfile(INSTALLER):
+        return None
     try:
-        with open(os.path.join(folder, 'state.json'), encoding='utf-8') as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+        app = reader(ctx, load(), serial)
+        run = app.pending()
+    except Exception as e:  # never in the way of the search for an Echo
+        ctx.log.write('looking for an unfinished Show: %r' % (e,))
+        return None
+    return (app, run) if run else None
 
 
-def unfinished(state):
-    return bool(state.get('writing')) and not state.get('installed')
+def held(left):
+    """What holds while the bootloader of a Show is unchecked, or None."""
+    if left and left[1]['bootloader'] == 'unsafe':
+        return left[0].keep_power(left[1])
+    return None
+
+
+def touched(text):
+    """text without its 'nothing was changed', which is not so once a Show has been written to."""
+    for sentence in UNTOUCHED:
+        text = text.replace(' ' + sentence, '').replace(sentence, '')
+    return text.strip()
+
+
+def plain(text):
+    """install-show5.py's words with a partition's name said as what it is to the person."""
+    for pattern, words in PLAIN:
+        text = re.sub(pattern, words, text)
+    return text
+
+
+def say_kept_power(ctx, left):
+    ctx.ui.say()
+    ctx.ui.put(left[0].keep_power(left[1]))
+    ctx.ui.say('see_log', path=ctx.log.path)
+
+
+def after_writing(ctx, stop):
+    """Says a Stop while a Show is unfinished: without 'nothing was changed', with what holds instead. False where no
+    Show is, and the Stop is said as it is."""
+    left = unfinished(ctx)
+    if not left:
+        return False
+    ctx.ui.say()
+    ctx.ui.put(touched(ctx.ui.t(stop.what, **stop.values)))
+    if stop.todo:
+        ctx.ui.put(ctx.ui.t(stop.todo, **stop.values))
+    say_kept_power(ctx, left)
+    return True
+
+
+def interrupted(ctx):
+    """Says Ctrl+C while a Show is unfinished. False where no Show is."""
+    left = unfinished(ctx)
+    if left:
+        say_kept_power(ctx, left)
+    return bool(left)
+
+
+def show_only(ctx):
+    """Whether the release beside the starter holds nothing but Echo Show software: then a Show is what is meant, and
+    there is no Echo to look for on the network."""
+    try:
+        with open(os.path.join(ctx.starter, LOCAL, 'manifest.json'), 'rb') as f:
+            rootfs = json.load(f)['rootfs']
+        return bool(rootfs) and all('checkers' in key for key in rootfs)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def left_unfinished(ctx):
     """With no Show to be seen: whether to go on with one a run left half done. Asked, so that somebody who came for
     an Echo can."""
-    if ctx.args.yes or not any(unfinished(state_of(os.path.dirname(path))) for path in
-                               glob.glob(os.path.join(glob.escape(backup_home()), 'backups', '*', 'state.json'))):
+    left = None if ctx.args.yes else unfinished(ctx)
+    if not left:
         return False
     ctx.ui.say()
-    ctx.ui.say('s_left', folder=backup_home())
+    if held(left):
+        ctx.ui.put(held(left))
+    else:
+        ctx.ui.say('s_left', folder=left[1]['folder'])
+    ctx.show = True
     return ctx.ui.yes('s_left_ask', default=True)
 
 
@@ -253,36 +341,86 @@ def check_lock(ctx, cable, unit):
         raise Stop('s_locked', 's_locked_todo', guide=guide(ctx))
 
 
+def say_causes(ui):
+    """The usual reasons for a Show not to be seen. Nothing here is about its plug."""
+    ui.say()
+    ui.say('s_no_device')
+    if IS_WINDOWS:
+        ui.say('s_no_device_windows', url=DRIVER_PAGE)
+    else:
+        ui.say('s_no_device_linux')
+    ui.say('s_keeps_waiting')
+
+
 def wait(ctx, cable, kinds):
-    """Waits until a Show of one of these kinds is on the cable."""
+    """Waits until a Show of one of these kinds is on the cable, saying what may keep it away."""
     ui = ctx.ui
+    left = unfinished(ctx)  # nothing is written while this waits
     ui.say('s_waiting')
     started = hinted = time.time()
-    while time.time() - started < WAIT:
+    seen, advised = False, set()
+    while True:
         reach, blocked = check_usb(ctx)
-        if blocked:  # a Show was asked for: there is no way round its cable
-            raise blocked
+        if blocked and blocked.what not in advised:  # the Show may be right there: say what keeps it away, wait on
+            advised.add(blocked.what)
+            ctx.log.write('usb: %s' % blocked.detail)
+            said = ui.t(blocked.what, **blocked.values)
+            ui.say()
+            ui.put(touched(said) if left else said)
+            ui.say(blocked.todo, **blocked.values)
+            ui.say('s_keeps_waiting')
         if reach:
             cable.fetch(both=True)
         unit = one_show(ctx, cable)
         if unit:
+            seen = True
             if unit.kind in kinds:
                 return unit
             check_lock(ctx, cable, unit)
-        if time.time() - hinted >= HINT_EVERY:
-            hinted = time.time()
-            ui.say('s_still_waiting', guide=guide(ctx))
+        now = time.time()
+        if not seen and not advised and now - started >= NOTHING_AFTER:
+            advised.add('causes')
+            hinted = now
+            say_causes(ui)
+        elif now - hinted >= HINT_EVERY:
+            hinted = now
+            if held(left):
+                ui.put(held(left))
+            else:
+                ui.say('s_still_waiting', guide=guide(ctx))
+        if now - started >= WAIT and not held(left):  # an unchecked bootloader is waited for without end
+            raise Stop('s_not_seen', 's_not_seen_todo', guide=guide(ctx))
         time.sleep(EVERY)
-    raise Stop('s_not_seen', 's_not_seen_todo', guide=guide(ctx))
+
+
+def glance(ctx, cable):
+    """One look for a Show, without waiting for it."""
+    if check_usb(ctx)[0]:
+        cable.fetch(both=True)
+    return one_show(ctx, cable)
+
+
+def into_twrp(ctx):
+    """How to get a Show into TWRP, which is by its plug: never while its bootloader is unchecked."""
+    left = unfinished(ctx)
+    ctx.ui.say()
+    if held(left):
+        ctx.ui.put(held(left))
+        return
+    if left:
+        ctx.ui.say('s_if_twrp')
+    ctx.ui.say('s_to_twrp')
 
 
 def to_twrp(ctx, cable, unit):
     """The Show 5 1st gen in TWRP, from wherever it is. Any other model ends here, with nothing written."""
     ui = ctx.ui
     if not unit.serial:
-        ui.say()
-        ui.say('s_to_twrp')
-        unit = wait(ctx, cable, ('maintenance', 'android', 'fastboot'))
+        found = glance(ctx, cable)
+        if not found:
+            into_twrp(ctx)
+            found = wait(ctx, cable, ('maintenance', 'android', 'fastboot'))
+        unit = found
     while True:
         if unit.board != INSTALLS:
             raise Stop('s_other' if unit.board in BY_HAND else 's_none', 's_other_todo' if unit.board in BY_HAND
@@ -292,7 +430,7 @@ def to_twrp(ctx, cable, unit):
         check_lock(ctx, cable, unit)
         ui.say()
         ui.say('s_not_twrp', name=name_of(ctx, unit.board))
-        ui.say('s_to_twrp')
+        into_twrp(ctx)
         unit = wait(ctx, cable, ('maintenance',))
 
 
@@ -320,6 +458,9 @@ def local_release(ctx):
 
 def load():
     name = 't5_install_show5'
+    module = sys.modules.get(name)
+    if getattr(module, '__file__', None) == INSTALLER:
+        return module
     spec = importlib.util.spec_from_file_location(name, INSTALLER)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -332,17 +473,32 @@ NEEDS = {'part_boot': 's_need_boot', 'part_wifi': 's_need_wifi', 'part_audio': '
          'part_fpga': 's_need_fpga', 'part_video': None, 'part_bluetooth': None, 'part_package': 's_need_package'}
 
 
+class Guard(update.Writing):
+    """update.Writing, which also says at the first Ctrl+C what holds for a Show that is not finished."""
+
+    def __init__(self, ui, holds):
+        super().__init__(ui)
+        self.holds = holds
+
+    def pressed_once(self, *signal_args):
+        super().pressed_once(*signal_args)  # the second one raises
+        text = self.holds()
+        if text:
+            self.ui.put(text)
+
+
 class Screen:
     """What install-show5.py says and asks, on the program's screen and in its log: the copy as one running line, the
-    list of parts as a short account. It also adds the one warning before the first yes, and from the first step
-    after it guards the writing against Ctrl+C. module: install-show5.py, whose words say which line is which."""
+    list of parts as a short account, partitions by what they are. Its question before writing is the one warning;
+    from the first step after the yes the writing is guarded against Ctrl+C. module: install-show5.py, whose words
+    say which line is which."""
 
-    def __init__(self, ctx, action, saved, module):
-        self.ctx, self.action, self.saved = ctx, action, saved
+    def __init__(self, ctx, action, module):
+        self.ctx, self.action = ctx, action
         self.lang = 'de' if ctx.ui.language == 'de' else 'en'
         self.out = sys.stdout  # the window, while what the tools print goes to the log
         self.app = self.guard = None
-        self.warned = self.consented = self.declined = False
+        self.consented = self.declined = False
         self.texts, self.boards = getattr(module, 'TEXTS', {}), getattr(module, 'BOARDS', {})
         self.parts, self.logo = {}, False
         self.running = self.untried = self.lacking = False
@@ -386,8 +542,10 @@ class Screen:
         if line.startswith(report):
             self.account(line[len(report):])
             return True
-        heads = ['Revision: ', self.theirs('ready'), self.theirs('not_ready').split('%s')[0]]
-        return line.startswith(tuple(heads + [board['name'] + '  ' for board in self.boards.values()]))
+        heads = ['Revision: ', self.theirs('ready'), self.theirs('not_ready').split('%s')[0],
+                 self.theirs('panel_unknown')]
+        return line.startswith(tuple([head for head in heads if head]
+                                     + [board['name'] + '  ' for board in self.boards.values()]))
 
     def account(self, path):
         ui, name = self.ctx.ui, name_of(self.ctx, INSTALLS)
@@ -409,15 +567,19 @@ class Screen:
     def window(self):
         return contextlib.redirect_stdout(self.out)
 
+    def left(self):
+        run = self.app.pending() if self.app else None
+        return (self.app, run) if run else None
+
     def given_up(self):
         """Nothing can be typed any more."""
-        return Stop('s_cancelled_unfinished' if unfinished(state_of(self.saved)) else 'cancelled_clean')
+        return Stop('s_cancelled_unfinished' if self.left() else 'cancelled_clean')
 
     def writing(self):
         if self.guard:
             return
         self.ctx.writing = True
-        self.guard = update.Writing(self.ctx.ui)
+        self.guard = Guard(self.ctx.ui, lambda: self.left() and self.app.keep_power(self.left()[1]))
         self.guard.__enter__()
         adb = getattr(self.app, 'adb', None)
         if adb is not None:  # out of reach of a Ctrl+C in this window
@@ -425,11 +587,17 @@ class Screen:
 
     def say(self, text):
         self.end_line()
+        if text == self.theirs('kaeru_repair'):  # a stopped run's bootloader is written back before anything else
+            self.writing()
         with self.window():
             if self.listed(text):
                 self.ctx.log.write('installer: ' + text)
-            else:
-                self.ctx.ui.put(text)
+                return
+            kept = (self.theirs('logo_kept') or '').split(' (')[0]
+            if kept and text.startswith(kept):  # why is in the program's words for the logs, not for a person
+                self.ctx.log.write('installer: ' + text)
+                text = kept + '.'
+            self.ctx.ui.put(plain(text))
 
     def progress(self, step, steps, text):
         if not self.consented and self.action != 'restore':  # the copy is being made: one line that counts
@@ -447,15 +615,12 @@ class Screen:
     def confirm(self, question):
         ui = self.ctx.ui
         self.end_line()
-        if question == self.theirs('confirm'):  # what it says besides is in the warning above it
-            question = ui.t('s_confirm')
+        *above, asked = question.split('\n')  # install-show5.py's own: before the install it holds the warning
         with self.window():
-            if not self.warned:
-                self.warned = True
+            if above:
                 ui.say()
-                ui.say('s_warning' if self.action == 'install' else 's_warning_restore')
-                ui.say()
-            answer = ui.read('%s %s ' % (question, ui.t('yn_no')))
+                ui.put('\n'.join(above))
+            answer = ui.read('%s %s ' % (asked, ui.t('yn_no')))
         yes = answer is not None and answer.lower() in ('j', 'ja', 'y', 'yes')
         self.ctx.log.write('asked: %s -> %s' % (question, 'yes' if yes else 'no'))
         self.consented, self.declined = yes, not yes
@@ -481,56 +646,69 @@ class Screen:
         return word
 
 
-def choose(ctx, state):
-    """What is to be done with a Show that was written to before: 'install', 'restore' or None."""
+def choose(ctx, left, app):
+    """What is to be done with a Show that was written to before: 'install', 'restore' or None. left: its run that did
+    not finish, or None."""
     ui = ctx.ui
     ui.say()
-    if unfinished(state):
-        ui.say('s_unfinished')
+    if left:
+        if held((app, left)):
+            ui.put(app.keep_power(left))
+        else:
+            ui.say('s_unfinished')
         first, default = 's_m_go_on', '1'
     else:
         first, default = 's_m_again', '0'
     choice = ui.menu([('1', first, {}), ('2', 's_m_restore', {}), ('0', 'm_quit', {})], default=default)
-    return {'1': 'install', '2': 'restore'}.get(choice)
+    if choice == '1':
+        return left['stage'] if left else 'install'  # a way back that stopped is gone on with as one
+    return 'restore' if choice == '2' else None
 
 
-def act(ctx, module, unit, action, saved):
+def act(ctx, module, unit, action):
     """install-show5.py's install, restore or check of one Show. Returns the program's exit code."""
     ui, cable = ctx.ui, ctx.cable
     packages = local_release(ctx) if action != 'restore' else None
     ui.say()
     if action != 'restore':
-        ui.say('s_first_again' if unfinished(state_of(saved)) else 's_first')
-    screen = Screen(ctx, action, saved, module)
+        ui.say('s_first_again' if unfinished(ctx, unit.serial) else 's_first')
+    screen = Screen(ctx, action, module)
     try:
-        screen.app = module.Show5(screen, work=backup_home(), adb=cable.adb, fastboot=cable.fastboot,
-                                  packages=packages, serial=unit.serial)
+        screen.app = module.Show5(screen, adb=cable.adb, fastboot=cable.fastboot, packages=packages,
+                                  serial=unit.serial)
         with usb.Awake(ctx), screen, ui.quiet():
             result = getattr(screen.app, action)()
     except (module.Fail, OSError) as e:
-        half = unfinished(state_of(saved))
+        left = screen.left()
         ctx.log.write('installer: %r' % (e,))
+        said = plain(str(e))
         ui.say()
         if screen.declined:
-            if half:
+            if held(left):
+                ui.put(held(left))
+            elif left:
                 ui.say('s_cancelled_unfinished')
             else:
-                ui.put(str(e))
+                ui.put(said)
             return 0
-        if screen.guard or half:  # written to: the installer's own words, and never that nothing was changed
-            ui.put(str(e))
+        if screen.guard or left:  # written to: the installer's own words, and never that nothing was changed
+            ui.put(said)
             ui.say()
-            ui.say('s_not_finished', folder=backup_home())
+            if not held(left):
+                ui.say('s_not_finished', folder=screen.app.folder())
+            elif left[0].keep_power(left[1]) not in str(e):
+                ui.put(held(left))
             ui.say('see_log', path=ctx.log.path)
             return 1
         if screen.lacking and str(e).startswith(screen.theirs('not_ready').split('%s')[0]):
             raise Stop('s_missing', '', str(e))  # what is lacking was said above, in plain words
-        raise Stop('s_failed' if isinstance(e, module.Fail) else 's_disk', '', str(e), text=str(e))
+        raise Stop('s_failed' if isinstance(e, module.Fail) else 's_disk', '', str(e), text=said)
     ui.say()
     if action == 'check':
         ui.say('dry_run')
-    else:
-        ui.say('s_keep', folder=backup_home())
+        ui.say('s_keep', folder=screen.app.folder())
+    else:  # where the copy is, install-show5.py has just said
+        ui.say('s_private')
         if action == 'install':
             ui.say('s_home_assistant')
     ui.say('see_log', path=ctx.log.path)
@@ -540,6 +718,7 @@ def act(ctx, module, unit, action, saved):
 def run(ctx, unit):
     """The whole way of one Show. Returns the program's exit code."""
     ui, args = ctx.ui, ctx.args
+    ctx.show = True  # from here on a stop or Ctrl+C asks what holds for a Show
     ctx.log.hide(os.path.expanduser('~'), '~')  # the log may be shown to others
     if args.yes:
         raise Stop('u_needs_you', 'u_needs_you_todo')
@@ -553,22 +732,26 @@ def run(ctx, unit):
     if not os.path.isfile(INSTALLER):
         raise Stop('s_no_installer', 's_no_installer_todo')
     module = load()
-    saved = saved_folder(unit.serial)
-    state = state_of(saved)
-    if unfinished(state):
-        ctx.writing = True  # a stop from here on must not say that nothing was changed
+    app = reader(ctx, module, unit.serial)
+    left = app.pending()
     action = 'check' if args.dry_run else 'install'
-    if action == 'install' and state.get('writing'):
-        action = choose(ctx, state)
+    if action == 'install' and 'writing' in app.state():  # written to before, finished or not
+        action = choose(ctx, left, app)
         if action is None:
             ui.say('bye')
             return 0
     try:
-        return act(ctx, module, unit, action, saved)
+        return act(ctx, module, unit, action)
+    except (Stop, KeyboardInterrupt):
+        raise  # tools/reverbox.py says these, with what holds for this Show
     except BaseException:
-        if unfinished(state_of(saved)):
+        left = unfinished(ctx, unit.serial)
+        if left:
             ui.say()
-            ui.say('s_not_finished', folder=backup_home())
+            if held(left):
+                ui.put(held(left))
+            else:
+                ui.say('s_not_finished', folder=left[1]['folder'])
         raise
 
 
@@ -585,6 +768,8 @@ texts({
                   '1. Unplug the power adapter.\n'
                   '2. Hold the "volume up" button and plug the adapter in again.\n'
                   '3. Let go once TWRP appears on the screen.'),
+    's_if_twrp': ('Zeigt der Show noch TWRP, lass ihn so und steck nur das USB-Kabel neu. Nur falls nicht:',
+                  'If the Show still shows TWRP, leave it as it is and only replug the USB cable. Only if not:'),
     's_waiting': ('Ich warte auf den Show und merke selbst, wenn er da ist. Strg+C beendet.',
                   'Waiting for the Show; I notice by myself when it is there. Ctrl+C quits.'),
     's_still_waiting': ('ich warte noch ... Erscheint TWRP nie, ist der Show nicht entsperrt: %(guide)s',
@@ -665,15 +850,6 @@ texts({
                       'Das dauert einige Minuten; lass ihn angeschlossen.',
                       'First Reverbox is fetched and the backup of the Show is checked.\n'
                       'It takes some minutes; leave it connected.'),
-    's_warning':('ACHTUNG, bitte vor der Antwort lesen:\n'
-                  '- Alle Daten auf dem Show werden gelöscht, und Fire OS wird ersetzt.\n'
-                  '- Zieh Strom und USB-Kabel nicht ab, bis das Programm fertig ist.\n'
-                  '- Das Startlogo wird in den Bootloader geschrieben (außer oben steht, dass es ausgelassen wird).',
-                  'WARNING, please read before you answer:\n'
-                  '- All data on the Show is erased, and Fire OS is replaced.\n'
-                  '- Do not unplug the power or the USB cable until the program is done.\n'
-                  '- The boot logo is written into the bootloader (unless it says above that it is left alone).'),
-    's_confirm': ('Jetzt installieren?', 'Install now?'),
     's_saving': ('Sichere den Show: %(step)d von %(steps)d', 'Saving the Show: %(step)d of %(steps)d'),
     's_ready': ('%(name)s: alles Nötige gefunden.', '%(name)s: everything needed was found.'),
     's_lacking': ('%(name)s: Es fehlt etwas:', '%(name)s: something is missing:'),
@@ -692,8 +868,40 @@ texts({
     's_need_package': ('- das Installationspaket von Reverbox', "- Reverbox's install package"),
     's_missing': ('Der Show lässt sich so nicht einrichten. Am Gerät wurde nichts geändert.',
                   'The Show cannot be set up like this. Nothing was changed on the device.'),
-    's_warning_restore': ('ACHTUNG: Zieh Strom und USB-Kabel nicht ab, bis das Programm fertig ist.',
-                          'WARNING: do not unplug the power or the USB cable until the program is done.'),
+    's_no_device': ('Noch kein Show zu sehen. Die üblichen Ursachen:\n'
+                    '- Das USB-Kabel ist ein reines Ladekabel ohne Datenleitungen: Nimm ein Datenkabel.\n'
+                    '- Der Show ist im falschen Modus: Auf seinem Bildschirm muss TWRP zu sehen sein.',
+                    'No Show to be seen yet. The usual reasons:\n'
+                    '- The USB cable only charges and carries no data: take a data cable.\n'
+                    '- The Show is in the wrong mode: its screen has to show TWRP.'),
+    's_no_device_windows': (
+        '- Unter Windows fehlt der Treiber: Öffne den Geräte-Manager (Windows-Taste + X, dann „Geräte-Manager“).\n'
+        '  Steht dort ein Gerät mit gelbem Warnzeichen:\n'
+        '  1. Lade den „Google USB Driver“ herunter und entpacke ihn: %(url)s\n'
+        '  2. Rechtsklick auf das Gerät, dann „Treiber aktualisieren“, „Auf meinem Computer nach Treibern suchen“,\n'
+        '     „Aus einer Liste ... auswählen“, „Datenträger“ und die Datei „android_winusb.inf“ wählen.\n'
+        '  3. „Android ADB Interface“ wählen und bestätigen.',
+        '- Windows lacks the driver: open the Device Manager (Windows key + X, then "Device Manager").\n'
+        '  If a device there has a yellow warning sign:\n'
+        '  1. Download the "Google USB Driver" and unpack it: %(url)s\n'
+        '  2. Right-click the device, then "Update driver", "Browse my computer for drivers",\n'
+        '     "Let me pick from a list", "Have Disk", and choose the file "android_winusb.inf".\n'
+        '  3. Choose "Android ADB Interface" and confirm.'),
+    's_no_device_linux': (
+        '- Unter Linux darf dein Benutzer nicht auf das USB-Gerät zugreifen. Erlaube es einmalig in einem Terminal:\n'
+        'echo \'SUBSYSTEM=="usb", ATTR{idVendor}=="1949|0e8d|18d1|0bb4", MODE="0660", TAG+="uaccess"\' | '
+        'sudo tee /etc/udev/rules.d/51-reverbox.rules\n'
+        'sudo udevadm control --reload-rules\n'
+        '  Steck danach das USB-Kabel neu ein.',
+        '- On Linux your user may not access the USB device. Allow it once in a terminal:\n'
+        'echo \'SUBSYSTEM=="usb", ATTR{idVendor}=="1949|0e8d|18d1|0bb4", MODE="0660", TAG+="uaccess"\' | '
+        'sudo tee /etc/udev/rules.d/51-reverbox.rules\n'
+        'sudo udevadm control --reload-rules\n'
+        '  Then replug the USB cable.'),
+    's_keeps_waiting': ('Ich warte weiter und merke selbst, wenn er da ist.',
+                        'I go on waiting and notice by myself when it is there.'),
+    's_private': ('Gib den Ordner mit der Sicherung nicht weiter: Er enthält Daten deines Show.',
+                  'Keep the folder with the backup to yourself: it holds data of your Show.'),
     's_left': ('Die Einrichtung eines Echo Show wurde auf diesem Computer angefangen und nicht beendet.\n'
                'Die Sicherung liegt in %(folder)s.',
                'Setting up an Echo Show was started on this computer and not finished.\n'

@@ -56,7 +56,9 @@ The program sets the Reverbox boot logo only after amonet-checkers 2.0.1. Otherw
 
 | What the program says | What to do |
 | --- | --- |
-| Windows lacks the driver | Install the named driver as the program describes, then start the program again. |
+| No Show to be seen yet | Take a data cable, check that TWRP is on the screen, and follow the named steps for the driver or USB rights. The program goes on waiting. |
+| Keep the power plugged in, do not unplug it | Don't unplug the power adapter and don't restart the Show. Only replug the USB cable and start the program again: it repairs the bootloader first. |
+| Windows lacks the driver | Install the named driver as the program describes. |
 | Your user may not access the device (Linux) | Type the two lines it names in a terminal, then plug the cable in again. |
 | The Show did not answer | Check that the cable carries data and that TWRP is on the screen. |
 | The bootloader is locked | Unlock the Show first. |
