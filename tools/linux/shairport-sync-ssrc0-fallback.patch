@@ -9,20 +9,20 @@ where shairport-sync compares 23-bit ones, so the flush on a track change never 
 While a session has never sent a nonzero SSRC, this patch:
   - takes the packet format from the audioFormat SETUP announced (ssrc_from_audio_format),
   - compares sequence numbers and flush points in 16 bits (seq_diff),
-  - and adds ALAC 44.1 kHz/24-bit (ALAC_44100_S24_2, a made-up SSRC like ALAC_44100_S16_2), which
-    Music Assistant sends and Apple senders don't.
+  - and adds ALAC 44.1 kHz/24-bit (ALAC_44100_S24_2, under a made-up SSRC), which Music Assistant
+    sends and Apple senders don't.
 The first nonzero SSRC turns all of it off for the rest of the session (a TECHO5 change to the original),
 so an Apple sender that opens with an SSRC 0 filler block is handled exactly as without the patch.
 
 Written by iVolt1 (https://github.com/iVolt1) in https://github.com/HuskerMinion/techo5/issues/468.
 Upstream, https://github.com/mikebrady/shairport-sync/issues/2319, leaves it to the sender to fix, so
 TECHO5 carries it. Drop this patch once Music Assistant's sender sends real SSRCs and 23-bit sequence
-numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync 5.6.3.
+numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync 5.9.
 
 --- a/ap2_buffered_audio_processor.c
 +++ b/ap2_buffered_audio_processor.c
 @@ -99,6 +99,16 @@
-   debug(2, "Connection %d: rtp_buffered_audio_processor exit.", conn->connection_number);
+   debug_conn(2, conn, "rtp_buffered_audio_processor exit.");
  }
  
 +// Local patch: SSRC-0 senders (Music Assistant's cliairplay) put a standard 16-bit RTP
@@ -38,7 +38,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
  void *rtp_buffered_audio_processor(void *arg) {
    rtsp_conn_info *conn = (rtsp_conn_info *)arg;
  
-@@ -180,6 +190,8 @@
+@@ -181,6 +191,8 @@
    uint32_t payload_ssrc =
        SSRC_NONE; // this is the SSRC of the payload
    uint32_t previous_ssrc = SSRC_NONE;
@@ -47,7 +47,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
  
    uint32_t seq_no =
        0; // audio packet number. Initialised to avoid a "possibly uninitialised" warning.
-@@ -288,7 +300,31 @@
+@@ -296,7 +308,31 @@
              if (payload_ssrc != SSRC_NONE) // ignore intervening SSRC blocks
                previous_ssrc = payload_ssrc;
              payload_ssrc = nctohl(&packet[8]);
@@ -79,26 +79,26 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
              if ((payload_ssrc != previous_ssrc) && (payload_ssrc != SSRC_NONE)) {
  #ifdef CONFIG_METADATA
                pthread_mutex_lock_and_cleanup_push(&conn->flush_mutex);
-@@ -407,7 +443,7 @@
+@@ -423,7 +459,7 @@
            }
            
            if (conn->ap2_immediate_flush_until_sequence_number != 0) {
 -            if (a_minus_b_mod23(seq_no, conn->ap2_immediate_flush_until_sequence_number) > 0) {
 +            if (seq_diff(seq_no, conn->ap2_immediate_flush_until_sequence_number, ssrc0_sender) > 0) {
                if (payload_ssrc == SSRC_NONE) {
-                 debug(3,
-                       "immediate flush endpoint followed by a SSRC_NONE packet. Seq_no is %u, "
-@@ -423,7 +459,7 @@
+                 debug_conn(3, conn,
+                            "immediate flush endpoint followed by a SSRC_NONE packet. Seq_no is %u, "
+@@ -439,7 +475,7 @@
                flush_finished = 1;
              }
    
 -            if (a_minus_b_mod23(seq_no, conn->ap2_immediate_flush_until_sequence_number) >= 0) {
 +            if (seq_diff(seq_no, conn->ap2_immediate_flush_until_sequence_number, ssrc0_sender) >= 0) {
-               debug(3,
-                     "immediate flush completed at seq_no: %u, "
-                     "conn->ap2_immediate_flush_until_sequence_number: %u.",
-@@ -510,7 +546,7 @@
-                   conn->ap2_deferred_flush_requests[f].flushUntilSeq, timestamp);
+               debug_conn(3, conn,
+                          "immediate flush completed at seq_no: %u, "
+                          "conn->ap2_immediate_flush_until_sequence_number: %u.",
+@@ -526,7 +562,7 @@
+                        conn->ap2_deferred_flush_requests[f].flushUntilSeq, timestamp);
              conn->ap2_deferred_flush_requests[f].active = 0;
              conn->ap2_deferred_flush_requests[f].inUse = 0;
 -          } else if (a_minus_b_mod23(seq_no, conn->ap2_deferred_flush_requests[f].flushUntilSeq) >
@@ -108,7 +108,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
              // flushUntilSeq
 --- a/player.c
 +++ b/player.c
-@@ -438,6 +438,7 @@
+@@ -439,6 +439,7 @@
    int response = 0;
    switch (ssrc) {
    case ALAC_44100_S16_2:
@@ -116,7 +116,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
    case ALAC_48000_S24_2:
    case AAC_44100_F24_2:
    case AAC_48000_F24_2:
-@@ -451,6 +452,22 @@
+@@ -452,6 +453,22 @@
    return response;
  }
  
@@ -139,7 +139,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
  int ssrc_is_aac(ssrc_t ssrc) {
    int response = 0;
    switch (ssrc) {
-@@ -473,6 +490,9 @@
+@@ -474,6 +491,9 @@
    case ALAC_44100_S16_2:
      response = "ALAC/44100/S16_LE/2";
      break;
@@ -149,7 +149,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
    case ALAC_48000_S24_2:
      response = "ALAC/48000/S24_LE/2";
      break;
-@@ -503,6 +523,7 @@
+@@ -504,6 +524,7 @@
    uint32_t response = 0;
    switch (ssrc) {
    case ALAC_44100_S16_2:
@@ -157,7 +157,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
    case AAC_44100_F24_2:
      response = 44100;
      break;
-@@ -522,6 +543,7 @@
+@@ -523,6 +544,7 @@
    size_t response = 0;
    switch (ssrc) {
    case ALAC_44100_S16_2:
@@ -165,7 +165,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
    case ALAC_48000_S24_2:
      response = 352;
      break;
-@@ -570,6 +592,11 @@
+@@ -571,6 +593,11 @@
      conn->frames_per_packet = 352;
      suggested_output_format = SPS_FORMAT_S24;
      break;
@@ -177,7 +177,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
    case AAC_44100_F24_2:
      conn->input_rate = 44100;
      break;
-@@ -649,6 +676,7 @@
+@@ -650,6 +677,7 @@
  
      switch (ssrc) {
      case ALAC_44100_S16_2:
@@ -185,7 +185,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
      case ALAC_48000_S24_2: {
        // seems as if the codec_context is correctly set up for ALAC but not for AAC-LC
        input_format = conn->codec_context->sample_fmt;
-@@ -761,7 +789,7 @@
+@@ -762,7 +790,7 @@
        // this is important when it comes to deciding on dither
        // AFAIK 24-bit ALAC comes out in 32-bit format but is actually 24 bit
        // so don't dither if it is truncated from 32 to 24 bit
@@ -194,7 +194,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
          conn->input_effective_bit_depth = 24;
        else
          conn->input_effective_bit_depth = 32;
-@@ -1092,6 +1120,7 @@
+@@ -1100,6 +1128,7 @@
        int uncompressed_pcm = (conn->stream.type == ast_uncompressed);
        switch (ssrc) {
        case ALAC_44100_S16_2:
@@ -202,7 +202,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
        case ALAC_48000_S24_2:
          // a classic stream announced as L16 (e.g. from pyatv/Home Assistant) carries
          // big-endian 16-bit PCM in the same 352-frame packets rather than ALAC
-@@ -1131,7 +1160,8 @@
+@@ -1139,7 +1168,8 @@
            conn->codec_context->channel_layout = AV_CH_LAYOUT_STEREO;
  #endif
            conn->codec_context->sample_rate = 44100;
@@ -212,7 +212,7 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
            alac_ffmpeg_magic_cookie *extradata =
                malloc(sizeof(alac_ffmpeg_magic_cookie)); // might not use it
            if (extradata == NULL)
-@@ -1145,6 +1175,9 @@
+@@ -1153,6 +1183,9 @@
            if (ssrc == ALAC_48000_S24_2) {
              extradata->alac_config.bitDepth = 24; // Seems to be S24
              extradata->alac_config.sampleRate = htonl(48000);
@@ -222,17 +222,17 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
            } else {
              extradata->alac_config.bitDepth = 16; // Seems to be S16
              extradata->alac_config.sampleRate = htonl(44100);
-@@ -1174,7 +1207,8 @@
+@@ -1181,7 +1214,8 @@
+ 
        conn->input_rate = get_ssrc_rate(ssrc);
-       debug(2, "Connection %d: set conn->input_rate: %u.", conn->connection_number,
-             conn->input_rate);
+       debug_conn(2, conn, "set conn->input_rate: %u.", conn->input_rate);
 -      if ((ssrc == ALAC_48000_S24_2) || (ssrc == ALAC_44100_S16_2)) {
 +      if ((ssrc == ALAC_48000_S24_2) || (ssrc == ALAC_44100_S16_2) ||
 +          (ssrc == ALAC_44100_S24_2)) {
          conn->frames_per_packet = 352;
        } else {
          conn->frames_per_packet = 1024;
-@@ -1512,7 +1546,7 @@
+@@ -1523,7 +1557,7 @@
    uint64_t bitrate_generation = 0;
    int measure_bitrate = config.metadata_enabled && conn->stream.type != ast_uncompressed &&
                          (ssrc_is_aac(ssrc) || ssrc == ALAC_44100_S16_2 ||
@@ -245,13 +245,13 @@ numbers. Applied after shairport-sync-stdout-delay.patch, against shairport-sync
 +++ b/player.h
 @@ -153,6 +153,7 @@
    SSRC_NONE = 0,
-   ALAC_44100_S16_2 = 0x0000FACE, // this is made up
+   ALAC_44100_S16_2 = 0x12000000,
    ALAC_48000_S24_2 = 0x15000000,
 +  ALAC_44100_S24_2 = 0x0000FAC4, // made up: buffered ALAC 44.1k/24 from SSRC-0 senders
    AAC_44100_F24_2 = 0x16000000,
    AAC_48000_F24_2 = 0x17000000,
    AAC_48000_F24_5P1 = 0x27000000,
-@@ -672,6 +673,7 @@
+@@ -697,6 +698,7 @@
  const char *get_category_string(airplay_stream_c cat);
  
  int ssrc_is_recognised(ssrc_t ssrc);

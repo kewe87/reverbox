@@ -35,9 +35,9 @@ while [ $# -gt 0 ]; do
 	*) echo "unknown argument: $1" >&2; exit 1;;
 	esac
 done
-ALPINE=3.24.2
+ALPINE=3.24.4
 MINI=alpine-minirootfs-$ALPINE-x86_64.tar.gz
-MINI_SHA256=c5ca053cfe1d85c5b96dff8b9bc57045f7f184a30ffb6b65776409ca90388677
+MINI_SHA256=cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012
 REPO=https://dl-cdn.alpinelinux.org/alpine/v${ALPINE%.*}
 SDK=${CROSS_SDK:-$HOME/alpine-x86_64-ffmpeg64}
 APK=$HOME/apk/apk.static

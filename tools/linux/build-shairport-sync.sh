@@ -29,7 +29,7 @@
 # nqptp and shairport-sync talk through shared memory whose layout each names by a version (smi11 here),
 # so the two are only ever moved on together.
 #
-# Three changes are made to shairport-sync, all beside this script and applied in this order:
+# Two changes are made to shairport-sync, both beside this script and applied in this order:
 #
 # shairport-sync-stdout-delay.patch gives its stdout backend a delay(), which it has none of. The daemon says in
 # a file (SPS_STDOUT_DELAY_FILE) how much of what it read is still to be heard; with that and what waits unread
@@ -40,12 +40,8 @@
 # stream, whose sender sends SSRC 0 on every packet and 16-bit sequence numbers: while a session has sent no
 # real SSRC, the format comes from SETUP's audioFormat and flushes are compared in 16 bits. The first real SSRC
 # turns that off, so Apple senders are handled as before. It goes once Music Assistant releases older than
-# its fixed sender (airplay-cli 0.5.11) have had time to go.
-#
-# shairport-sync-ma-format.patch is upstream's fix for that fixed sender, backported from the development
-# branch (commit deb83848, upstream issue 2319; TECHO5 issue #664): it sends ALAC 44.1 kHz/16-bit, its
-# default, as SSRC 0x12000000, which 5.6.3 drops as unknown, so it played as silence. It goes when 5.6.4
-# is tagged and this script moves to it.
+# its fixed sender (airplay-cli 0.5.11) have had time to go. (The format that fixed sender names, SSRC
+# 0x12000000, is known to shairport-sync itself since 5.7.)
 #
 # One change is made to nqptp: nqptp-run-as-user.patch, beside this script, adds -u <user>. nqptp needs
 # root only to bind PTP's ports (319 and 320); with -u it then becomes that user, with its groups, before it
@@ -65,12 +61,12 @@ ROOT=${TECHO5_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}
 APK=${APK:-$HOME/apk/apk.static}
 J=${J:-$(nproc)}
 OUT=$ROOT/bin
-SPS_VERSION=5.6.3
-SPS_SHA256=670f9cefdb9c2d70f7df71890e63ab0a31d08a815dd0734245d935bfd01e766e
+SPS_VERSION=5.9
+SPS_SHA256=4f64fa88742f980be8fb376938f8a5d5eab535bfb042da3184074d5ec7d0909e
 NQPTP_VERSION=1.2.9
 NQPTP_SHA256=6aa1d73b8ee760bf19378c319db0d0537a867ff961764b150e19f87d96a02210
-FF_VERSION=8.1.2
-FF_SHA256=464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c
+FF_VERSION=8.1.4
+FF_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
 # What shairport-sync is linked against, from Alpine.
 DEV_PACKAGES="musl-dev libplist-dev libsodium-dev libgcrypt-dev util-linux-dev libconfig-dev popt-dev openssl-dev avahi-dev soxr-dev"
 ALPINE=armv7
@@ -168,7 +164,7 @@ unpack nqptp-$NQPTP_VERSION.tar.gz nqptp
 
 echo "== shairport-sync $SPS_VERSION with AirPlay 2"
 unpack shairport-sync-$SPS_VERSION.tar.gz shairport-sync
-for p in shairport-sync-stdout-delay shairport-sync-ssrc0-fallback shairport-sync-ma-format; do
+for p in shairport-sync-stdout-delay shairport-sync-ssrc0-fallback; do
 	(cd "$WORK/shairport-sync" && patch -p1 --forward --no-backup-if-mismatch < "$ROOT/tools/linux/$p.patch")
 done
 # The small FFmpeg is found before anything in the Alpine root, which has none.
