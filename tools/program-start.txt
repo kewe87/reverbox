@@ -1,4 +1,4 @@
-Reverbox - set up and update an Echo (2nd generation)
+Reverbox - set up and update an Echo (2nd generation) or an Echo Show 5 (1st generation)
 
 1. Unpack the whole ZIP first. Do not start the program from inside the ZIP.
 2. Windows: double-click Reverbox.cmd. If Windows asks whether to run it, confirm.
@@ -8,14 +8,21 @@ Reverbox - set up and update an Echo (2nd generation)
 The computer needs an internet connection. On Windows, nothing has to be installed first. macOS and Linux need
 Python 3.8 or newer.
 
+Echo Show 5 (1st generation): the Show must be unlocked first and have TWRP, its recovery system. Unlocking is a
+step of its own before this program. Connect the Show with a USB data cable and start the program; it tells you what
+to do next. All data on the Show is erased, and the program asks before that. It saves the Show in the folder
+"Reverbox-Backup" in your user folder. Keep that folder: it cannot be replaced. Keep it private.
+
 Keep this folder. The program saves your Echo's backup and keys in "backups" here. Keep that folder private.
 
-Not tested yet on a real Echo: setting up a new Echo over the USB cable with this program.
+Not tested yet on a real device: setting up a new Echo over the USB cable, and setting up an Echo Show 5
+(1st generation).
 
 Guide: https://github.com/kewe87/reverbox/wiki/Installation
+Echo Show: https://github.com/kewe87/reverbox/blob/main/docs/install-show.md
 
 
-Reverbox - Echo (2. Generation) einrichten und aktualisieren
+Reverbox - Echo (2. Generation) oder Echo Show 5 (1. Generation) einrichten und aktualisieren
 
 1. Entpacke zuerst die ganze ZIP-Datei. Starte das Programm nicht aus der ZIP-Datei heraus.
 2. Windows: Doppelklicke auf Reverbox.cmd. Wenn Windows nachfragt, bestätige den Start.
@@ -25,12 +32,20 @@ Reverbox - Echo (2. Generation) einrichten und aktualisieren
 Der Computer braucht eine Internetverbindung. Unter Windows musst du vorher nichts installieren. macOS und Linux
 brauchen Python 3.8 oder neuer.
 
+Echo Show 5 (1. Generation): Der Show muss vorher entsperrt sein und TWRP haben, sein Wiederherstellungssystem. Das
+Entsperren ist ein eigener Schritt vor diesem Programm. Verbinde den Show mit einem USB-Datenkabel und starte das
+Programm; es sagt dir, was als Nächstes zu tun ist. Alle Daten auf dem Show werden gelöscht, davor fragt das
+Programm. Es sichert den Show im Ordner "Reverbox-Backup" in deinem Benutzerordner. Behalte diesen Ordner: Er lässt
+sich nicht ersetzen. Gib ihn nicht weiter.
+
 Bewahre diesen Ordner auf. Das Programm speichert darin unter "backups" die Sicherung und die Schlüssel deines Echos.
 Gib diesen Ordner nicht weiter.
 
-Noch nicht an einem echten Echo getestet: einen neuen Echo mit diesem Programm per USB-Kabel einrichten.
+Noch nicht an einem echten Gerät getestet: einen neuen Echo per USB-Kabel einrichten und einen Echo Show 5
+(1. Generation) einrichten.
 
 Anleitung: https://github.com/kewe87/reverbox/wiki/Installation-Deutsch
+Echo Show: https://github.com/kewe87/reverbox/blob/main/docs/install-show.de.md
 
 LICENSE and NOTICE in this folder name the authors and the license.
 LICENSE und NOTICE in diesem Ordner nennen Urheber und Lizenz.

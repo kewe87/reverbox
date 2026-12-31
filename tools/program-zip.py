@@ -24,7 +24,7 @@ FILES = (
     'LICENSE', 'NOTICE', 'Reverbox.cmd', 'reverbox.sh',
     'tools/backup.py', 'tools/build-rescue.py', 'tools/image.py', 'tools/install-rescue.py', 'tools/install.py',
     'tools/reverbox.py', 'tools/reverbox_net.py', 'tools/reverbox_rescue.py', 'tools/reverbox_switch.py',
-    'tools/reverbox_ui.py',
+    'tools/reverbox_show.py', 'tools/reverbox_ui.py',
     'tools/reverbox_update.py', 'tools/reverbox_usb.py', 'tools/reverbox_wifi.py', 'tools/reverboxlib.py',
     'tools/set-wifi.py', 'tools/update-boot.py',
     'tools/linux/netfetch.py',
@@ -38,9 +38,13 @@ FILES = (
     'show/tools/linux/athena/uboot/pack-uboot.py',
     'show/tools/linux/mt8163/kernel/check-boot.py', 'show/tools/linux/mt8163/kernel/check-hardening.py',
     'show/tools/linux/mt8163/kernel/extract_fpga.py',
+    'show/tools/linux/mt8163/kernel/hardening-baseline-checkers-llvm.json',
     'show/tools/linux/mt8163/kernel/hardening-baseline-cronos-llvm.json',
     'show/tools/linux/mt8163/kernel/install-fpga-fw.sh', 'show/tools/linux/mt8163/kernel/pack.py',
 )
+# Taken once the commit has it: it arrives with the Show tree (tools/import-show.py). Without it the program says it
+# cannot set up the Show 5 1st gen yet.
+LATER = ('show/tools/install-show5.py',)
 FOLDERS = ('tools/linux/rootfs', 'show/tools/boot-logo')  # with everything in them
 START = ('tools/program-start.txt', 'START-HERE.txt')  # in the repository, in the ZIP
 
@@ -52,6 +56,9 @@ def git(root, *args):
 def entries(root=ROOT):
     """{name in the ZIP: its bytes}."""
     paths = list(FILES)
+    for path in LATER:
+        if git(root, 'ls-tree', '--name-only', 'HEAD', '--', path):
+            paths.append(path)
     for folder in FOLDERS:
         listed = git(root, 'ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', folder).decode('utf-8')
         paths += [p for p in listed.split('\0') if p]

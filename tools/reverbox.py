@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The one program for Reverbox on an Echo 2nd gen: find the Echo, say what is on it, and do what is asked from a
-menu. Started by double click with Reverbox.cmd (Windows) or with reverbox.sh (macOS, Linux), or directly:
+menu. An Echo Show on the USB cable is handled by reverbox_show.py. Started by double click with Reverbox.cmd
+(Windows) or with reverbox.sh (macOS, Linux), or directly:
 
     python3 tools/reverbox.py
     python3 tools/reverbox.py --update --yes --address <address>
@@ -33,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reverbox_net as net  # noqa: E402
 import reverbox_rescue as rescue  # noqa: E402
+import reverbox_show as shows  # noqa: E402
 import reverbox_switch as switch  # noqa: E402
 import reverbox_update as update  # noqa: E402
 import reverbox_usb as usb  # noqa: E402
@@ -159,6 +161,12 @@ def find(ctx):
         if not net.reachable(args.address) and rescue.rescue_page(args.address):
             return rescue.Found('ap' if args.address == rescue.ap_address() else 'home', args.address)
         return net.Device('', '', args.address, net.API_PORT, '', 'radar')
+    if not (wifi_only(args) or args.linux_61):
+        show = shows.on_the_cable(ctx)
+        if show:
+            return show
+        if shows.left_unfinished(ctx):
+            return shows.Show()
     while True:
         ui.say('looking')
         running, rescued, plugged = look(ctx)
@@ -185,11 +193,14 @@ def find(ctx):
             return rescue.Found('hand')
         if choice == '4':
             return usb.Plugged(None, 'new')
+        if choice == '5':
+            return shows.Show()
 
 
 def nothing_menu(ctx):
     return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}),
-            ('4', 'm_setup_again' if usb.backups_for(ctx) else 'm_setup', {}), ('0', 'm_quit', {})]
+            ('4', 'm_setup_again' if usb.backups_for(ctx) else 'm_setup', {}), ('5', 'm_show', {}),
+            ('0', 'm_quit', {})]
 
 
 def pick(ctx, devices):
@@ -409,6 +420,8 @@ def run(ctx):
     if device is None:
         ui.say('bye')
         return 0
+    if isinstance(device, shows.Show):
+        return shows.run(ctx, device)
     if isinstance(device, usb.Plugged):
         if wifi_only(ctx.args):
             raise Stop('needs_running', 'needs_running_todo')

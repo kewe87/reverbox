@@ -1,0 +1,598 @@
+"""An Echo Show on the USB cable, for tools/reverbox.py: recognises it, leads it into TWRP, and hands an unlocked Echo
+Show 5 1st gen (checkers) to show/tools/install-show5.py, which saves it, checks it and writes. Nothing here writes to
+a Show. Other Show models are named and left alone.
+
+A folder "packages" beside Reverbox.cmd or reverbox.sh that holds a release signed with the project's key is used in
+place of the release on GitHub.
+"""
+import contextlib
+import glob
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import reverbox_update as update
+import reverbox_usb as usb
+import reverboxlib
+from reverbox_ui import Stop, texts
+from reverboxlib import IS_WINDOWS, Fail
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INSTALLER = os.path.join(os.path.dirname(HERE), 'show', 'tools', 'install-show5.py')
+LOCAL = 'packages'  # the folder beside the starter with a release of one's own
+BACKUP = 'Reverbox-Backup'  # in the user's own folder
+GUIDE = ('https://github.com/kewe87/reverbox/blob/main/docs/install-show.de.md',
+         'https://github.com/kewe87/reverbox/blob/main/docs/install-show.md')
+DRIVER_PAGE = 'https://developer.android.com/studio/run/win-usb'
+# The Shows by their codename, which TWRP, Android and fastboot call them by: (German, English).
+NAMES = {
+    'checkers': ('Echo Show 5 (1. Generation)', 'Echo Show 5 (1st gen)'),
+    'cronos': ('Echo Show 5 (2. Generation)', 'Echo Show 5 (2nd gen)'),
+    'crown': ('Echo Show 8 (1. Generation)', 'Echo Show 8 (1st gen)'),
+    'athena': ('Echo Show 8 (2. Generation)', 'Echo Show 8 (2nd gen)'),
+}
+INSTALLS = 'checkers'  # the one this program sets up
+BY_HAND = ('cronos', 'athena')  # those the guide installs with their own tools
+WAIT, EVERY, HINT_EVERY = 20 * 60, 3, 60
+SYSFS, DEVFS = '/sys/bus/usb/devices', '/dev/bus/usb'
+# Every USB device Windows has now with the interface of adb (protocol 1) or fastboot (3): "usb <protocol> <problem
+# code of its driver> <vendor>". No double quotes: it is handed to powershell.exe as one argument.
+WINDOWS_USB = (
+    "Get-CimInstance Win32_PnPEntity -Filter 'PNPDeviceID LIKE ''USB%''' | ForEach-Object { "
+    "if (($_.CompatibleID -join ' ') -match 'Class_ff&SubClass_42&Prot_0([13])') { $p = $matches[1]; $v = ''; "
+    "if ($_.PNPDeviceID -match 'VID_([0-9A-F]{4})') { $v = $matches[1] }; "
+    "'usb {0} {1} {2}' -f $p, $_.ConfigManagerErrorCode, $v } }"
+)
+KINDS = {'1': 'adb', '3': 'fastboot'}
+
+
+class Show:
+    """One Show on the cable. kind: 'maintenance' (TWRP), 'android' or 'fastboot'; board: its codename. Without a
+    serial number it is the one the user says is there, still to be found."""
+
+    def __init__(self, serial=None, kind=None, board=None):
+        self.serial, self.kind, self.board = serial, kind, board
+
+
+def name_of(ctx, board):
+    return NAMES[board][0 if ctx.ui.language == 'de' else 1]
+
+
+def guide(ctx):
+    return GUIDE[0 if ctx.ui.language == 'de' else 1]
+
+
+# ------------------------------------------------------------------------------------------ what is on the cable
+
+def windows_usb():
+    r = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_USB],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60,
+                       **update.own_group())
+    out = []
+    for line in r.stdout.decode('utf-8', 'replace').splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0] == 'usb' and words[1] in KINDS:
+            out.append((KINDS[words[1]], words[2] == '0', True, words[3].lower() if len(words) > 3 else ''))
+    return out
+
+
+def linux_usb(sysfs, devfs):
+    def read(*path):
+        try:
+            with open(os.path.join(*path)) as f:
+                return f.read().strip()
+        except OSError:
+            return ''
+    out = []
+    for interface in sorted(glob.glob(os.path.join(glob.escape(sysfs), '*'))):
+        if (read(interface, 'bInterfaceClass'), read(interface, 'bInterfaceSubClass')) != ('ff', '42'):
+            continue
+        kind = KINDS.get(read(interface, 'bInterfaceProtocol').lstrip('0'))
+        device = os.path.join(sysfs, os.path.basename(interface).split(':')[0])
+        bus, number = read(device, 'busnum'), read(device, 'devnum')
+        if not kind or not bus.isdigit() or not number.isdigit():
+            continue
+        node = os.path.join(devfs, '%03d' % int(bus), '%03d' % int(number))
+        out.append((kind, True, os.access(node, os.R_OK | os.W_OK), read(device, 'idVendor')))
+    return out
+
+
+def usb_interfaces(ctx):
+    """The adb and fastboot interfaces this computer sees by itself, without either program: (kind, driver there,
+    access allowed, vendor id). Nothing where it cannot be asked, and in a rehearsal with a stand-in for adb."""
+    if os.environ.get('REVERBOX_ADB') is not None:
+        return []
+    try:
+        if IS_WINDOWS:
+            return windows_usb()
+        if sys.platform.startswith('linux'):
+            return linux_usb(SYSFS, DEVFS)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        ctx.log.write('usb: %s' % e)
+    return []
+
+
+def check_usb(ctx):
+    """What the computer sees on the cable. Stops where adb and fastboot could not reach it."""
+    present = usb_interfaces(ctx)
+    for kind, driver, access, vendor in present:
+        if not driver:
+            raise Stop('s_driver', 's_driver_todo', '%s, vendor %s: no driver' % (kind, vendor), url=DRIVER_PAGE,
+                       interface='Android Bootloader Interface' if kind == 'fastboot' else 'Android ADB Interface')
+        if not access:
+            raise Stop('s_rights', 's_rights_todo', '%s, vendor %s: no access' % (kind, vendor),
+                       vendor=vendor if re.fullmatch(r'[0-9a-f]{4}', vendor) else '18d1')
+    return present
+
+
+def board_of(text):
+    return next((word for word in text.lower().split() if word in NAMES), None)
+
+
+def one_show(ctx, cable, found=None):
+    """The Show among what adb and fastboot see, or None. Stops when something else is plugged in beside it."""
+    if found is None:
+        found = cable.scan()
+    if ctx.args.serial:
+        found = [f for f in found if f.serial.upper() == ctx.args.serial.upper()]
+    shows = []
+    for device in found:
+        if device.kind == 'fastboot':
+            board = board_of(cable.product(device.serial))
+        else:
+            board = board_of(device.what)
+        if board:
+            shows.append(Show(device.serial, device.kind, board))
+    if shows and len(found) > 1:
+        raise Stop('s_several', 's_several_todo')
+    return shows[0] if shows else None
+
+
+def on_the_cable(ctx):
+    """A Show on the cable as the program starts, or None. adb and fastboot are fetched only when the computer sees
+    something on the cable that needs them."""
+    try:
+        if ctx.cable is None:
+            ctx.cable = usb.Cable(ctx)
+        if check_usb(ctx):
+            ctx.cable.fetch(both=True)
+        found = ctx.cable.scan()
+        unit = one_show(ctx, ctx.cable, found)
+        if not unit:
+            ctx.cable.seen = found  # the search for Echos goes on with this look, not a second one
+        return unit
+    except Stop:
+        raise
+    except Exception as e:  # what looks at the cable never ends the search on the network
+        ctx.log.write('looking for a Show: %r' % (e,))
+        return None
+
+
+# ------------------------------------------------------------------------------------------ what a run left behind
+
+def backup_home():
+    """Where the Shows' copies are kept: in the user's own folder, not in the unpacked program that may be thrown
+    away. A copy cannot be taken a second time once the Show has been written to."""
+    return os.path.join(os.path.expanduser('~'), BACKUP)
+
+
+def saved_folder(serial):
+    return os.path.join(backup_home(), 'backups', re.sub(r'[^A-Za-z0-9_-]', '_', serial))
+
+
+def state_of(folder):
+    """install-show5.py's note about a unit: 'writing' once it has written to it, 'installed' once it got through."""
+    try:
+        with open(os.path.join(folder, 'state.json'), encoding='utf-8') as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def unfinished(state):
+    return bool(state.get('writing')) and not state.get('installed')
+
+
+def left_unfinished(ctx):
+    """With no Show to be seen: whether to go on with one a run left half done. Asked, so that somebody who came for
+    an Echo can."""
+    if ctx.args.yes or not any(unfinished(state_of(os.path.dirname(path))) for path in
+                               glob.glob(os.path.join(glob.escape(backup_home()), 'backups', '*', 'state.json'))):
+        return False
+    ctx.ui.say()
+    ctx.ui.say('s_left', folder=backup_home())
+    return ctx.ui.yes('s_left_ask', default=True)
+
+
+def locked(cable, serial):
+    """Whether fastboot says the bootloader is locked."""
+    try:
+        r = subprocess.run(reverboxlib.tool(cable.fastboot) + ['-s', serial, 'getvar', 'unlock_status'],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+                           **update.own_group())
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    said = re.search(r'unlock_status:[ \t]*(\S+)', r.stdout.decode('utf-8', 'replace'))
+    return bool(said) and said.group(1).lower() in ('false', 'no', 'locked')
+
+
+def check_lock(ctx, cable, unit):
+    if unit.kind == 'fastboot' and locked(cable, unit.serial):
+        raise Stop('s_locked', 's_locked_todo', guide=guide(ctx))
+
+
+def wait(ctx, cable, kinds):
+    """Waits until a Show of one of these kinds is on the cable."""
+    ui = ctx.ui
+    ui.say('s_waiting')
+    started = hinted = time.time()
+    while time.time() - started < WAIT:
+        if check_usb(ctx):
+            cable.fetch(both=True)
+        unit = one_show(ctx, cable)
+        if unit:
+            if unit.kind in kinds:
+                return unit
+            check_lock(ctx, cable, unit)
+        if time.time() - hinted >= HINT_EVERY:
+            hinted = time.time()
+            ui.say('s_still_waiting', guide=guide(ctx))
+        time.sleep(EVERY)
+    raise Stop('s_not_seen', 's_not_seen_todo', guide=guide(ctx))
+
+
+def to_twrp(ctx, cable, unit):
+    """The Show 5 1st gen in TWRP, from wherever it is. Any other model ends here, with nothing written."""
+    ui = ctx.ui
+    if not unit.serial:
+        ui.say()
+        ui.say('s_to_twrp')
+        unit = wait(ctx, cable, ('maintenance', 'android', 'fastboot'))
+    while True:
+        if unit.board != INSTALLS:
+            raise Stop('s_other' if unit.board in BY_HAND else 's_none', 's_other_todo' if unit.board in BY_HAND
+                       else 's_none_todo', name=name_of(ctx, unit.board), guide=guide(ctx))
+        if unit.kind == 'maintenance':
+            return unit
+        check_lock(ctx, cable, unit)
+        ui.say()
+        ui.say('s_not_twrp', name=name_of(ctx, unit.board))
+        ui.say('s_to_twrp')
+        unit = wait(ctx, cable, ('maintenance',))
+
+
+# ------------------------------------------------------------------------------------------ the install
+
+def local_release(ctx):
+    """The folder with a release beside the starter, its list signed with the project's key, or None without one."""
+    folder = os.path.join(ctx.starter, LOCAL)
+    if not os.path.isdir(folder):
+        return None
+    try:
+        with open(os.path.join(folder, 'manifest.json'), 'rb') as f:
+            raw = f.read()
+        with open(os.path.join(folder, 'manifest.json.sig'), 'rb') as f:
+            signature = f.read()
+    except OSError as e:
+        raise Stop('s_local_incomplete', 's_local_todo', str(e), folder=folder)
+    try:
+        reverboxlib.verify_manifest(raw, signature, update.REPO)
+    except Fail as e:
+        raise Stop('s_local_foreign', 's_local_todo', str(e), folder=folder)
+    ctx.ui.say('s_local', folder=folder)
+    return folder
+
+
+def load():
+    name = 't5_install_show5'
+    spec = importlib.util.spec_from_file_location(name, INSTALLER)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class Screen:
+    """What install-show5.py says and asks, on the program's screen and in its log. It also adds the one warning
+    before the first yes, and from the first step after it guards the writing against Ctrl+C."""
+
+    def __init__(self, ctx, action, saved):
+        self.ctx, self.action, self.saved = ctx, action, saved
+        self.lang = 'de' if ctx.ui.language == 'de' else 'en'
+        self.out = sys.stdout  # the window, while what the tools print goes to the log
+        self.app = self.guard = None
+        self.warned = self.consented = self.declined = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.guard:
+            self.guard.__exit__()
+
+    def window(self):
+        return contextlib.redirect_stdout(self.out)
+
+    def given_up(self):
+        """Nothing can be typed any more."""
+        return Stop('s_cancelled_unfinished' if unfinished(state_of(self.saved)) else 'cancelled_clean')
+
+    def writing(self):
+        if self.guard:
+            return
+        self.ctx.writing = True
+        self.guard = update.Writing(self.ctx.ui)
+        self.guard.__enter__()
+        adb = getattr(self.app, 'adb', None)
+        if adb is not None:  # out of reach of a Ctrl+C in this window
+            adb.stdin, adb.spawn = subprocess.DEVNULL, update.own_group()
+
+    def say(self, text):
+        with self.window():
+            self.ctx.ui.put(text)
+
+    def progress(self, step, steps, text):
+        if self.consented:
+            self.writing()
+        self.say('[%d/%d] %s' % (step, steps, text))
+
+    def confirm(self, question):
+        ui = self.ctx.ui
+        with self.window():
+            if not self.warned:
+                self.warned = True
+                ui.say()
+                ui.say('s_warning' if self.action == 'install' else 's_warning_restore')
+                ui.say()
+            answer = ui.read('%s %s ' % (question, ui.t('yn_no')))
+        yes = answer is not None and answer.lower() in ('j', 'ja', 'y', 'yes')
+        self.ctx.log.write('asked: %s -> %s' % (question, 'yes' if yes else 'no'))
+        self.consented, self.declined = yes, not yes
+        if yes and self.action == 'restore':  # nothing more is asked; the writing begins
+            self.writing()
+        return yes
+
+    def ask(self, question, default=''):
+        with self.window():
+            answer = self.ctx.ui.read('%s%s: ' % (question, ' [%s]' % default if default else ''))
+        if answer is None:
+            raise self.given_up()
+        if answer and answer != default:
+            self.ctx.log.hide(answer, '<name>')
+        return answer or default
+
+    def secret(self, question):
+        with self.window():
+            word = self.ctx.ui.secret('%s: ' % question)
+        if word is None:
+            raise self.given_up()
+        self.ctx.log.hide(word, '<password>')
+        return word
+
+
+def choose(ctx, state):
+    """What is to be done with a Show that was written to before: 'install', 'restore' or None."""
+    ui = ctx.ui
+    ui.say()
+    if unfinished(state):
+        ui.say('s_unfinished')
+        first, default = 's_m_go_on', '1'
+    else:
+        first, default = 's_m_again', '0'
+    choice = ui.menu([('1', first, {}), ('2', 's_m_restore', {}), ('0', 'm_quit', {})], default=default)
+    return {'1': 'install', '2': 'restore'}.get(choice)
+
+
+def act(ctx, module, unit, action, saved):
+    """install-show5.py's install, restore or check of one Show. Returns the program's exit code."""
+    ui, cable = ctx.ui, ctx.cable
+    packages = local_release(ctx) if action != 'restore' else None
+    ui.say()
+    if action != 'restore':
+        ui.say('s_first_again' if unfinished(state_of(saved)) else 's_first')
+    screen = Screen(ctx, action, saved)
+    try:
+        screen.app = module.Show5(screen, work=backup_home(), adb=cable.adb, fastboot=cable.fastboot,
+                                  packages=packages, serial=unit.serial)
+        with usb.Awake(ctx), screen, ui.quiet():
+            result = getattr(screen.app, action)()
+    except (module.Fail, OSError) as e:
+        half = unfinished(state_of(saved))
+        ctx.log.write('installer: %r' % (e,))
+        ui.say()
+        if screen.declined:
+            if half:
+                ui.say('s_cancelled_unfinished')
+            else:
+                ui.put(str(e))
+            return 0
+        if screen.guard or half:  # written to: the installer's own words, and never that nothing was changed
+            ui.put(str(e))
+            ui.say()
+            ui.say('s_not_finished', folder=backup_home())
+            ui.say('see_log', path=ctx.log.path)
+            return 1
+        raise Stop('s_failed' if isinstance(e, module.Fail) else 's_disk', '', str(e), text=str(e))
+    ui.say()
+    if action == 'check':
+        ui.say('dry_run')
+    else:
+        ui.say('s_keep', folder=backup_home())
+        if action == 'install':
+            ui.say('s_home_assistant')
+    ui.say('see_log', path=ctx.log.path)
+    return 1 if action == 'check' and not result['ok'] else 0
+
+
+def run(ctx, unit):
+    """The whole way of one Show. Returns the program's exit code."""
+    ui, args = ctx.ui, ctx.args
+    ctx.log.hide(os.path.expanduser('~'), '~')  # the log may be shown to others
+    if args.yes:
+        raise Stop('u_needs_you', 'u_needs_you_todo')
+    if ctx.cable is None:
+        ctx.cable = usb.Cable(ctx)
+    ctx.cable.fetch(both=True)
+    unit = to_twrp(ctx, ctx.cable, unit)
+    ctx.log.hide(unit.serial, '<serial>')
+    ui.say()
+    ui.say('s_found', name=name_of(ctx, unit.board))
+    if not os.path.isfile(INSTALLER):
+        raise Stop('s_no_installer', 's_no_installer_todo')
+    module = load()
+    saved = saved_folder(unit.serial)
+    state = state_of(saved)
+    if unfinished(state):
+        ctx.writing = True  # a stop from here on must not say that nothing was changed
+    action = 'check' if args.dry_run else 'install'
+    if action == 'install' and state.get('writing'):
+        action = choose(ctx, state)
+        if action is None:
+            ui.say('bye')
+            return 0
+    try:
+        return act(ctx, module, unit, action, saved)
+    except BaseException:
+        if unfinished(state_of(saved)):
+            ui.say()
+            ui.say('s_not_finished', folder=backup_home())
+        raise
+
+
+texts({
+    'm_show': ('Echo Show am USB-Kabel einrichten', 'Set up an Echo Show on the USB cable'),
+    's_found': ('Gefunden: %(name)s am USB-Kabel.', 'Found: %(name)s on the USB cable.'),
+    's_not_twrp': ('%(name)s am USB-Kabel gefunden, aber noch nicht in TWRP (der Wiederherstellung).',
+                   '%(name)s found on the USB cable, but not in TWRP (the recovery) yet.'),
+    's_to_twrp': ('Verbinde den Show mit einem USB-Datenkabel mit diesem Computer und starte ihn in TWRP:\n'
+                  '1. Zieh das Netzteil ab.\n'
+                  '2. Halte die Taste „Lauter“ gedrückt und steck das Netzteil wieder ein.\n'
+                  '3. Lass los, wenn TWRP auf dem Bildschirm erscheint.',
+                  'Connect the Show to this computer with a USB data cable and start it in TWRP:\n'
+                  '1. Unplug the power adapter.\n'
+                  '2. Hold the "volume up" button and plug the adapter in again.\n'
+                  '3. Let go once TWRP appears on the screen.'),
+    's_waiting': ('Ich warte auf den Show und merke selbst, wenn er da ist. Strg+C beendet.',
+                  'Waiting for the Show; I notice by myself when it is there. Ctrl+C quits.'),
+    's_still_waiting': ('ich warte noch ... Erscheint TWRP nie, ist der Show nicht entsperrt: %(guide)s',
+                        'still waiting ... If TWRP never appears, the Show is not unlocked: %(guide)s'),
+    's_not_seen': ('Der Show hat sich nicht gemeldet. Am Gerät wurde nichts geändert.',
+                   'The Show did not show up. Nothing was changed on it.'),
+    's_not_seen_todo': ('Prüfe das USB-Kabel (es muss Daten übertragen) und ob TWRP zu sehen ist. Ohne TWRP ist der Show '
+                        'nicht entsperrt:\n%(guide)s',
+                        'Check the USB cable (it has to carry data) and that TWRP shows. Without TWRP the Show is not '
+                        'unlocked:\n%(guide)s'),
+    's_several': ('Es sind mehrere Geräte per USB angeschlossen. Am Gerät wurde nichts geändert.',
+                  'More than one device is connected by USB. Nothing was changed.'),
+    's_several_todo': ('Lass nur den Echo Show angeschlossen und starte das Programm noch einmal.',
+                       'Leave only the Echo Show plugged in and start the program again.'),
+    's_locked': ('Der Bootloader dieses Show ist gesperrt. Am Gerät wurde nichts geändert.',
+                 'The bootloader of this Show is locked. Nothing was changed on it.'),
+    's_locked_todo': ('Entsperren ist ein eigener Schritt davor: %(guide)s\nStarte danach dieses Programm noch einmal.',
+                      'Unlocking is a step of its own that comes first: %(guide)s\nThen start this program again.'),
+    's_other': ('Das ist ein %(name)s. Dieses Programm richtet ihn noch nicht ein. Am Gerät wurde nichts geändert.',
+                'This is an %(name)s. This program does not set it up yet. Nothing was changed on it.'),
+    's_other_todo': ('Für dieses Modell gilt die Anleitung: %(guide)s', 'The guide for this model: %(guide)s'),
+    's_none': ('Das ist ein %(name)s. Für dieses Modell gibt es Reverbox noch nicht. Am Gerät wurde nichts geändert.',
+               'This is an %(name)s. There is no Reverbox for this model yet. Nothing was changed on it.'),
+    's_none_todo': ('Welche Modelle gehen, steht hier: %(guide)s', 'The supported models are listed here: %(guide)s'),
+    's_driver': ('Am USB-Kabel ist ein Gerät, aber Windows fehlt der Treiber dafür. Am Gerät wurde nichts geändert.',
+                 'A device is on the USB cable, but Windows lacks the driver for it. Nothing was changed on it.'),
+    's_driver_todo': ('Gebraucht wird der „Google USB Driver“:\n'
+                      '1. Lade ihn hier herunter und entpacke ihn: %(url)s\n'
+                      '2. Öffne den Geräte-Manager (Windows-Taste + X, dann „Geräte-Manager“).\n'
+                      '3. Rechtsklick auf das Gerät mit dem gelben Warnzeichen, dann „Treiber aktualisieren“.\n'
+                      '4. „Auf meinem Computer nach Treibern suchen“, dann „Aus einer Liste ... auswählen“,\n'
+                      '   „Datenträger“ und die Datei „android_winusb.inf“ aus dem entpackten Ordner wählen.\n'
+                      '5. „%(interface)s“ wählen, bestätigen und Reverbox noch einmal starten.',
+                      'The "Google USB Driver" is needed:\n'
+                      '1. Download it here and unpack it: %(url)s\n'
+                      '2. Open the Device Manager (Windows key + X, then "Device Manager").\n'
+                      '3. Right-click the device with the yellow warning sign, then "Update driver".\n'
+                      '4. "Browse my computer for drivers", then "Let me pick from a list", "Have Disk", and choose\n'
+                      '   the file "android_winusb.inf" in the unpacked folder.\n'
+                      '5. Choose "%(interface)s", confirm, and start Reverbox again.'),
+    's_rights': ('Am USB-Kabel ist ein Gerät, aber dein Benutzer darf nicht darauf zugreifen. Am Gerät wurde nichts '
+                 'geändert.',
+                 'A device is on the USB cable, but your user may not access it. Nothing was changed on it.'),
+    's_rights_todo': ('Erlaube den Zugriff einmalig. Gib in einem Terminal diese zwei Zeilen ein:\n'
+                      'echo \'SUBSYSTEM=="usb", ATTR{idVendor}=="%(vendor)s", MODE="0660", TAG+="uaccess"\' | '
+                      'sudo tee /etc/udev/rules.d/51-reverbox.rules\n'
+                      'sudo udevadm control --reload-rules\n'
+                      'Zieh danach das USB-Kabel ab, steck es wieder ein und starte Reverbox noch einmal.',
+                      'Allow the access once. Type these two lines into a terminal:\n'
+                      'echo \'SUBSYSTEM=="usb", ATTR{idVendor}=="%(vendor)s", MODE="0660", TAG+="uaccess"\' | '
+                      'sudo tee /etc/udev/rules.d/51-reverbox.rules\n'
+                      'sudo udevadm control --reload-rules\n'
+                      'Then unplug the USB cable, plug it in again and start Reverbox again.'),
+    's_no_installer': ('Diese Fassung des Programms kann den Echo Show noch nicht einrichten. Am Gerät wurde nichts '
+                       'geändert.',
+                       'This version of the program cannot set up the Echo Show yet. Nothing was changed on it.'),
+    's_no_installer_todo': ('Lade die neueste Reverbox-ZIP und starte sie.',
+                            'Download the newest Reverbox ZIP and start that.'),
+    's_local': ('Ich nehme das Release aus dem Ordner %(folder)s statt von GitHub; seine Signatur stimmt.',
+                'Using the release in the folder %(folder)s instead of GitHub; its signature is right.'),
+    's_local_incomplete': ('Im Ordner %(folder)s fehlt die Liste des Releases oder ihre Signatur. Am Gerät wurde nichts '
+                           'geändert.',
+                           'The folder %(folder)s lacks the release\'s list or its signature. Nothing was changed.'),
+    's_local_foreign': ('Das Release im Ordner %(folder)s ist nicht mit dem Schlüssel von Reverbox signiert. Am Gerät '
+                        'wurde nichts geändert.',
+                        'The release in the folder %(folder)s is not signed with Reverbox\'s key. Nothing was changed.'),
+    's_local_todo': ('Ersetze den Ordner durch das richtige Release, oder entferne ihn, um das Release von GitHub zu '
+                     'nehmen.',
+                     'Replace the folder with the right release, or remove it to use the release on GitHub.'),
+    's_first': ('Zuerst hole ich Reverbox, sichere den Show auf diesem Computer und prüfe die Sicherung.\n'
+                'Am Show wird dabei nichts geändert. Das dauert einige Minuten; lass ihn angeschlossen.',
+                'First Reverbox is fetched, the Show is saved to this computer and the copy is checked.\n'
+                'Nothing on the Show is changed by that. It takes some minutes; leave it connected.'),
+    's_first_again': ('Zuerst hole ich Reverbox und prüfe die Sicherung des Show.\n'
+                      'Das dauert einige Minuten; lass ihn angeschlossen.',
+                      'First Reverbox is fetched and the backup of the Show is checked.\n'
+                      'It takes some minutes; leave it connected.'),
+    's_warning':('ACHTUNG, bitte vor der Antwort lesen:\n'
+                  '- Alle Daten auf dem Show werden gelöscht.\n'
+                  '- Zieh Strom und USB-Kabel nicht ab, bis das Programm fertig ist.\n'
+                  '- Das Startlogo wird in den Bootloader geschrieben (außer oben steht, dass es ausgelassen wird).',
+                  'WARNING, please read before you answer:\n'
+                  '- All data on the Show is erased.\n'
+                  '- Do not unplug the power or the USB cable until the program is done.\n'
+                  '- The boot logo is written into the bootloader (unless it says above that it is left alone).'),
+    's_warning_restore': ('ACHTUNG: Zieh Strom und USB-Kabel nicht ab, bis das Programm fertig ist.',
+                          'WARNING: do not unplug the power or the USB cable until the program is done.'),
+    's_left': ('Die Einrichtung eines Echo Show wurde auf diesem Computer angefangen und nicht beendet.\n'
+               'Die Sicherung liegt in %(folder)s.',
+               'Setting up an Echo Show was started on this computer and not finished.\n'
+               'The backup is in %(folder)s.'),
+    's_left_ask': ('Den Echo Show jetzt weiter einrichten?', 'Go on with the Echo Show now?'),
+    's_unfinished': ('Der letzte Lauf mit diesem Show wurde nicht beendet.',
+                     'The last run with this Show was not finished.'),
+    's_m_go_on': ('Weitermachen', 'Carry on'),
+    's_m_again': ('Reverbox neu aufspielen', 'Install Reverbox again'),
+    's_m_restore': ('Altes System (Fire OS) zurückspielen', 'Restore the old system (Fire OS)'),
+    's_not_finished': ('Der Show ist noch nicht fertig. Starte ihn nicht neu und lass Strom und USB-Kabel dran.\n'
+                       'Starte Reverbox noch einmal: Dann kannst du weitermachen oder das alte System zurückspielen.\n'
+                       'Behalte den Ordner %(folder)s: Die Sicherung darin lässt sich nicht ersetzen.',
+                       'The Show is not finished. Do not restart it, and leave power and USB cable connected.\n'
+                       'Start Reverbox again: you can then carry on or restore the old system.\n'
+                       'Keep the folder %(folder)s: the backup in it cannot be replaced.'),
+    's_cancelled_unfinished': ('Abgebrochen. Der Show ist aus einem früheren Lauf noch nicht fertig: Starte ihn nicht neu,\n'
+                               'sondern starte Reverbox noch einmal.',
+                               'Cancelled. The Show is still unfinished from an earlier run: do not restart it,\n'
+                               'start Reverbox again instead.'),
+    's_failed': ('%(text)s', '%(text)s'),
+    's_disk': ('Auf diesem Computer ist ein Fehler aufgetreten: %(text)s\nAm Gerät wurde nichts geändert.',
+               'Something went wrong on this computer: %(text)s\nNothing was changed on the device.'),
+    's_keep': ('Die Sicherung deines Show liegt in %(folder)s\n'
+               'Behalte diesen Ordner: Sie lässt sich nicht ersetzen. Gib ihn nicht weiter.',
+               'The backup of your Show is in %(folder)s\n'
+               'Keep this folder: it cannot be replaced. Keep it to yourself.'),
+    's_home_assistant': ('In Home Assistant: Einstellungen -> Geräte & Dienste. Der Show steht unter „Entdeckt“; klicke '
+                         'auf „Hinzufügen“.',
+                         'In Home Assistant: Settings -> Devices & services. The Show appears under "Discovered"; click '
+                         '"Add".'),
+})

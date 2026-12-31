@@ -56,6 +56,7 @@ _PATTERNS = (
     (re.compile(r'(?i)\b(password|passphrase|passwort|kennwort)([ \t]*[:=][ \t]*)\S+'), r'\1\2<hidden>'),
     (re.compile(r'\bG[0-9A-Z]{15}\b'), '<serial>'),
     (re.compile(r'(androidboot\.serialno=)\S+'), r'\1<serial>'),
+    (re.compile(r'\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b'), '<mac>'),
 )
 
 
