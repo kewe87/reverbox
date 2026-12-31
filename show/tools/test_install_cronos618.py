@@ -2321,7 +2321,7 @@ class TwoSteps(Base):
         self.assertEqual(self.unit.events, [])
         del self.writes[:], self.console_commands[:]
         self.unit.ready = True
-        self.install(adb_sees=())
+        self.install('--lineage-zip', 'lineage.zip', adb_sees=())     # the same command as from TWRP, repeated
         self.assertEqual((self.writes, self.console_commands), ([], []), 'step one ran again')
         self.assertEqual(bytes(self.unit.part[:len(IMG618)]), IMG618)
         self.assertFalse(self.pending())

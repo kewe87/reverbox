@@ -738,7 +738,7 @@ def pending_stage(a):
         serial = os.path.basename(os.path.dirname(path))
         if a.serial in (None, serial):
             found[serial] = path
-    if not found or a.lineage_zip:
+    if not found:
         return None
     seen = [u[0] for u in adb_devices(a.adb) if u[1] in ('device', 'recovery')]
     if a.serial in seen or (not a.serial and seen):
