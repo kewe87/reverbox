@@ -1,7 +1,9 @@
 Reverbox builds on the work of other open-source projects.
 
 TECHO5, https://github.com/HuskerMinion/techo5 (MIT)
-  The echod daemon (dot build), the Linux image tooling and the rootfs slot design.
+  Copyright (c) 2026 TECHO5 contributors. The echod daemon (dot build), the Linux image tooling and the
+  rootfs slot design. The voice software in echod/ is TECHO5's, release v1.6.91, with Reverbox's changes;
+  its source is in this repository, and the license terms are the ones in LICENSE.
 
 EchoLocal, https://github.com/ygelfand/echolocal
   Copyright (c) 2026 Yuri Gelfand, MIT License.
@@ -87,18 +89,18 @@ Shairport Sync and nqptp
   The root filesystem carries both, built for 32-bit ARM, with their license files in
   /usr/share/licenses and in tools/linux/licenses here:
     - Shairport Sync 5.9, https://github.com/mikebrady/shairport-sync, twice: the AirPlay 2 receiver, as
-      /usr/local/bin/techo5-shairport-sync, built by TECHO5's tools/linux/build-shairport-sync.sh, and the
+      /usr/local/bin/techo5-shairport-sync, built by tools/linux/build-shairport-sync.sh, and the
       classic AirPlay receiver, unchanged, as /usr/bin/shairport-sync, built by
       tools/linux/build-shairport-classic.sh. MIT, with parts under BSD and ISC licenses (its LICENSES
       file). Copyright (c) 2014-2026 Mike Brady and the other authors it names. The AirPlay 2 receiver is
-      changed by TECHO5's tools/linux/shairport-sync-stdout-delay.patch (a delay() for its stdout output),
+      changed by tools/linux/shairport-sync-stdout-delay.patch (from TECHO5, a delay() for its stdout output),
       MIT too, and tools/linux/shairport-sync-ssrc0-fallback.patch (iVolt1's, so Music Assistant's buffered
       stream plays).
       FFmpeg 8.1.4's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
       linked into both statically, with FFmpeg's license files in /usr/share/licenses/ffmpeg, and the
       build scripts above rebuild or relink them.
     - nqptp 1.2.9, https://github.com/mikebrady/nqptp, the clock AirPlay 2 needs, as
-      /usr/local/bin/techo5-nqptp. GPL-2.0. Changed by TECHO5's tools/linux/nqptp-run-as-user.patch
+      /usr/local/bin/techo5-nqptp. GPL-2.0. Changed by tools/linux/nqptp-run-as-user.patch, from TECHO5
       (adds -u <user>), which is GPL-2.0 too.
   Their source archives, with the patches, licenses and build scripts, are attached to each release
   (reverbox-third-party-sources.tar.gz), made by tools/linux/reverbox-sources.py.
@@ -140,11 +142,7 @@ wpa_supplicant, https://w1.fi/wpa_supplicant/ (BSD 3-Clause)
   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The Go programming language, https://go.dev (BSD 3-Clause)
-  The daemon, Rescue Mode's program, wmtup and vendorwake-exec are Go programs and carry Go's runtime and
-  standard library. So does the setup page's file reader (/usr/local/lib/techo5/vendorwake.wasm.gz, from
-  TECHO5's echod/cmd/vendorwake-wasm), Go built for WebAssembly; it is loaded by Go's wasm_exec.js, shipped unmodified beside it (its own header: "Copyright 2018 The
-  Go Authors. All rights reserved. Use of this source code is governed by a BSD-style license that can
-  be found in the LICENSE file."). Go's LICENSE file:
+  The daemon, Rescue Mode's program and wmtup are Go programs and carry Go's runtime and standard library. Go's LICENSE file:
 
   Copyright 2009 The Go Authors.
 
@@ -177,7 +175,7 @@ The Go programming language, https://go.dev (BSD 3-Clause)
 What the daemon and the other Go programs carry
 
   The sections from here to "Go modules" name what is inside the programs of the Echo 2nd gen's build
-  besides TECHO5's and EchoLocal's own code. Paths are in TECHO5's source (branch radar-fw). The full
+  besides TECHO5's and EchoLocal's own code. Paths are in this repository. The full
   license texts are in licenses/ here and in /usr/share/licenses/reverbox/licenses on the device.
 
 Wake word engine, echod/third_party/microwakeword (MIT)
@@ -337,7 +335,7 @@ Go modules
   github.com/Sendspin/sendspin-go v1.8.2 (Apache-2.0)
   github.com/cloudsoda/go-smb2 v0.0.0-20261105190815-95be04a983b8 (BSD-2-Clause)
   github.com/cloudsoda/sddl v0.0.0-20261105185302-1c8f96799263 (MIT)
-  github.com/emiago/diago v0.42.2 (MPL-2.0)
+  github.com/emiago/diago v0.43.0 (MPL-2.0)
   github.com/emiago/dtls/v3 v3.0.0-20260122183559-8b8d23e359c0 (MIT)
   github.com/emiago/sipgo v1.7.6 (BSD-2-Clause)
   github.com/flynn/noise v1.1.0 (BSD-3-Clause)
@@ -370,7 +368,7 @@ Go modules
   github.com/miekg/dns v1.1.74 (BSD-3-Clause)
   github.com/pelletier/go-toml/v2 v2.4.3 (MIT)
   github.com/pion/dtls/v3 v3.1.16 (MIT)
-  github.com/pion/ice/v4 v4.4.1 (MIT)
+  github.com/pion/ice/v4 v4.4.10 (MIT)
   github.com/pion/logging v0.2.4 (MIT)
   github.com/pion/mdns/v2 v2.2.2 (MIT)
   github.com/pion/opus v0.2.0 (MIT, BSD-2-Clause and BSD-3-Clause)
@@ -379,10 +377,10 @@ Go modules
   github.com/pion/rtp v1.10.6 (MIT)
   github.com/pion/sdp/v3 v3.0.20 (MIT)
   github.com/pion/srtp/v3 v3.1.3 (MIT)
-  github.com/pion/stun/v3 v3.1.7 (MIT and BSD-3-Clause)
+  github.com/pion/stun/v4 v4.0.1 (MIT and BSD-3-Clause)
   github.com/pion/transport/v4 v4.1.3 (MIT)
   github.com/pion/transport/v5 v5.1.7 (MIT)
-  github.com/pion/turn/v5 v5.0.12 (MIT)
+  github.com/pion/turn/v5 v5.1.4 (MIT)
   github.com/sagikazarmark/locafero v0.12.0 (MIT)
   github.com/spf13/afero v1.16.1 (Apache-2.0)
   github.com/spf13/cast v1.11.0 (MIT)
@@ -390,7 +388,8 @@ Go modules
   github.com/spf13/pflag v1.1.0 (BSD-3-Clause)
   github.com/spf13/viper v1.21.0 (MIT)
   github.com/subosito/gotenv v1.6.0 (MIT)
-  github.com/ulikunitz/xz v0.5.18 (BSD-3-Clause)
+  github.com/tphakala/go-flac v1.5.0 (MIT)
+  github.com/tphakala/simd v1.16.0 (MIT)
   github.com/wlynxg/anet v0.0.5 (BSD-3-Clause)
   github.com/ygelfand/go-esphome-device v0.0.24 (MIT)
   github.com/zaf/g711 v1.4.0 (BSD-3-Clause)
@@ -417,7 +416,7 @@ Go modules
   License, Version 2.0" and is passed on in licenses/go/go.yaml.in/yaml/v3/NOTICE.
 
   Mozilla Public License 2.0 (diago and go-uuid): the source of the covered files is available at
-  https://github.com/emiago/diago/tree/v0.42.2 and https://github.com/hashicorp/go-uuid/tree/v1.0.4; the
+  https://github.com/emiago/diago/tree/v0.43.0 and https://github.com/hashicorp/go-uuid/tree/v1.0.4; the
   license is in their directories under licenses/go.
 
 Alpine Linux, https://alpinelinux.org
