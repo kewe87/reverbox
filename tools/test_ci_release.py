@@ -244,6 +244,18 @@ class LikeReleaseScript(unittest.TestCase):
         base = ci.settings(os.path.join(HERE, 'release.env'))['TECHO5_BASE']
         self.assertIn('\nBASE_RELEASE=%s\n' % base, show)
 
+    def test_the_shows_source_archive_takes_what_the_snapshot_has(self):
+        """Without the downloads: the patches and licenses are read from show/ as it is."""
+        spec = importlib.util.spec_from_file_location('sources', os.path.join(HERE, 'linux', 'reverbox-sources.py'))
+        sources = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sources)
+        sources.download = lambda urls, cache, name, algorithm, want: b''
+        members = sources.show_members(os.path.join(os.path.dirname(HERE), 'show'), '', VERSION)
+        for name in ('licenses/mesa/exceptions/Linux-Syscall-Note', 'licenses/nqptp/COPYING',
+                     'patches/mesa/0001-pan-kmod-panfrost-let-a-backend-own-sync-objects-job.patch',
+                     'patches/shairport-sync-stdout-delay.patch', 'build-scripts/build-jpeg.sh'):
+            self.assertIn(name, members)
+
     def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
         self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
         self.assertIn('if (-not $Unsigned -and (-not $SignKey', self.script)

@@ -346,7 +346,8 @@ in licenses/.
 - techo5-ffmpeg and, on the Echo Show 8, techo5-ffmpeg64: FFmpeg, built under the LGPL 2.1 or later, with one
   change to libavformat/rtsp.c that build-scripts/build-ffmpeg.sh applies.
 - wpa_supplicant, wpa_cli, wpa_passphrase: wpa_supplicant (BSD), with patches/wpa.
-- Mesa's libraries (MIT, parts under other licenses), with patches/mesa.
+- Mesa's libraries (MIT, parts under other licenses), ready-built in TECHO5 v1.6.91
+  (https://github.com/HuskerMinion/techo5), whose patches for them are in patches/mesa.
 - techo5-jpeg (Echo Show 8): libjpeg-turbo (IJG and modified BSD licenses) linked into Reverbox's helper, whose
   source is in show/tools/jpeg of the repository.
 
@@ -413,13 +414,19 @@ def show_members(show, cache, version):
     put('patches', os.path.join(linux, 'nqptp-run-as-user.patch'))
     put('patches/wpa', os.path.join(linux, 'wpa-show', '*.patch'))
     put('patches/wpa', os.path.join(linux, 'wpa-show', 'alpine-config'))
-    put('patches/mesa', os.path.join(linux, 'patches', 'mesa', 'fixes', '*.patch'))
+    # The patches of the release the ready-built Mesa is taken from; those under fixes/ are newer than it.
+    put('patches/mesa', os.path.join(linux, 'patches', 'mesa', '*.patch'))
     for name in ('build-ffmpeg.sh', 'build-ffmpeg-arm64.sh', 'build-shairport-sync.sh',
                  'build-wpa-supplicant-show.sh', 'build-mesa.sh'):
         put('build-scripts', os.path.join(linux, name))
     members['build-scripts/build-jpeg.sh'] = text_of(os.path.join(show, 'tools', 'jpeg', 'build.sh'))
     for name in ('ffmpeg', 'shairport-sync', 'nqptp', 'wpa_supplicant', 'mesa', 'libjpeg-turbo'):
-        put('licenses/' + name, os.path.join(linux, 'licenses', name, '*'))
+        base = os.path.join(linux, 'licenses', name)
+        files = sorted(os.path.join(d, f) for d, _, found in os.walk(base) for f in found)
+        if not files:
+            raise Problem('nothing in %s' % base)
+        for f in files:
+            members['licenses/%s/%s' % (name, os.path.relpath(f, base).replace(os.sep, '/'))] = text_of(f)
     return members
 
 
