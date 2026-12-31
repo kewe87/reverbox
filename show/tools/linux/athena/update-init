@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# update-init PACKAGE_DIR [STORE]: a new /init, rescue loader and check for a Show 8 that is already set up.
+# Run by hand from the running system; nothing runs it by itself.
+#
+# PACKAGE_DIR holds a signed boot package (build-rescue-show.py --boot, then cmd/mkrescue), STORE is the slot
+# store (the root of the system partition, /store in a running slot). The old /init stays beside the new one as
+# /init.prev, and /init.trial has the new one fall back to it unless its first start gets through (the guard at
+# the top of /init). The new file takes the old one's name in one step, so a power cut leaves one of the two.
+
+set -u
+
+PKG=${1:?usage: update-init PACKAGE_DIR [STORE]}
+STORE=${2:-/store}
+VERIFY=${T5R_VERIFY:-$STORE/sbin/t5-sigverify}
+[ -x "$VERIFY" ] || VERIFY=t5-sigverify
+
+die() { echo "update-init: $*" >&2; exit 1; }
+
+grep -qx board=athena "$STORE/.techo5-store" 2>/dev/null || die "$STORE is not an Echo Show 8's slot store"
+[ -f "$STORE/init" ] || die "there is no /init in the store"
+
+TMP=$(mktemp -d) || die "no temporary folder"
+RW=
+done_with() {
+	[ -z "$RW" ] || { sync; mount -o remount,ro "$STORE"; }
+	rm -rf "$TMP"
+}
+trap done_with EXIT
+trap 'exit 1' HUP INT TERM
+
+"$VERIFY" rescue unpack athena "$PKG" "$TMP/new" || die "the package is refused"
+for f in init rescue-loader.sh t5-sigverify; do
+	[ -f "$TMP/new/$f" ] || die "the package has no $f: not a boot package"
+done
+chmod 755 "$TMP/new/init" "$TMP/new/t5-sigverify"
+SH=sh
+[ -x "$STORE/bin/busybox.static" ] && SH="$STORE/bin/busybox.static sh"
+$SH -n "$TMP/new/init" || die "the new /init does not parse"
+$SH -n "$TMP/new/rescue-loader.sh" || die "the new loader does not parse"
+grep -q '^# init-trial-guard' "$TMP/new/init" || die "the new /init has no way back to the previous one"
+# The new check has to run here and believe the same key, or the next rescue package would be refused.
+"$TMP/new/t5-sigverify" rescue unpack athena "$PKG" "$TMP/again" || die "the new t5-sigverify does not take the package"
+
+mount -o remount,rw "$STORE" || die "the store cannot be made writable"
+RW=1
+
+# put FILE TO MODE: whole under another name first, then in one step.
+put() {
+	cp "$1" "$2.new" && chmod "$3" "$2.new" && sync && mv -f "$2.new" "$2" && sync || die "$2 could not be written"
+}
+mkdir -p "$STORE/sbin" "$STORE/usr/local/lib" || die "the store could not be written"
+put "$TMP/new/t5-sigverify" "$STORE/sbin/t5-sigverify" 755
+put "$TMP/new/rescue-loader.sh" "$STORE/usr/local/lib/rescue-loader.sh" 644
+
+if cmp -s "$TMP/new/init" "$STORE/init"; then
+	echo "update-init: /init is this one already"
+	exit 0
+fi
+# The one to fall back to is the last that got through: not one that is itself still on trial.
+if [ ! -e "$STORE/init.trial" ] || [ ! -x "$STORE/init.prev" ]; then
+	put "$STORE/init" "$STORE/init.prev" 755
+fi
+rm -f "$STORE/init.tried" && true > "$STORE/init.trial" && sync || die "the trial could not be set up"
+put "$TMP/new/init" "$STORE/init" 755
+echo "update-init: the new /init is in place and on trial from the next start; the old one is /init.prev"

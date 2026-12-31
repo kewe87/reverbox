@@ -1,0 +1,125 @@
+{
+  "numbers": {
+    "null": 0, "eins": 1, "zwei": 2, "zwo": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7,
+    "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12, "dreizehn": 13, "vierzehn": 14,
+    "fünfzehn": 15, "sechzehn": 16, "siebzehn": 17, "achtzehn": 18, "neunzehn": 19, "zwanzig": 20,
+    "dreißig": 30, "dreissig": 30, "vierzig": 40, "fünfzig": 50, "sechzig": 60, "siebzig": 70,
+    "achtzig": 80, "neunzig": 90,
+    "einundzwanzig": 21, "einunddreißig": 31, "einunddreissig": 31, "einundvierzig": 41,
+    "einundfünfzig": 51, "einundsechzig": 61, "einundsiebzig": 71, "einundachtzig": 81, "einundneunzig": 91
+  },
+  "compose": ["{u}und{t}"],
+  "one": ["ein", "eine", "einer", "einen"],
+  "phrases": {
+    "eine halbe stunde": "30 minuten",
+    "einer halben stunde": "30 minuten",
+    "eineinhalb stunden": "90 minuten",
+    "anderthalb stunden": "90 minuten",
+    "eine viertelstunde": "15 minuten",
+    "eine dreiviertelstunde": "45 minuten",
+    "eineinhalb minuten": "1 minute 30 sekunden",
+    "anderthalb minuten": "1 minute 30 sekunden",
+    "eine halbe minute": "30 sekunden",
+    "mitternacht": "0:00",
+    "ein uhr": "1 uhr"
+  },
+  "filler": ["bitte", "mal", "doch", "hey", "ok", "okay", "jetzt"],
+  "units": {
+    "stunde": 3600, "stunden": 3600, "std": 3600,
+    "minute": 60, "minuten": 60, "min": 60,
+    "sekunde": 1, "sekunden": 1, "sek": 1
+  },
+  "and": ["und"],
+  "when": {
+    "heute": "today",
+    "morgen": "tomorrow",
+    "morgens": "am",
+    "früh": "am",
+    "in der früh": "am",
+    "vormittags": "am",
+    "mittags": "noon",
+    "nachmittags": "pm",
+    "abends": "evening",
+    "am abend": "evening",
+    "nachts": "night",
+    "in der nacht": "night",
+    "heute früh": "today am",
+    "heute morgen": "today am",
+    "heute nachmittag": "today pm",
+    "heute abend": "today evening",
+    "morgen früh": "tomorrow am",
+    "morgen vormittag": "tomorrow am",
+    "morgen mittag": "tomorrow noon",
+    "morgen nachmittag": "tomorrow pm",
+    "morgen abend": "tomorrow evening"
+  },
+  "timer": [
+    "(?:(?:stell|stelle|setz|setze|starte|start|mach|mache) )?(?:mir )?(?:einen |den )?timer (?:(?:auf|für|von|über) )?{length}(?: (?:ein|an))?",
+    "(?:(?:stell|stelle|setz|setze|starte|start|mach|mache) )?(?:mir )?(?:einen |den )?{length} timer(?: (?:ein|an))?"
+  ],
+  "alarm": [
+    "(?:(?:stell|stelle|setz|setze|mach|mache) )?(?:mir )?(?:einen |den )?wecker (?:(?:auf|für|um) )?(?:um )?{time}(?: (?:ein|an))?",
+    "(?:weck|wecke) mich (?:um )?{time}(?: auf)?"
+  ],
+  "stop": [
+    "(?:stopp|stop|stoppe|aufhören|hör auf|ruhe|aus|schluss)",
+    "(?:den )?(?:timer|wecker|alarm) (?:aus|stopp|stop|stoppen|ausschalten)",
+    "(?:stopp|stop|stoppe) (?:den )?(?:timer|wecker|alarm)"
+  ],
+  "clock": [
+    "wie spät (?:ist es|haben wir(?: es)?)",
+    "(?:wie viel|wieviel) uhr (?:ist es|haben wir(?: es)?)",
+    "(?:sag mir )?(?:die )?uhrzeit"
+  ],
+  "times": [
+    { "pattern": "(?P<h>\\d{1,2})(?: uhr)?" },
+    { "pattern": "(?P<h>\\d{1,2}):(?P<m>\\d\\d)(?: uhr)?" },
+    { "pattern": "(?P<h>\\d{1,2}) uhr (?P<m>\\d{1,2})" },
+    { "pattern": "(?P<h>\\d{1,2}) (?P<m>\\d\\d)" },
+    { "pattern": "halb (?P<h>\\d{1,2})", "offset": -30, "relative": true },
+    { "pattern": "viertel nach (?P<h>\\d{1,2})", "offset": 15, "relative": true },
+    { "pattern": "viertel vor (?P<h>\\d{1,2})", "offset": -15, "relative": true },
+    { "pattern": "dreiviertel (?P<h>\\d{1,2})", "offset": -15, "relative": true },
+    { "pattern": "(?P<m>\\d{1,2}) (?:minuten )?nach (?P<h>\\d{1,2})", "relative": true },
+    { "pattern": "(?P<m>\\d{1,2}) (?:minuten )?vor (?P<h>\\d{1,2})", "back": true, "relative": true },
+    { "pattern": "(?P<m>\\d{1,2}) (?:minuten )?nach halb (?P<h>\\d{1,2})", "offset": -30, "relative": true },
+    { "pattern": "(?P<m>\\d{1,2}) (?:minuten )?vor halb (?P<h>\\d{1,2})", "offset": -30, "back": true, "relative": true }
+  ],
+  "answers": {
+    "numbers": [
+      "null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun",
+      "zehn", "elf", "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn",
+      "zwanzig", "einundzwanzig", "zweiundzwanzig", "dreiundzwanzig", "vierundzwanzig", "fünfundzwanzig", "sechsundzwanzig", "siebenundzwanzig", "achtundzwanzig", "neunundzwanzig",
+      "dreißig", "einunddreißig", "zweiunddreißig", "dreiunddreißig", "vierunddreißig", "fünfunddreißig", "sechsunddreißig", "siebenunddreißig", "achtunddreißig", "neununddreißig",
+      "vierzig", "einundvierzig", "zweiundvierzig", "dreiundvierzig", "vierundvierzig", "fünfundvierzig", "sechsundvierzig", "siebenundvierzig", "achtundvierzig", "neunundvierzig",
+      "fünfzig", "einundfünfzig", "zweiundfünfzig", "dreiundfünfzig", "vierundfünfzig", "fünfundfünfzig", "sechsundfünfzig", "siebenundfünfzig", "achtundfünfzig", "neunundfünfzig"
+    ],
+    "hourWords": {"1": "ein"},
+    "length": {
+      "hour": {"one": "eine Stunde", "many": "{n} Stunden", "values": [1, 24]},
+      "minute": {"one": "eine Minute", "many": "{n} Minuten", "values": [1, 59]},
+      "second": {"one": "eine Sekunde", "many": "{n} Sekunden", "values": [1, 59]},
+      "two": "{a} und {b}",
+      "three": "{a}, {b} und {c}"
+    },
+    "time": [
+      {"hours": [0, 23], "minutes": [0, 0], "say": "{hour} Uhr"},
+      {"hours": [0, 23], "minutes": [1, 59], "say": "{hour} Uhr {minute}"}
+    ],
+    "alarmTime": [
+      {"hours": [1, 11], "minutes": [30, 30], "say": "halb {next}"},
+      {"hours": [0, 23], "minutes": [0, 0], "say": "{hour} Uhr"},
+      {"hours": [0, 23], "minutes": [1, 59], "say": "{hour} Uhr {minute}"}
+    ],
+    "sentences": {
+      "timer": "Timer auf {length}.",
+      "alarmToday": "Wecker um {alarmTime}, heute.",
+      "alarmTomorrow": "Wecker um {alarmTime}, morgen.",
+      "clock": "Es ist {time}.",
+      "stopped": "Gestoppt.",
+      "nothing": "Es klingelt nichts.",
+      "past": "Diese Uhrzeit ist heute schon vorbei.",
+      "unknown": "Das habe ich nicht verstanden."
+    }
+  }
+}

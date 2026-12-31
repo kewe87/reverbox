@@ -26,3 +26,6 @@ tools/gpu/** text eol=lf
 echod/internal/lib/mwwfront/testdata/* binary
 echod/third_party/microwakeword/testdata/*.bin binary
 echod/internal/feature/person/testdata/*.gray binary
+
+# The Echo Shows' source (tools/import-show.py): a snapshot of one commit, kept byte for byte.
+show/** -text

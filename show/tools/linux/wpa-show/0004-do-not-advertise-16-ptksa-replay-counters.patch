@@ -1,0 +1,27 @@
+wpa_supplicant: do not advertise 16 PTKSA replay counters
+
+Since 2.10 the RSN capabilities of message 2/4 carry 16 PTKSA replay counters
+when WMM is in use. MediaTek's vendor drivers (mt76x8 on the Echo Shows) build
+the RSN element of the association request themselves and leave that field zero,
+so the access point sees two different elements and drops the handshake, which
+looks like a wrong password. The field stays zero, as it did with 2.9.
+
+--- a/src/rsn_supp/wpa_ie.c
++++ b/src/rsn_supp/wpa_ie.c
+@@ -113,10 +113,12 @@
+ {
+ 	u16 capab = 0;
+ 
+-	if (sm->wmm_enabled) {
+-		/* Advertise 16 PTKSA replay counters when using WMM */
+-		capab |= RSN_NUM_REPLAY_COUNTERS_16 << 2;
+-	}
++	/*
++	 * TECHO5: the replay counter field stays zero, as in 2.9, also with WMM.
++	 * MediaTek's vendor drivers write their own RSN element into the
++	 * association request with this field zero, and the access point refuses
++	 * a message 2/4 that says otherwise.
++	 */
+ 	if (sm->mfp)
+ 		capab |= WPA_CAPABILITY_MFPC;
+ 	if (sm->mfp == 2)

@@ -1,0 +1,130 @@
+{
+  "numbers": {
+    "zero": 0, "oh": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+    "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90
+  },
+  "compose": ["{t} {u}"],
+  "one": ["a", "an"],
+  "phrases": {
+    "half an hour": "30 minutes",
+    "a half hour": "30 minutes",
+    "an hour and a half": "90 minutes",
+    "one and a half hours": "90 minutes",
+    "a quarter of an hour": "15 minutes",
+    "a minute and a half": "1 minute 30 seconds",
+    "one and a half minutes": "1 minute 30 seconds",
+    "half a minute": "30 seconds",
+    "noon": "12:00",
+    "twelve noon": "12:00",
+    "12 noon": "12:00",
+    "midday": "12:00",
+    "midnight": "0:00"
+  },
+  "filler": ["please", "hey", "ok", "okay", "now"],
+  "units": {
+    "hour": 3600, "hours": 3600, "hr": 3600, "hrs": 3600,
+    "minute": 60, "minutes": 60, "min": 60, "mins": 60,
+    "second": 1, "seconds": 1, "sec": 1, "secs": 1
+  },
+  "and": ["and"],
+  "when": {
+    "today": "today",
+    "tomorrow": "tomorrow",
+    "am": "am12",
+    "pm": "pm",
+    "in the morning": "am",
+    "in the afternoon": "pm",
+    "in the evening": "evening",
+    "at night": "night",
+    "tonight": "today evening",
+    "this morning": "today am",
+    "this afternoon": "today pm",
+    "this evening": "today evening",
+    "tomorrow morning": "tomorrow am",
+    "tomorrow afternoon": "tomorrow pm",
+    "tomorrow evening": "tomorrow evening",
+    "tomorrow night": "tomorrow evening"
+  },
+  "timer": [
+    "(?:(?:set|start|make) )?(?:me )?(?:a |the )?timer (?:(?:for|of) )?{length}",
+    "(?:(?:set|start|make) )?(?:me )?(?:a |an |the )?{length} timer"
+  ],
+  "alarm": [
+    "(?:(?:set|make) )?(?:me )?(?:an |the |my )?alarm (?:(?:for|at|to) )?{time}",
+    "wake me(?: up)? (?:at )?{time}"
+  ],
+  "stop": [
+    "(?:stop|quiet|be quiet|shut up)(?: it| that)?",
+    "(?:stop|turn off) (?:the )?(?:alarm|timer)",
+    "(?:alarm|timer) (?:off|stop)"
+  ],
+  "clock": [
+    "what time is it",
+    "what (?:is|s) the time",
+    "whats the time",
+    "(?:tell me )?the time"
+  ],
+  "times": [
+    { "pattern": "(?P<h>\\d{1,2})(?: oclock)?" },
+    { "pattern": "(?P<h>\\d{1,2}):(?P<m>\\d\\d)" },
+    { "pattern": "(?P<h>\\d{1,2}) (?P<m>\\d\\d)" },
+    { "pattern": "(?P<h>\\d{1,2}) 0 (?P<m>\\d)" },
+    { "pattern": "half (?:past )?(?P<h>\\d{1,2})", "offset": 30, "relative": true },
+    { "pattern": "quarter past (?P<h>\\d{1,2})", "offset": 15, "relative": true },
+    { "pattern": "quarter (?:to|of) (?P<h>\\d{1,2})", "offset": -15, "relative": true },
+    { "pattern": "a quarter past (?P<h>\\d{1,2})", "offset": 15, "relative": true },
+    { "pattern": "a quarter to (?P<h>\\d{1,2})", "offset": -15, "relative": true },
+    { "pattern": "(?P<m>\\d{1,2}) (?:minutes )?past (?P<h>\\d{1,2})", "relative": true },
+    { "pattern": "(?P<m>\\d{1,2}) (?:minutes )?to (?P<h>\\d{1,2})", "back": true, "relative": true }
+  ],
+  "answers": {
+    "numbers": [
+      "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+      "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+      "twenty", "twenty one", "twenty two", "twenty three", "twenty four", "twenty five", "twenty six", "twenty seven", "twenty eight", "twenty nine",
+      "thirty", "thirty one", "thirty two", "thirty three", "thirty four", "thirty five", "thirty six", "thirty seven", "thirty eight", "thirty nine",
+      "forty", "forty one", "forty two", "forty three", "forty four", "forty five", "forty six", "forty seven", "forty eight", "forty nine",
+      "fifty", "fifty one", "fifty two", "fifty three", "fifty four", "fifty five", "fifty six", "fifty seven", "fifty eight", "fifty nine"
+    ],
+    "hourWords": {"0": "twelve", "13": "one", "14": "two", "15": "three", "16": "four", "17": "five", "18": "six", "19": "seven", "20": "eight", "21": "nine", "22": "ten", "23": "eleven"},
+    "length": {
+      "hour": {"one": "one hour", "many": "{n} hours", "values": [1, 24]},
+      "minute": {"one": "one minute", "many": "{n} minutes", "values": [1, 59]},
+      "second": {"one": "one second", "many": "{n} seconds", "values": [1, 59]},
+      "two": "{a} and {b}",
+      "three": "{a}, {b} and {c}"
+    },
+    "time": [
+      {"hours": [0, 0], "minutes": [0, 0], "say": "midnight"},
+      {"hours": [12, 12], "minutes": [0, 0], "say": "twelve noon"},
+      {"hours": [1, 11], "minutes": [0, 0], "say": "{hour} a.m"},
+      {"hours": [13, 23], "minutes": [0, 0], "say": "{hour} p.m"},
+      {"hours": [0, 11], "minutes": [1, 9], "say": "{hour} oh {minute} a.m"},
+      {"hours": [12, 23], "minutes": [1, 9], "say": "{hour} oh {minute} p.m"},
+      {"hours": [0, 11], "minutes": [10, 59], "say": "{hour} {minute} a.m"},
+      {"hours": [12, 23], "minutes": [10, 59], "say": "{hour} {minute} p.m"}
+    ],
+    "alarmTime": [
+      {"hours": [0, 0], "minutes": [0, 0], "say": "midnight"},
+      {"hours": [12, 12], "minutes": [0, 0], "say": "twelve noon"},
+      {"hours": [1, 11], "minutes": [0, 0], "say": "{hour} a.m."},
+      {"hours": [13, 23], "minutes": [0, 0], "say": "{hour} p.m."},
+      {"hours": [0, 11], "minutes": [1, 9], "say": "{hour} oh {minute} a.m."},
+      {"hours": [12, 23], "minutes": [1, 9], "say": "{hour} oh {minute} p.m."},
+      {"hours": [0, 11], "minutes": [10, 59], "say": "{hour} {minute} a.m."},
+      {"hours": [12, 23], "minutes": [10, 59], "say": "{hour} {minute} p.m."}
+    ],
+    "sentences": {
+      "timer": "Timer for {length}.",
+      "alarmToday": "Alarm set for {alarmTime}, today.",
+      "alarmTomorrow": "Alarm set for {alarmTime}, tomorrow.",
+      "clock": "It is {time}.",
+      "stopped": "Stopped.",
+      "nothing": "Nothing is ringing.",
+      "past": "That time has already passed today.",
+      "unknown": "I did not get that."
+    }
+  }
+}

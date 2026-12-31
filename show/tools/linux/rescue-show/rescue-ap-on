@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# rescue-ap-on IFACE: have the Wi-Fi driver make the interface the rescue system's own network is opened on.
+#
+# mt76x8_wlan (Show 5) makes ap0 only when it loads with RegP2pIfAtProbe 1, so it is loaded again. Never
+# "iw ... add ap0" on that driver: it panics (docs/devices.md, the MT7668's hazards). The other drivers take
+# an interface added with iw. Paths are settable for the tests.
+
+iface=${1:?}
+SYS=${SYS:-/sys}
+CFG=${CFG:-/run/fw/wifi.cfg}
+PROC_MODULES=${PROC_MODULES:-/proc/modules}
+
+[ -e "$SYS/class/net/$iface" ] && exit 0
+
+if grep -q '^mt76x8_wlan ' "$PROC_MODULES" 2>/dev/null; then
+	killall wpa_supplicant udhcpc 2>/dev/null
+	ifconfig wlan0 down 2>/dev/null
+	{ grep -v '^RegP2pIfAtProbe' "$CFG" 2>/dev/null; echo "RegP2pIfAtProbe 1"; } > "$CFG.new" && mv -f "$CFG.new" "$CFG"
+	rmmod mt76x8_wlan || exit 1
+	modprobe mt76x8_wlan || exit 1
+else
+	phy=$(cat "$SYS/class/net/wlan0/phy80211/name" 2>/dev/null)
+	iw phy "${phy:-phy0}" interface add "$iface" type __ap || exit 1
+fi
+
+n=0
+while [ ! -e "$SYS/class/net/$iface" ]; do
+	n=$((n + 1))
+	[ $n -lt "${AP_WAIT:-20}" ] || exit 1
+	sleep 1
+done

@@ -1,0 +1,2 @@
+# Read inside WSL by build-wpa-supplicant-show.sh: a CRLF checkout would break make and patch.
+* text eol=lf
