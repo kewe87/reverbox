@@ -327,23 +327,84 @@ def load():
     return module
 
 
-class Screen:
-    """What install-show5.py says and asks, on the program's screen and in its log. It also adds the one warning
-    before the first yes, and from the first step after it guards the writing against Ctrl+C."""
+# install-show5.py's list of parts, by its text key: what to say when one the Show cannot do without is missing.
+NEEDS = {'part_boot': 's_need_boot', 'part_wifi': 's_need_wifi', 'part_audio': 's_need_audio',
+         'part_fpga': 's_need_fpga', 'part_video': None, 'part_bluetooth': None, 'part_package': 's_need_package'}
 
-    def __init__(self, ctx, action, saved):
+
+class Screen:
+    """What install-show5.py says and asks, on the program's screen and in its log: the copy as one running line, the
+    list of parts as a short account. It also adds the one warning before the first yes, and from the first step
+    after it guards the writing against Ctrl+C. module: install-show5.py, whose words say which line is which."""
+
+    def __init__(self, ctx, action, saved, module):
         self.ctx, self.action, self.saved = ctx, action, saved
         self.lang = 'de' if ctx.ui.language == 'de' else 'en'
         self.out = sys.stdout  # the window, while what the tools print goes to the log
         self.app = self.guard = None
         self.warned = self.consented = self.declined = False
+        self.texts, self.boards = getattr(module, 'TEXTS', {}), getattr(module, 'BOARDS', {})
+        self.parts, self.logo = {}, False
+        self.running = self.untried = self.lacking = False
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
+        self.end_line()
         if self.guard:
             self.guard.__exit__()
+
+    def theirs(self, key):
+        """install-show5.py's own words for a key, or None where it has none."""
+        pair = self.texts.get(key)
+        return pair[0 if self.lang == 'de' else 1] if pair else None
+
+    def end_line(self):
+        if self.running:
+            self.out.write('\n')
+            self.out.flush()
+            self.running = False
+
+    def listed(self, line):
+        """Whether this is a line of install-show5.py's list of parts. It is noted for a short account, which is said
+        with the last of them, and kept off the screen."""
+        if not self.theirs('report'):
+            return False
+        for key in NEEDS:
+            head = self.theirs(key) + ': '
+            if line.startswith(head):
+                self.parts[key] = line[len(head):].startswith(self.theirs('found'))
+                return True
+        if line in (self.theirs('kaeru_known'), self.theirs('kaeru_unknown')):
+            self.logo = line == self.theirs('kaeru_known')
+            return True
+        if line.startswith('Panel: '):
+            self.untried = not line.endswith('(%s)' % self.theirs('panel_ok'))
+            return True
+        report = self.theirs('report').split('%s')[0]
+        if line.startswith(report):
+            self.account(line[len(report):])
+            return True
+        heads = ['Revision: ', self.theirs('ready'), self.theirs('not_ready').split('%s')[0]]
+        return line.startswith(tuple(heads + [board['name'] + '  ' for board in self.boards.values()]))
+
+    def account(self, path):
+        ui, name = self.ctx.ui, name_of(self.ctx, INSTALLS)
+        needed = [need for key, need in NEEDS.items() if need and not self.parts.get(key)]
+        self.lacking = bool(needed)
+        ui.say()
+        if needed:
+            ui.say('s_lacking', name=name)
+            for need in needed:
+                ui.say(need)
+        else:
+            ui.say('s_ready', name=name)
+            ui.say('s_bluetooth_yes' if self.parts.get('part_bluetooth') else 's_bluetooth_no')
+            ui.say('s_logo_yes' if self.logo else 's_logo_no')
+        if self.untried:
+            ui.say('s_untried')
+        ui.say('s_report', path=path)
 
     def window(self):
         return contextlib.redirect_stdout(self.out)
@@ -363,16 +424,31 @@ class Screen:
             adb.stdin, adb.spawn = subprocess.DEVNULL, update.own_group()
 
     def say(self, text):
+        self.end_line()
         with self.window():
-            self.ctx.ui.put(text)
+            if self.listed(text):
+                self.ctx.log.write('installer: ' + text)
+            else:
+                self.ctx.ui.put(text)
 
     def progress(self, step, steps, text):
+        if not self.consented and self.action != 'restore':  # the copy is being made: one line that counts
+            self.ctx.log.write('installer: [%d/%d] %s' % (step, steps, text))
+            self.out.write('\r  ' + self.ctx.ui.t('s_saving', step=step, steps=steps))
+            self.out.flush()
+            self.running = True
+            if step == steps:
+                self.end_line()
+            return
         if self.consented:
             self.writing()
         self.say('[%d/%d] %s' % (step, steps, text))
 
     def confirm(self, question):
         ui = self.ctx.ui
+        self.end_line()
+        if question == self.theirs('confirm'):  # what it says besides is in the warning above it
+            question = ui.t('s_confirm')
         with self.window():
             if not self.warned:
                 self.warned = True
@@ -425,7 +501,7 @@ def act(ctx, module, unit, action, saved):
     ui.say()
     if action != 'restore':
         ui.say('s_first_again' if unfinished(state_of(saved)) else 's_first')
-    screen = Screen(ctx, action, saved)
+    screen = Screen(ctx, action, saved, module)
     try:
         screen.app = module.Show5(screen, work=backup_home(), adb=cable.adb, fastboot=cable.fastboot,
                                   packages=packages, serial=unit.serial)
@@ -447,6 +523,8 @@ def act(ctx, module, unit, action, saved):
             ui.say('s_not_finished', folder=backup_home())
             ui.say('see_log', path=ctx.log.path)
             return 1
+        if screen.lacking and str(e).startswith(screen.theirs('not_ready').split('%s')[0]):
+            raise Stop('s_missing', '', str(e))  # what is lacking was said above, in plain words
         raise Stop('s_failed' if isinstance(e, module.Fail) else 's_disk', '', str(e), text=str(e))
     ui.say()
     if action == 'check':
@@ -588,13 +666,32 @@ texts({
                       'First Reverbox is fetched and the backup of the Show is checked.\n'
                       'It takes some minutes; leave it connected.'),
     's_warning':('ACHTUNG, bitte vor der Antwort lesen:\n'
-                  '- Alle Daten auf dem Show werden gelöscht.\n'
+                  '- Alle Daten auf dem Show werden gelöscht, und Fire OS wird ersetzt.\n'
                   '- Zieh Strom und USB-Kabel nicht ab, bis das Programm fertig ist.\n'
                   '- Das Startlogo wird in den Bootloader geschrieben (außer oben steht, dass es ausgelassen wird).',
                   'WARNING, please read before you answer:\n'
-                  '- All data on the Show is erased.\n'
+                  '- All data on the Show is erased, and Fire OS is replaced.\n'
                   '- Do not unplug the power or the USB cable until the program is done.\n'
                   '- The boot logo is written into the bootloader (unless it says above that it is left alone).'),
+    's_confirm': ('Jetzt installieren?', 'Install now?'),
+    's_saving': ('Sichere den Show: %(step)d von %(steps)d', 'Saving the Show: %(step)d of %(steps)d'),
+    's_ready': ('%(name)s: alles Nötige gefunden.', '%(name)s: everything needed was found.'),
+    's_lacking': ('%(name)s: Es fehlt etwas:', '%(name)s: something is missing:'),
+    's_bluetooth_yes': ('Bluetooth: dabei', 'Bluetooth: included'),
+    's_bluetooth_no': ('Bluetooth: nicht dabei', 'Bluetooth: not included'),
+    's_logo_yes': ('Startlogo von Reverbox: dabei', 'Reverbox boot logo: included'),
+    's_logo_no': ('Startlogo von Reverbox: nicht dabei, das bisherige Logo bleibt',
+                  'Reverbox boot logo: not included, the present logo stays'),
+    's_untried': ('Hinweis: Das Display dieses Show ist noch nicht erprobt. Der Bildschirm kann dunkel bleiben.',
+                  'Note: the screen of this Show has not been tried yet. It may stay dark.'),
+    's_report': ('Bericht: %(path)s', 'Report: %(path)s'),
+    's_need_boot': ('- die ursprüngliche Startsoftware von Fire OS', "- Fire OS's original start-up software"),
+    's_need_wifi': ('- der WLAN-Treiber aus dem alten System', '- the Wi-Fi driver of the old system'),
+    's_need_audio': ('- die Klang-Einstellungen der Lautsprecher', "- the speakers' sound settings"),
+    's_need_fpga': ('- das Steuerprogramm der Mikrofone', "- the microphones' control program"),
+    's_need_package': ('- das Installationspaket von Reverbox', "- Reverbox's install package"),
+    's_missing': ('Der Show lässt sich so nicht einrichten. Am Gerät wurde nichts geändert.',
+                  'The Show cannot be set up like this. Nothing was changed on the device.'),
     's_warning_restore': ('ACHTUNG: Zieh Strom und USB-Kabel nicht ab, bis das Programm fertig ist.',
                           'WARNING: do not unplug the power or the USB cable until the program is done.'),
     's_left': ('Die Einrichtung eines Echo Show wurde auf diesem Computer angefangen und nicht beendet.\n'

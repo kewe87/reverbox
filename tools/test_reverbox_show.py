@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,11 @@ class Show5:
 ANSWERS = 'j\n%s\n%s\nKüche\n' % (SSID, TYPED_WORD)
 
 
+def as_a_terminal_shows(text):
+    """A line written over after a carriage return shows only what was written last."""
+    return '\n'.join(line.rstrip('\r').rsplit('\r', 1)[-1] for line in text.split('\n'))
+
+
 def show(state='recovery', product='checkers', serial=SERIAL, **more):
     return dict(serial=serial, state=state, product=product, **more)
 
@@ -225,7 +231,7 @@ class Installing(WithStandIn):
         self.assertEqual(text.count('ACHTUNG, bitte vor der Antwort lesen'), 1)
         for needle in ('Alle Daten auf dem Show werden gelöscht', 'Strom und USB-Kabel nicht ab', 'in den Bootloader'):
             self.assertIn(needle, text)
-        self.assertLess(text.index('Sichere das System'), text.index('ACHTUNG'))
+        self.assertLess(text.index('Sichere den Show: 1 von 2'), text.index('ACHTUNG'))
         self.assertLess(text.index('ACHTUNG'), text.index('Jetzt installieren?'))
         self.assertIn('Behalte diesen Ordner', text)
         self.assertIn(self.backup_home, text)
@@ -593,8 +599,9 @@ class RealInstaller(Cabled):
             app.serial = serial
             return app
         # Its own words name the files of its copy ("p12-system"), which the program's words never do.
-        for patcher in (mock.patch.object(shows, 'load', lambda: types.SimpleNamespace(Show5=installer,
-                                                                                        Fail=theirs.m.Fail)),
+        module = types.SimpleNamespace(Show5=installer, Fail=theirs.m.Fail, TEXTS=theirs.m.TEXTS,
+                                       BOARDS=theirs.m.BOARDS)
+        for patcher in (mock.patch.object(shows, 'load', lambda: module),
                         mock.patch.object(programm, 'JARGON', programm.re.compile(r'\b(slot|manifest|mdns)\b'))):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -627,6 +634,54 @@ class RealInstaller(Cabled):
         self.assertEqual(code, 0, text)
         self.assertIn('Weitermachen', text)
         self.assertIn('Fertig. Reverbox läuft.', text)
+
+    def test_the_screen_says_it_for_a_layman(self):
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 0, text)
+        screen = as_a_terminal_shows(text)
+        self.assertEqual(screen.count('Sichere den Show:'), 1)
+        self.assertRegex(screen, r'Sichere den Show: (\d+) von \1\n')
+        before_the_yes = screen.split('ACHTUNG')[0]
+        for jargon in ('p12', 'p1-', 'boot0', 'expdb', ' MB)', 'Panel:', 'Revision:', 'partition', 'FPGA', 'Ergebnis:',
+                       'kaeru'):
+            self.assertNotIn(jargon, before_the_yes)
+        for needle in ('Echo Show 5 (1. Generation): alles Nötige gefunden.', 'Bluetooth: nicht dabei',
+                       'Startlogo von Reverbox: dabei', 'Bericht: ' + self.backup_home):
+            self.assertIn(needle, screen)
+        self.assertNotIn('Display', screen)
+        self.assertEqual(screen.count('Alle Daten auf dem Show werden gelöscht'), 1)
+        self.assertIn('  Jetzt installieren? [j/N] ', screen)
+        self.assertIn('Sichere p12-system (48 MB)', self.log())
+
+    def test_yes_in_words(self):
+        for language, yes, question in (('de', 'ja', 'Jetzt installieren? [j/N]'),
+                                        ('en', 'yes', 'Install now? [y/N]')):
+            os.environ['REVERBOX_LANG'] = language
+            self.rig.unit.__init__(self.theirs.Base.originals(), self.rig.unit.fw_env)
+            shutil.rmtree(self.backup_home, ignore_errors=True)
+            code, text = self.run_program(typed=ANSWERS.replace('j\n', yes + '\n', 1))
+            self.assertEqual(code, 0, text)
+            self.assertIn(question, text)
+            self.assertTrue(self.rig.unit.booted)
+
+    def test_an_untried_screen_is_pointed_out(self):
+        unit = self.rig.unit
+        unit.cmdline = unit.cmdline.replace(self.theirs.PANEL, 'st7701s_wsvga_dsi_vdo_checkers_other')
+        code, text = self.run_program(typed='n\n')
+        self.assertEqual(code, 0, text)
+        self.assertIn('Das Display dieses Show ist noch nicht erprobt.', text)
+        self.assertEqual(text.count('Alle Daten auf dem Show werden gelöscht'), 1)
+
+    def test_what_is_lacking_in_plain_words(self):
+        self.rig.patch(self.theirs.m.extract_fpga.KNOWN, 'i2s_to_spi_4ch_v193.bin', (1, '0' * 64))
+        code, text = self.run_program(typed=ANSWERS)
+        self.assertEqual(code, 1, text)
+        for needle in ('Echo Show 5 (1. Generation): Es fehlt etwas:', '- das Steuerprogramm der Mikrofone',
+                       'Der Show lässt sich so nicht einrichten. Am Gerät wurde nichts geändert.'):
+            self.assertIn(needle, text)
+        for jargon in ('FPGA', 'Ergebnis:', 'alles Nötige', 'ACHTUNG'):
+            self.assertNotIn(jargon, text)
+        self.assertEqual(self.rig.unit.writes, [])
 
     def test_saying_no_writes_nothing(self):
         before = dict(self.rig.unit.parts)
