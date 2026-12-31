@@ -42,6 +42,9 @@ ASSETS = ('reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb',
 NOTICES = ('NOTICE', 'reverbox-licenses.zip')
 # The Echo Shows (tools/ci-build-show.sh): {board in the manifest's key: board the rescue package names}.
 SHOWS = {'athena': 'athena', 'cronos618': 'cronos'}
+# The Echo Show 8 2nd gen's installer takes these two as well, so the manifest names them. The Show 5's boot image
+# is the one its root filesystem carries.
+ATHENA_IMAGES = ('reverbox-system-athena-%s.img.gz', 'reverbox-boot-athena-%s.img')
 # In the collapsed part of the release text, after the paragraph on the Echo 2nd gen's kernels.
 SHOW_PARAGRAPH = (
     'The Echo Show 5 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71 with TECHO5\'s patches (GPL-2.0). The '
@@ -81,9 +84,13 @@ def show_rescue(board):
     return name + '.tar.gz', name + '.manifest.json', name + '.manifest.json.sig'
 
 
+def athena_images(version):
+    return [n % version for n in ATHENA_IMAGES]
+
+
 def show_names(version):
     """The Echo Shows' files as the build makes them."""
-    return ([show_rootfs(b, version) for b in SHOWS] +
+    return ([show_rootfs(b, version) for b in SHOWS] + athena_images(version) +
             ['reverbox-kernel-athena-618-source.tar.xz', 'reverbox-kernel-athena-618.config',
              'reverbox-kernel-cronos618-source.tar.xz', 'reverbox-kernel-cronos618.config',
              'reverbox-wifi-cronos618-source.tar.xz'] +
@@ -116,7 +123,7 @@ def release_names(version):
 
 def manifest_assets(version):
     """Every file the manifest names besides the daemon and the root filesystems."""
-    return list(assets(version)) + [n for b in SHOWS for n in show_rescue(b)]
+    return list(assets(version)) + athena_images(version) + [n for b in SHOWS for n in show_rescue(b)]
 
 
 def read_text(path):

@@ -10,8 +10,9 @@
 # Their source is in show/ (tools/import-show.py). package takes VERSION and TECHO5_BASE (tools/release.env),
 # both kernels from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times (default: the commit's).
 # CI_WORK (default build/ci) holds downloads and everything in between; its path has to be without spaces.
-# The kernels need an aarch64 cross gcc, bc, bison, flex, libssl-dev, libelf-dev and cpio; package needs qemu-user
-# with binfmt, user namespaces (uidmap), autotools, xxd and plistutil.
+# The kernels need an aarch64 cross gcc, bc, bison, flex, libssl-dev, libelf-dev and cpio, and the Show 5's Go on
+# PATH too (its boot image carries the rescue loader's check); package needs qemu-user with binfmt, user namespaces
+# (uidmap), autotools, xxd, plistutil and e2fsprogs.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
@@ -64,8 +65,17 @@ kernel_key() {
 	board "$1"
 	local dir=show/tools/linux/athena/kernel
 	[ "$1" = athena ] || dir=show/tools/linux/mt8163/kernel
-	(cd "$ROOT" && { find "$dir" show/tools/linux/mainline -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
+	# The Show 5's boot image carries the rescue loader and its check program.
+	local loader=()
+	[ "$1" = athena ] || loader=(show/tools/linux/rescue-show/loader.sh show/echod/cmd/t5-sigverify show/echod/go.mod)
+	(cd "$ROOT" && { find "$dir" show/tools/linux/mainline "${loader[@]}" -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
 		sha256sum tools/ci-build-show.sh; }) | sha256sum | cut -d' ' -f1
+}
+
+# The check the rescue loader trusts, built with Reverbox's release key (tag reverbox), into $1.
+sigverify() {
+	(cd "$SHOW/echod" && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+		go build -tags reverbox -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o "$1" ./cmd/t5-sigverify)
 }
 
 # What the Shows' scripts fetch: Alpine's base, busybox.static, apk.static and the wake word models.
@@ -105,11 +115,7 @@ kernel() {
 	local out=$ROOT/build/kernel-$1 work=$CI_WORK/kernel-$1
 	mkdir -p "$out" "$work"
 	if [ "$1" = athena ]; then
-		# The check of the source archive for this computer's user name also matches file names the kernel
-		# itself has ("runner.sh", and GitHub's user is "runner"). Built as root in a user namespace of its own,
-		# there is no name to match; the checks for paths stay.
-		WORK=$work OUT=$work/out USER=root SUDO_USER= unshare --map-root-user \
-			bash "$SHOW/tools/linux/athena/kernel/build.sh"
+		WORK=$work OUT=$work/out bash "$SHOW/tools/linux/athena/kernel/build.sh"
 		cp "$work/out/boot-athena.img" "$out/boot-athena.img"
 		cp "$work/out/kernel.config" "$out/reverbox-kernel-athena-618.config"
 		cp "$work"/out/linux-*-techo5-athena-source.tar.xz "$out/reverbox-kernel-athena-618-source.tar.xz"
@@ -120,8 +126,9 @@ kernel() {
 		die "the Show 5's kernel needs Clang and LLD 21 (Ubuntu 26.04: clang-21 lld-21 llvm-21)"
 	inputs
 	wifi_source "$CI_WORK/mt76x8"
+	sigverify "$work/t5-sigverify"
 	PATH=$LLVM_BIN:$PATH BOARD=cronos LLVM=1 WORK=$work OUT=$work/out AMZSRC=$CI_WORK/mt76x8 \
-		BUSYBOX=$INPUTS/busybox.static bash "$SHOW/tools/linux/mt8163/kernel/build.sh"
+		BUSYBOX=$INPUTS/busybox.static T5R_SIGVERIFY=$work/t5-sigverify bash "$SHOW/tools/linux/mt8163/kernel/build.sh"
 	cp "$work/out/boot-cronos.img" "$work/out/rootfs-modules-cronos.tar.gz" "$out/"
 	cp "$work/out/kernel.config" "$out/reverbox-kernel-cronos618.config"
 	cp "$work"/out/linux-*-techo5-mt8163-source.tar.xz "$out/reverbox-kernel-cronos618-source.tar.xz"
@@ -230,6 +237,30 @@ print('written ' + out)
 PY
 }
 
+# The Show 8's own two files: its system partition's image (the rescue system with the loader, slot a with this
+# release's root filesystem) and its boot image. Into $1, with the rescue system's package database in
+# $2/store-db.tar.gz for the source archive.
+store() {
+	local out=$1 work=$2
+	sigverify "$work/t5-sigverify"
+	T5R_SIGVERIFY=$work/t5-sigverify APK="$HOME/apk/apk.static" bash "$SHOW/tools/linux/athena/mkstore.sh" \
+		-r "$out/reverbox-rootfs-athena-$VERSION.tar.gz" -k none -i "$INPUTS" -w "$CI_WORK/athena-store" \
+		-o "$work/system.img"
+	# The check the installer makes of a release's image, made here too.
+	python3 - "$SHOW/tools" "$work/system.img" <<'PY'
+import importlib.util, os, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location('install_athena', os.path.join(sys.argv[1], 'install-athena.py'))
+inst = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inst)
+inst.check_rescue_loader(sys.argv[2])
+inst.check_image(sys.argv[2])
+PY
+	gzip -n -9 -c "$work/system.img" > "$out/reverbox-system-athena-$VERSION.img.gz"
+	cp "$ROOT/build/kernel-athena/boot-athena.img" "$out/reverbox-boot-athena-$VERSION.img"
+	tar -czf "$work/store-db.tar.gz" -C "$CI_WORK/athena-store/root" lib/apk/db/installed
+}
+
 package() {
 	local v b
 	show_software
@@ -243,6 +274,9 @@ package() {
 		[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||
 			die "no kernel in build/kernel-$b"
 	done
+	# A release's Show 5 boot image carries the rescue loader, also one that came from the cache.
+	python3 "$SHOW/tools/linux/mt8163/kernel/check-boot.py" --board cronos --system --require-loader \
+		--baseline "$SHOW/tools/linux/mt8163/kernel/hardening-baseline-cronos-llvm.json" "$ROOT/build/kernel-cronos618/boot-cronos.img"
 	local out=${CI_OUT:-$ROOT/build/dist-show} work=$CI_WORK/show
 	rm -rf "$work" "$out"
 	mkdir -p "$work" "$out"
@@ -260,11 +294,12 @@ package() {
 	done
 	cmp "$work/NOTICE-athena" "$work/NOTICE-cronos618" || die "the two root filesystems carry different NOTICEs"
 	cp "$work/NOTICE-athena" "$out/NOTICE-show"
+	store "$out" "$work"
 
 	cp "$ROOT"/build/kernel-athena/reverbox-* "$ROOT"/build/kernel-cronos618/reverbox-* "$out/"
 	python3 "$HERE/linux/reverbox-sources.py" --version "$VERSION" --cache "$CI_WORK/sources-cache" \
 		--show "$out/reverbox-rootfs-athena-$VERSION.tar.gz" "$out/reverbox-rootfs-cronos618-$VERSION.tar.gz" \
-		--out "$out/reverbox-show-third-party-sources.tar.gz"
+		"$work/store-db.tar.gz" --out "$out/reverbox-show-third-party-sources.tar.gz"
 	rm -rf "$SHOW/bin"
 	(cd "$out" && sha256sum -- * > "$work/SHA256SUMS")
 	cp "$work/SHA256SUMS" "$out/SHA256SUMS"

@@ -236,6 +236,14 @@ class LikeReleaseScript(unittest.TestCase):
             pattern = re.sub(r'athena|cronos618', r'(?:athena|cronos618|\\$b|\\$1)', pattern)
             self.assertRegex(build, pattern, name)
 
+    def test_the_shows_build_puts_the_rescue_loader_in_and_insists_on_it(self):
+        build = ci.read_text(os.path.join(HERE, 'ci-build-show.sh'))
+        self.assertIn('-tags reverbox -trimpath -buildvcs=false', build)
+        self.assertRegex(build, r'T5R_SIGVERIFY=\$work/t5-sigverify bash "\$SHOW/tools/linux/mt8163/kernel/build.sh"')
+        self.assertRegex(build, r'T5R_SIGVERIFY=\$work/t5-sigverify APK=.* bash "\$SHOW/tools/linux/athena/mkstore.sh"')
+        self.assertIn('--board cronos --system --require-loader', build)
+        self.assertIn('inst.check_rescue_loader(', build)
+
     def test_the_shows_build_pins_what_the_other_does(self):
         build, show = (ci.read_text(os.path.join(HERE, n)) for n in ('ci-build.sh', 'ci-build-show.sh'))
         for name in ('ZIG', 'ZIG_URL', 'ZIG_SHA256'):
@@ -365,6 +373,8 @@ class Verify(Temp):
             (lambda m: m['rootfs'].update({'arm-athena': m['rootfs']['arm-cronos618'],
                                            'arm-cronos618': m['rootfs']['arm-athena']}), 'root filesystems are'),
             (lambda m: m['rootfs'].pop('arm-athena'), 'the manifest names'),
+            (lambda m: m['assets'].pop('reverbox-boot-athena-%s.img' % VERSION), 'the manifest names'),
+            (lambda m: m['assets'].pop('reverbox-system-athena-%s.img.gz' % VERSION), 'the manifest names'),
         )
         for change, why in cases:
             a_signed_manifest(self.folder, self.pem, change)
@@ -628,7 +638,7 @@ class ProgramZip(Temp):
             data = self.files['Reverbox/' + name]
             self.assertEqual(data.count(b'\r\n'), data.count(b'\n'), name)
         for name, data in self.files.items():
-            if not name.endswith(('.cmd', '.txt')):
+            if not name.endswith(('.cmd', '.txt', '.bin')):     # the Shows' logo pictures are not text
                 self.assertNotIn(b'\r\n', data, name)
 
     def test_holds_what_the_program_loads_and_no_tests(self):
@@ -647,8 +657,12 @@ class ProgramZip(Temp):
                     if re.fullmatch(r'[\w-]+(\.py|\.sh)?', node.value):
                         used.add(node.value)
             # image.py's release_618 reads the kernel's build script: release.ps1's check, not the program's.
-            for other in used - {'build-kernel-61.sh'}:
-                for folder in ('tools', 'tools/linux'):
+            # The Shows' tools find theirs under show/; 'bootctl' is what install-athena.py calls an answer of the
+            # unit's, not a file it reads.
+            folders = ('show/tools', 'show/tools/linux', 'show/tools/linux/mt8163/kernel',
+                       'show/tools/linux/athena/uboot') if name.startswith('show/') else ('tools', 'tools/linux')
+            for other in used - {'build-kernel-61.sh'} - ({'bootctl'} if name.startswith('show/') else set()):
+                for folder in folders:
                     if os.path.isfile(os.path.join(ROOT, folder, other)):
                         self.assertIn('%s/%s' % (folder, other), names, '%s loads %s' % (name, other))
 
@@ -657,8 +671,11 @@ class ProgramZip(Temp):
         folder = os.path.join(self.tmp, 'a # folder')
         with zipfile.ZipFile(path) as z:
             z.extractall(folder)
-        for tool in ('reverbox', 'install', 'update-boot', 'backup', 'install-rescue', 'build-rescue', 'set-wifi'):
-            r = subprocess.run([sys.executable, '-B', os.path.join(folder, 'Reverbox', 'tools', tool + '.py'), '--help'],
+        tools = ['tools/%s.py' % n for n in ('reverbox', 'install', 'update-boot', 'backup', 'install-rescue',
+                                              'build-rescue', 'set-wifi')]
+        tools += ['show/tools/%s.py' % n for n in ('install-show', 'install-athena', 'install-cronos618')]
+        for tool in tools:
+            r = subprocess.run([sys.executable, '-B', os.path.join(folder, 'Reverbox', *tool.split('/')), '--help'],
                                capture_output=True, cwd=self.tmp)
             self.assertEqual(r.returncode, 0, (tool, r.stderr))
 

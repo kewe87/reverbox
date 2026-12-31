@@ -30,8 +30,18 @@ FILES = (
     'tools/linux/netfetch.py',
     'tools/linux/back-to-linux.sh', 'tools/linux/init', 'tools/linux/init-rescue', 'tools/linux/mkimage.py',
     'tools/linux/readmisc.sh', 'tools/linux/kernel-618-probe/init', 'tools/linux/kernel-618-probe/log',
+    # The Echo Shows' installers, with what they load. They stay under show/: their techo5lib.py is not the
+    # Echo's tool of that name.
+    'show/LICENSE', 'show/NOTICE',
+    'show/tools/cronos49-pins.txt', 'show/tools/install-athena.py', 'show/tools/install-cronos618.py',
+    'show/tools/install-show.py', 'show/tools/sparrow_ext4.py', 'show/tools/techo5lib.py',
+    'show/tools/linux/athena/uboot/pack-uboot.py',
+    'show/tools/linux/mt8163/kernel/check-boot.py', 'show/tools/linux/mt8163/kernel/check-hardening.py',
+    'show/tools/linux/mt8163/kernel/extract_fpga.py',
+    'show/tools/linux/mt8163/kernel/hardening-baseline-cronos-llvm.json',
+    'show/tools/linux/mt8163/kernel/install-fpga-fw.sh', 'show/tools/linux/mt8163/kernel/pack.py',
 )
-FOLDERS = ('tools/linux/rootfs',)  # with everything in it
+FOLDERS = ('tools/linux/rootfs', 'show/tools/boot-logo')  # with everything in them
 START = ('tools/program-start.txt', 'START-HERE.txt')  # in the repository, in the ZIP
 
 
