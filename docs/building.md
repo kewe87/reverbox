@@ -323,6 +323,35 @@ The daemon and the Rescue Mode program come out the same, on Windows and Linux, 
 version and `SOURCE_DATE_EPOCH` (the daemon carries its build date). GitHub takes the time of the commit; set the
 same before a local build. The programs built from others' sources can differ between computers.
 
+## Echo Show 5 and 8 (2nd gen)
+
+Their source is in [show/](../show/), a snapshot of one commit of the Shows' source. Do not edit it here: change
+the source and take it over again.
+
+```
+python3 tools/import-show.py --source <repository with the Shows' source> --commit <commit>
+```
+
+[tools/ci-build-show.sh](../tools/ci-build-show.sh) builds everything a release has for them, on Linux (Ubuntu
+24.04), from public sources: the two kernels, then the daemon, the root filesystems, the Rescue Mode packages and
+the source archive.
+
+```
+bash tools/ci-build-show.sh kernel athena
+bash tools/ci-build-show.sh kernel cronos618
+VERSION=v2026.12.5 TECHO5_BASE=v1.6.91 bash tools/ci-build-show.sh package
+```
+
+The echo canceller, the GPU helper with its Mesa and the video and JPEG decoders are taken ready-built from
+TECHO5's release of the same base, pinned by their sha256 in the script.
+
+### Rescue Mode package of a Show
+
+A release has, for each board, `reverbox-show-rescue-<board>.tar.gz`, `.manifest.json` and
+`.manifest.json.sig`. On the Show they are named `rescue.tar.gz`, `manifest.json` and `manifest.json.sig` in
+`/store/techo5-rescue/` ([show/docs/rescue-show.md](../show/docs/rescue-show.md)). It is installed by hand and
+needs the loader in the Show's boot system, which the release's images do not bring yet.
+
 ## Where things default
 
 Everything goes into git-ignored folders in this checkout, and each can be moved with an environment

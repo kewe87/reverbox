@@ -33,8 +33,8 @@ Echo Show zeigt außerdem dein Dashboard.
 | Gerät | Stand |
 |---|---|
 | Echo 2. Generation (2017, Modell **XC56PY**) | Veröffentlicht |
-| Echo Show 8 2. Generation | Läuft auf unseren Geräten, noch nicht veröffentlicht |
-| Echo Show 5 2. Generation | Läuft auf unseren Geräten, noch nicht veröffentlicht |
+| Echo Show 8 2. Generation | Updates sind veröffentlicht; noch kein Installationsprogramm |
+| Echo Show 5 2. Generation | Updates sind veröffentlicht; noch kein Installationsprogramm |
 
 Andere Echo-Geräte werden nicht unterstützt. Reverbox ist für alle, die Home Assistant betreiben.
 
@@ -105,8 +105,9 @@ Was sich in jeder Version geändert hat, steht im Änderungsprotokoll:
 
 **Bekannte Einschränkungen**
 
-- Echo Shows: Sie gehören noch zu keinem Release. Installieren und Aktualisieren aus einem Release sind nicht getestet,
-  der Rettungsmodus auch nicht.
+- Echo Shows: Ein Release bringt Updates für einen Show, auf dem schon Reverbox läuft. Einen Show neu einzurichten,
+  gehört noch nicht zu Reverbox. Das Update aus einem Release und der Rettungsmodus aus einem Release sind noch nicht
+  an einem Gerät getestet.
 - Eine Neuinstallation mit dem aktuellen Installationsprogramm ist noch nicht an einem Gerät getestet.
 - Die Ersteinrichtung eines Echo der 2. Generation über das USB-Kabel ist noch nicht an einem echten Gerät getestet.
 - Das eigene WLAN des Rettungsmodus ist noch nicht an einem Gerät getestet.

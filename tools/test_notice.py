@@ -4,7 +4,8 @@ go into the image. Run: python3 tools/test_notice.py
 licenses/DEPENDENCIES.tsv lists the Go modules (path, version, license), licenses/BUNDLED.tsv the code and
 files copied into the programs or the image (path or names, license, source). Bring both up to date with the
 daemon: in echod/, GOOS=linux GOARCH=arm GOARM=7 go list -tags dot,reverbox -deps ./cmd/echod and
--tags dot -deps ./cmd/techo5-rescue."""
+-tags dot -deps ./cmd/techo5-rescue. The modules that only the Echo Shows' programs carry (show/echod, -tags
+reverbox) are listed too, since the release's NOTICE and license archive cover all three devices."""
 import importlib.util
 import os
 import re

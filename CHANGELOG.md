@@ -12,6 +12,15 @@ Released 31 December 2026 · [Release and files](https://github.com/kewe87/rever
 This version is based on TECHO5 v1.6.91 with Reverbox's own changes. The voice software is now part of Reverbox and
 in this repository. Compared with 2026.12.4:
 
+### 📺 Echo Show 5 and Echo Show 8 (2nd gen)
+
+- For the first time, a release brings them too: system, kernel (Linux 6.18.71) and daemon, signed like the Echo's.
+- A Show that already runs Reverbox updates in Home Assistant. Setting up a Show from scratch is not part of
+  Reverbox yet.
+- The files for Rescue Mode on the Shows come with the release. For now they are only for experienced users:
+  [how it works](docs/building.md#rescue-mode-package-of-a-show).
+- Their source is in [show/](show/), taken from one commit by `tools/import-show.py`.
+
 ### ⚠️ Good to know before you update
 
 - 🔇 **Wake word during replies is off after the update.** To turn it on again, use the switch *Wake word during

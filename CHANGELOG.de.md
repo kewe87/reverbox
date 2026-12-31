@@ -13,6 +13,15 @@ Veröffentlicht am 31. Dezember 2026 · [Release und Dateien](https://github.com
 Diese Version baut auf TECHO5 v1.6.91 mit eigenen Änderungen von Reverbox auf. Die Sprachsoftware gehört jetzt zu
 Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
 
+### 📺 Echo Show 5 und Echo Show 8 (2. Generation)
+
+- Zum ersten Mal bringt ein Release auch sie: System, Kernel (Linux 6.18.71) und Sprachdienst, signiert wie beim Echo.
+- Ein Show, auf dem schon Reverbox läuft, aktualisiert sich in Home Assistant. Einen Show neu einzurichten, gehört
+  noch nicht zu Reverbox.
+- Die Dateien für den Rettungsmodus der Shows liegen beim Release. Vorerst sind sie nur für Fortgeschrittene:
+  [so geht es](docs/building.md#rescue-mode-package-of-a-show) (englisch).
+- Ihr Quellcode liegt in [show/](show/), aus einem Stand übernommen mit `tools/import-show.py`.
+
 ### ⚠️ Vor dem Update wichtig
 
 - 🔇 **„Weckwort während der Antwort“ ist nach dem Update aus.** Du schaltest es wieder ein mit dem Schalter *Wake word
