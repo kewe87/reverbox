@@ -824,13 +824,15 @@ devof() {
 
 # one_volume <booted slot>: the running slot, the other slot and the store are on one filesystem and neither
 # slot is a mount point of its own (a slot on its own volume, system_a or system_b, holds one tree and
-# cannot take the room of the store). In place is only for a store with all of it on userdata.
+# cannot take the room of the store). In place is only for a store with all of it on userdata. A read-only
+# mount on a slot is not a volume: boot.sh makes the running slot read-only that way (t5_root_ro).
 one_volume() {
 	d=$(devof "$STORE")
 	[ -n "$d" ] || return 1
 	for s in a b; do
 		[ "$(devof "$STORE/slots/$s")" = "$d" ] || return 1
-		grep -q " $STORE/slots/$s " "${MOUNTS_FILE:-/proc/mounts}" 2>/dev/null && return 1
+		bx awk -v m="$STORE/slots/$s" '$2 == m && $4 !~ /(^|,)ro(,|$)/ { f = 1 } END { exit !f }' \
+			"${MOUNTS_FILE:-/proc/mounts}" 2>/dev/null && return 1
 	done
 	return 0
 }

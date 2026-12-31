@@ -7,10 +7,11 @@ Nothing of any one unit goes in: no firmware (each unit adopts its own into the 
 no Home Assistant identity, so it can be published. The boot image is not in it: the installer builds that
 per unit. Inputs (docs/building.md): the Alpine base, busybox.static, apks-dot/, apks-bt-dot/,
 apks-rootfs-dot/ and apks-hotspot-dot/ in REVERBOX_INPUTS (default inputs/), and bin/wmtup,
-build/bluealsa/bluealsa, build/wpa_supplicant-radar/wpa_supplicant (build-wpa-supplicant.sh; it takes the
-place of the package's), and the vendor-wake helpers (pryon_stream and vendorwake-exec, built by TECHO5's
+build/bluealsa/bluealsa, wpa_supplicant, wpa_cli and wpa_passphrase in build/wpa_supplicant-radar
+(build-wpa-supplicant.sh; they take the place of the package's), build/shairport-classic/shairport-sync
+(build-shairport-classic.sh) and the vendor-wake helpers (pryon_stream and vendorwake-exec, built by TECHO5's
 tools/vendorwake/build.sh with the Android NDK); bin/techo5-shairport-sync and bin/techo5-nqptp (AirPlay 2)
-when both are.
+when both are. packages.sha256 names the sha256 of every package and of busybox.static.
 
 btbridge is echod itself: /usr/local/bin/btbridge is a hard link to /usr/local/bin/echod, which runs as the
 program it is named for (TECHO5's echod/cmd/internal/multicall), so the image carries one Go runtime rather
@@ -28,6 +29,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -70,6 +72,10 @@ def multicall_links(daemon, names):
 # image) and no file left in the image names it, as dlopen() would; check_image() checks the second again on
 # every build. The sonames are what it looks for.
 DROP_UNUSED = (
+    # The package database. The base image's names the base's own versions, and the packages are unpacked
+    # here without apk, so it would list what is not there. Nothing on the unit reads it, and apk could not
+    # install onto a read-only root.
+    ('lib/apk/db/*', ()),
     # A RADIUS test client wpa_supplicant's package builds beside it; the unit joins networks with
     # wpa_supplicant, and nothing runs eapol_test.
     ('sbin/eapol_test', ()),
@@ -151,7 +157,7 @@ def check_image(path, links, symlinks=None):
                 problems.append('%s needs %s, which is not in the image' % (p, n))
     gone = [so.encode() for _, sonames in DROP_UNUSED for so in sonames]
     for p, (kind, data) in sorted(tree.items()):
-        if kind != 'file' or p == 'lib/apk/db/installed':
+        if kind != 'file':
             continue
         for so in gone:
             if so in data:
@@ -307,6 +313,49 @@ def apkdir_problem(list_path, d):
     return ''
 
 
+def read_checksums(path):
+    """{file name: sha256} of packages.sha256 (sha256sum's format, # comments aside)."""
+    if not os.path.isfile(path):
+        sys.exit('no checksum list at %s' % path)
+    with open(path) as f:
+        return dict((l.split()[1], l.split()[0]) for l in f if l.strip() and not l.startswith('#'))
+
+
+def checksum_problem(sums, paths):
+    """What is wrong with the input files against the checksum list, or '': each is named in it, with the
+    sha256 it has."""
+    bad = []
+    for p in paths:
+        with open(p, 'rb') as f:
+            got = hashlib.sha256(f.read()).hexdigest()
+        name = os.path.basename(p)
+        if sums.get(name) != got:
+            bad.append('%s is %s' % (p, 'not in the checksum list' if name not in sums else 'not the file the '
+                                     'checksum list names (sha256 %s)' % got))
+    return '\n'.join(bad)
+
+
+def unnamed_in_notice(notice, base, apks):
+    """The packages the image is made of that NOTICE does not name as name-version: the base's (from its
+    package database), each replaced by the file of the same name among apks. The image carries no package
+    database, so NOTICE is where the versions are read."""
+    def split(nv):
+        return nv.rsplit('-', 2)[0], nv
+
+    packages = {}
+    with tarfile.open(base) as tf:
+        for m in tf:
+            if m.name.lstrip('./') == 'lib/apk/db/installed':
+                for block in tf.extractfile(m).read().decode().split('\n\n'):
+                    f = dict((l[0], l[2:]) for l in block.splitlines() if l[1:2] == ':')
+                    if 'P' in f:
+                        packages[f['P']] = '%s-%s' % (f['P'], f['V'])
+    packages.update(split(os.path.basename(p)[:-len('.apk')]) for p in apks)
+    with open(notice, encoding='utf-8') as f:
+        named = set(f.read().split())
+    return sorted(nv for nv in packages.values() if nv not in named)
+
+
 def main(argv=None):
     j = os.path.join
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -325,6 +374,11 @@ def main(argv=None):
                          "with --nqptp, left out when either is missing")
     ap.add_argument('--nqptp', default=j(REPO, 'bin', 'techo5-nqptp'),
                     help="the clock AirPlay 2 needs, from the same build")
+    ap.add_argument('--shairport-classic', default=os.environ.get('REVERBOX_SHAIRPORT_CLASSIC')
+                    or j(REPO, 'build', 'shairport-classic', 'shairport-sync'),
+                    help="the classic AirPlay receiver, build-shairport-classic.sh's")
+    ap.add_argument('--checksums', default=j(HERE, 'packages.sha256'),
+                    help='the sha256 every package and busybox.static must have')
     ap.add_argument('--bluealsa', default=os.environ.get('REVERBOX_BLUEALSA') or os.environ.get('TECHO5_BLUEALSA')
                     or j(REPO, 'build', 'bluealsa', 'bluealsa'))
     ap.add_argument('--wpa-supplicant', default=None,
@@ -338,7 +392,9 @@ def main(argv=None):
     busybox = j(a.inputs, 'busybox.static')
     wpa = a.wpa_supplicant or os.environ.get('REVERBOX_WPA_SUPPLICANT') \
         or j(REPO, 'build', 'wpa_supplicant-radar', 'wpa_supplicant')
-    for f in (a.daemon, busybox, a.bluealsa, a.wmtup, wpa):
+    # wpa_cli and wpa_passphrase come out of the same build, beside it.
+    wpa_tools = [(j(os.path.dirname(wpa), n), '/sbin/' + n) for n in ('wpa_cli', 'wpa_passphrase')]
+    for f in [a.daemon, busybox, a.bluealsa, a.wmtup, wpa, a.shairport_classic] + [f for f, _ in wpa_tools]:
         if not os.path.exists(f):
             sys.exit('missing %s (docs/building.md says how to fetch or build it)' % f)
     if not wpa_fixed(wpa):
@@ -367,6 +423,14 @@ def main(argv=None):
         problem = apkdir_problem(j(HERE, 'packages-%s.txt' % lst), j(a.inputs, d))
         if problem:
             sys.exit(problem)
+    # And each file is the one the lists were made with.
+    apks = [p for _, d in PACKAGE_DIRS for p in sorted(glob.glob(j(a.inputs, d, '*.apk')))]
+    problem = checksum_problem(read_checksums(a.checksums), [busybox] + apks)
+    if problem:
+        sys.exit(problem)
+    unnamed = unnamed_in_notice(j(REPO, 'NOTICE'), alpine[0], apks)
+    if unnamed:
+        sys.exit('NOTICE does not name what the image is made of: %s' % ' '.join(unnamed))
     try:
         commit = subprocess.run(['git', '-C', REPO, 'rev-parse', '--short', 'HEAD'], stdout=subprocess.PIPE).stdout.decode().strip()
     except OSError:
@@ -388,18 +452,21 @@ def main(argv=None):
             '--release', '%s %s (%s)' % ('reverbox', a.release, commit), '-o', a.out,
             '--add', a.bluealsa + '=/usr/bin/bluealsa', '--add', a.wmtup + '=/usr/local/bin/wmtup',
             # Added after the packages, so it takes the place of the package's.
-            '--add', wpa + '=/sbin/wpa_supplicant']
+            '--add', wpa + '=/sbin/wpa_supplicant',
+            '--add', a.shairport_classic + '=/usr/bin/shairport-sync']
+    for f, dest in wpa_tools:
+        cmd += ['--add', f + '=' + dest]
 
     # Each program built from others' sources carries its licenses (tools/linux/licenses) in /usr/share/licenses.
     def licenses(name):
         for f in sorted(glob.glob(j(HERE, 'licenses', name, '*'))):
             cmd.extend(['--data', '%s=/usr/share/licenses/%s/%s' % (f, name, os.path.basename(f))])
+    licenses('shairport-sync')  # both receivers
+    licenses('ffmpeg')  # its decoders are linked into them
     # AirPlay 2: the daemon keeps the classic receiver where it can't run it (it also needs the loopback and
     # /dev/shm, from boot.sh, and the firewall's AirPlay 2 rules, techo5-firewall).
     if os.path.exists(a.shairport) and os.path.exists(a.nqptp):
         cmd += ['--add', a.shairport + '=/usr/local/bin/techo5-shairport-sync', '--add', a.nqptp + '=/usr/local/bin/techo5-nqptp']
-        licenses('shairport-sync')
-        licenses('ffmpeg')  # its decoders are linked into shairport-sync
         licenses('nqptp')
     else:
         print('no %s or %s: AirPlay will be the classic receiver' % (a.shairport, a.nqptp))

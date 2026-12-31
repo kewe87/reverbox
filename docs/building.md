@@ -48,6 +48,12 @@ running system needs, which the boot image is too small to carry) and
 [tools/linux/packages-hotspot.txt](../tools/linux/packages-hotspot.txt) (`apks-hotspot-dot/`: the sign-in
 hotspot's dnsmasq).
 
+The base image is pinned, so the list of the root filesystem also names the base's own packages that Alpine has
+newer builds of; they are unpacked over it. [tools/linux/packages.sha256](../tools/linux/packages.sha256) holds the
+sha256 of every package and of `busybox.static`, and `build-rootfs.py` takes no other file. When a package changes,
+change its list, its sum and the list of versions in [NOTICE](../NOTICE), which `build-rootfs.py` checks: the image
+has no package database.
+
 No firmware is an input: each unit adopts its own from its Fire OS system partition into the slot store
 on first boot (`tools/linux/rootfs/etc/techo5/boot.sh`).
 
@@ -82,6 +88,17 @@ AirPlay 2 comes from TECHO5's `tools/linux/build-shairport-sync.sh` (Linux or WS
 `bin/techo5-shairport-sync-arm` and `bin/techo5-nqptp-arm` there. Copy them into this repository's `bin/` as
 `techo5-shairport-sync` and `techo5-nqptp`; without them the image has the classic AirPlay receiver only, and
 `tools/release.ps1` refuses to publish it.
+
+The classic AirPlay receiver and `wpa_supplicant` are built here too, in an Alpine armv7 root under QEMU, so on
+Linux (or WSL) with `qemu-user-binfmt`, user namespaces (`unshare --map-auto`) and Alpine's `apk.static` as
+`~/apk/apk.static` (or `APK=`):
+
+```
+bash tools/linux/build-shairport-classic.sh    # -> build/shairport-classic/shairport-sync
+bash tools/linux/build-wpa-supplicant.sh       # -> build/wpa_supplicant-radar/wpa_supplicant, wpa_cli, wpa_passphrase
+```
+
+Both take the base image from `inputs/` (`REVERBOX_INPUTS`).
 
 ## 4. The kernel (Linux)
 

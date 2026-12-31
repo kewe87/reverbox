@@ -254,6 +254,10 @@ def main():
     r.symlink("etc/localtime", "/data/misc/echolocal/localtime")
     r.symlink("etc/timezone", "/data/misc/echolocal/timezone")
 
+    # The resolver's file is written at every DHCP lease, and the root filesystem is read-only by then
+    # (etc/techo5/boot.sh, t5_root_ro): it is kept in RAM.
+    r.symlink("etc/resolv.conf", "/run/resolv.conf")
+
     release = a.release or time.strftime("reverbox %Y-%m-%d %H:%M")
     r.file("etc/techo5-release", (release + "\n").encode())
 

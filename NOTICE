@@ -84,18 +84,19 @@ Linux kernel, https://git.kernel.org (GPL-2.0)
       and says how to run it.
 
 Shairport Sync and nqptp
-  The root filesystem carries both, built by TECHO5's tools/linux scripts for 32-bit ARM, with their
-  license files in /usr/share/licenses and in tools/linux/licenses here:
-    - Shairport Sync 5.6.3, https://github.com/mikebrady/shairport-sync, the AirPlay 2 receiver, as
-      /usr/local/bin/techo5-shairport-sync. MIT, with parts under BSD and ISC licenses (its LICENSES
-      file). Copyright (c) 2014-2026 Mike Brady and the other authors it names. Changed by TECHO5's
-      tools/linux/shairport-sync-stdout-delay.patch (a delay() for its stdout output), MIT too,
-      tools/linux/shairport-sync-ssrc0-fallback.patch (iVolt1's, so Music Assistant's buffered stream plays)
-      and tools/linux/shairport-sync-ma-format.patch (upstream's own fix, development commit deb83848, for
-      Music Assistant's newer sender, which sends ALAC 44.1 kHz/16-bit as SSRC 0x12000000).
-      FFmpeg's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
-      linked in statically, with FFmpeg's license files in /usr/share/licenses/ffmpeg, and TECHO5's
-      tools/linux/build-shairport-sync.sh rebuilds or relinks it.
+  The root filesystem carries both, built for 32-bit ARM, with their license files in
+  /usr/share/licenses and in tools/linux/licenses here:
+    - Shairport Sync 5.9, https://github.com/mikebrady/shairport-sync, twice: the AirPlay 2 receiver, as
+      /usr/local/bin/techo5-shairport-sync, built by TECHO5's tools/linux/build-shairport-sync.sh, and the
+      classic AirPlay receiver, unchanged, as /usr/bin/shairport-sync, built by
+      tools/linux/build-shairport-classic.sh. MIT, with parts under BSD and ISC licenses (its LICENSES
+      file). Copyright (c) 2014-2026 Mike Brady and the other authors it names. The AirPlay 2 receiver is
+      changed by TECHO5's tools/linux/shairport-sync-stdout-delay.patch (a delay() for its stdout output),
+      MIT too, and tools/linux/shairport-sync-ssrc0-fallback.patch (iVolt1's, so Music Assistant's buffered
+      stream plays).
+      FFmpeg 8.1.4's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
+      linked into both statically, with FFmpeg's license files in /usr/share/licenses/ffmpeg, and the
+      build scripts above rebuild or relink them.
     - nqptp 1.2.9, https://github.com/mikebrady/nqptp, the clock AirPlay 2 needs, as
       /usr/local/bin/techo5-nqptp. GPL-2.0. Changed by TECHO5's tools/linux/nqptp-run-as-user.patch
       (adds -u <user>), which is GPL-2.0 too.
@@ -103,11 +104,12 @@ Shairport Sync and nqptp
   (reverbox-third-party-sources.tar.gz), made by tools/linux/reverbox-sources.py.
 
 wpa_supplicant, https://w1.fi/wpa_supplicant/ (BSD 3-Clause)
-  The root filesystem and Rescue Mode carry wpa_supplicant 2.11, built by tools/linux/build-wpa-supplicant.sh
-  in place of Alpine's: Alpine's build files and patches, and upstream's later updates
-  (tools/linux/wpa-patches, each naming its upstream commit and author).
+  The root filesystem carries wpa_supplicant 2.12.2 (wpa_supplicant, wpa_cli and wpa_passphrase), built by
+  tools/linux/build-wpa-supplicant.sh in place of Alpine's, with Alpine's build configuration and patches
+  (tools/linux/wpa-patches, each naming its author). A Rescue Mode image the installer builds from a release
+  takes that release's wpa_supplicant.
 
-  Copyright (c) 2002-2024, Jouni Malinen <j@w1.fi> and contributors
+  Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors
   All Rights Reserved.
 
   Redistribution and use in source and binary forms, with or without
@@ -333,26 +335,25 @@ Go modules
   in /usr/share/licenses/reverbox/licenses/go/<path> on the device.
 
   github.com/Sendspin/sendspin-go v1.8.2 (Apache-2.0)
-  github.com/cloudsoda/go-smb2 v0.0.0-20261103071945-eb7a6cfa5657 (BSD-2-Clause)
-  github.com/cloudsoda/sddl v0.0.0-20250224235906-926454e91efc (LGPL-3.0)
-  github.com/emiago/diago v0.32.0 (MPL-2.0)
+  github.com/cloudsoda/go-smb2 v0.0.0-20261105190815-95be04a983b8 (BSD-2-Clause)
+  github.com/cloudsoda/sddl v0.0.0-20261105185302-1c8f96799263 (MIT)
+  github.com/emiago/diago v0.42.2 (MPL-2.0)
   github.com/emiago/dtls/v3 v3.0.0-20260122183559-8b8d23e359c0 (MIT)
-  github.com/emiago/sipgo v1.4.3 (BSD-2-Clause)
+  github.com/emiago/sipgo v1.7.6 (BSD-2-Clause)
   github.com/flynn/noise v1.1.0 (BSD-3-Clause)
-  github.com/fsnotify/fsnotify v1.9.0 (BSD-3-Clause)
+  github.com/fsnotify/fsnotify v1.10.1 (BSD-3-Clause)
   github.com/geoffgarside/ber v1.2.0 (BSD-3-Clause)
   github.com/go-audio/riff v1.0.0 (Apache-2.0)
-  github.com/go-viper/mapstructure/v2 v2.4.0 (MIT)
+  github.com/go-viper/mapstructure/v2 v2.6.0 (MIT)
   github.com/gobwas/httphead v0.1.0 (MIT)
-  github.com/gobwas/pool v0.2.1 (MIT)
-  github.com/gobwas/ws v1.4.0 (MIT)
-  github.com/godbus/dbus/v5 v5.2.2 (BSD-2-Clause)
-  github.com/google/flatbuffers v25.12.19+incompatible (Apache-2.0)
+  github.com/gobwas/ws v1.6.1 (MIT)
+  github.com/godbus/dbus/v5 v5.2.4 (BSD-2-Clause)
+  github.com/google/flatbuffers v26.12.11+incompatible (Apache-2.0)
   github.com/google/uuid v1.6.0 (BSD-3-Clause)
   github.com/gorilla/websocket v1.5.3 (BSD-2-Clause)
   github.com/hajimehoshi/go-mp3 v0.3.4 (Apache-2.0)
-  github.com/hashicorp/go-uuid v1.0.3 (MPL-2.0)
-  github.com/icholy/digest v1.1.0 (MIT)
+  github.com/hashicorp/go-uuid v1.0.4 (MPL-2.0)
+  github.com/icholy/digest v1.2.1 (MIT)
   github.com/icza/bitio v1.1.0 (Apache-2.0)
   github.com/jcmturner/aescts/v2 v2.0.0 (Apache-2.0)
   github.com/jcmturner/dnsutils/v2 v2.0.0 (Apache-2.0)
@@ -360,64 +361,90 @@ Go modules
   github.com/jcmturner/goidentity/v6 v6.0.1 (Apache-2.0)
   github.com/jcmturner/gokrb5/v8 v8.4.4 (Apache-2.0)
   github.com/jcmturner/rpc/v2 v2.0.3 (Apache-2.0)
-  github.com/jfreymuth/oggvorbis v1.0.5 (MIT)
-  github.com/jfreymuth/vorbis v1.0.2 (MIT)
-  github.com/klauspost/compress v1.17.11 (BSD-3-Clause, Apache-2.0 and MIT)
+  github.com/jfreymuth/oggvorbis v1.0.6 (MIT)
+  github.com/klauspost/compress v1.21.0 (BSD-3-Clause, Apache-2.0 and MIT)
   github.com/libp2p/zeroconf/v2 v2.2.0 (MIT)
-  github.com/mewkiz/flac v1.0.13 (Unlicense)
-  github.com/mewkiz/pkg v0.0.0-20250417130911-3f050ff8c56d (Unlicense)
+  github.com/mewkiz/flac v1.0.14 (Unlicense)
+  github.com/mewkiz/pkg v0.0.0-20261125230257-7bcffafe131e (Unlicense)
   github.com/mewpkg/term v0.0.0-20241026122259-37a80af23985 (Unlicense)
-  github.com/miekg/dns v1.1.72 (BSD-3-Clause)
-  github.com/pelletier/go-toml/v2 v2.2.4 (MIT)
+  github.com/miekg/dns v1.1.74 (BSD-3-Clause)
+  github.com/pelletier/go-toml/v2 v2.4.3 (MIT)
+  github.com/pion/dtls/v3 v3.1.16 (MIT)
+  github.com/pion/ice/v4 v4.4.1 (MIT)
   github.com/pion/logging v0.2.4 (MIT)
-  github.com/pion/opus v0.1.1-0.20260806214105-56fe97fcac80 (MIT)
+  github.com/pion/mdns/v2 v2.2.2 (MIT)
+  github.com/pion/opus v0.2.0 (MIT, BSD-2-Clause and BSD-3-Clause)
   github.com/pion/randutil v0.1.0 (MIT)
-  github.com/pion/rtcp v1.2.15 (MIT)
-  github.com/pion/rtp v1.8.18 (MIT)
-  github.com/pion/srtp/v3 v3.0.6 (MIT)
-  github.com/pion/transport/v3 v3.1.1 (MIT)
-  github.com/pion/transport/v4 v4.0.1 (MIT)
-  github.com/sagikazarmark/locafero v0.11.0 (MIT)
-  github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 (MIT)
-  github.com/spf13/afero v1.15.0 (Apache-2.0)
-  github.com/spf13/cast v1.10.0 (MIT)
+  github.com/pion/rtcp v1.2.21 (MIT)
+  github.com/pion/rtp v1.10.6 (MIT)
+  github.com/pion/sdp/v3 v3.0.20 (MIT)
+  github.com/pion/srtp/v3 v3.1.3 (MIT)
+  github.com/pion/stun/v3 v3.1.7 (MIT and BSD-3-Clause)
+  github.com/pion/transport/v4 v4.1.3 (MIT)
+  github.com/pion/transport/v5 v5.1.7 (MIT)
+  github.com/pion/turn/v5 v5.0.12 (MIT)
+  github.com/sagikazarmark/locafero v0.12.0 (MIT)
+  github.com/spf13/afero v1.16.1 (Apache-2.0)
+  github.com/spf13/cast v1.11.0 (MIT)
   github.com/spf13/cobra v1.10.2 (Apache-2.0)
-  github.com/spf13/pflag v1.0.10 (BSD-3-Clause)
+  github.com/spf13/pflag v1.1.0 (BSD-3-Clause)
   github.com/spf13/viper v1.21.0 (MIT)
   github.com/subosito/gotenv v1.6.0 (MIT)
   github.com/ulikunitz/xz v0.5.18 (BSD-3-Clause)
-  github.com/ygelfand/go-esphome-device v0.0.21 (MIT)
+  github.com/wlynxg/anet v0.0.5 (BSD-3-Clause)
+  github.com/ygelfand/go-esphome-device v0.0.24 (MIT)
   github.com/zaf/g711 v1.4.0 (BSD-3-Clause)
   github.com/zserge/microwakeword v0.0.0-20260330234603-bfaf3840114e (MIT)
-  go.yaml.in/yaml/v3 v3.0.4 (MIT and Apache-2.0)
-  golang.org/x/crypto v0.55.0 (BSD-3-Clause)
-  golang.org/x/image v0.46.0 (BSD-3-Clause)
-  golang.org/x/net v0.58.0 (BSD-3-Clause)
-  golang.org/x/sync v0.23.0 (BSD-3-Clause)
-  golang.org/x/sys v0.48.0 (BSD-3-Clause)
-  golang.org/x/text v0.42.0 (BSD-3-Clause)
-  google.golang.org/protobuf v1.36.11 (BSD-3-Clause)
+  go.yaml.in/yaml/v3 v3.0.6 (MIT and Apache-2.0)
+  golang.org/x/crypto v0.62.0 (BSD-3-Clause)
+  golang.org/x/image v0.49.0 (BSD-3-Clause)
+  golang.org/x/net v0.65.0 (BSD-3-Clause)
+  golang.org/x/sync v0.25.0 (BSD-3-Clause)
+  golang.org/x/sys v0.51.0 (BSD-3-Clause)
+  golang.org/x/text v0.45.0 (BSD-3-Clause)
+  golang.org/x/time v0.16.0 (BSD-3-Clause)
+  google.golang.org/protobuf v1.36.12 (BSD-3-Clause)
   rsc.io/qr v0.2.0 (BSD-3-Clause)
+
+  Parts of pion/opus are ported from libopus under the BSD 2-Clause and BSD 3-Clause licenses, Copyright
+  2002-2008 Jean-Marc Valin, 2003-2004 Mark Borgerding, 2005-2010 Xiph.Org Foundation, 2006-2011 Skype
+  Limited, 2007-2008 CSIRO, 2008 Gregory Maxwell and 2024 Arm Limited; the two license texts are in
+  licenses/go/github.com/pion/opus/LICENSES. internal/hmac of pion/stun is Copyright 2009 The Go Authors
+  and under the BSD 3-Clause license of Go, whose text is in licenses/go/golang.org/x/time/LICENSE.
 
   Apache License 2.0: the full text is licenses/texts/Apache-2.0.txt. The one NOTICE file among these
   modules, go.yaml.in/yaml/v3's, reads "Copyright 2011-2016 Canonical Ltd. Licensed under the Apache
   License, Version 2.0" and is passed on in licenses/go/go.yaml.in/yaml/v3/NOTICE.
 
   Mozilla Public License 2.0 (diago and go-uuid): the source of the covered files is available at
-  https://github.com/emiago/diago/tree/v0.32.0 and https://github.com/hashicorp/go-uuid/tree/v1.0.3; the
+  https://github.com/emiago/diago/tree/v0.42.2 and https://github.com/hashicorp/go-uuid/tree/v1.0.4; the
   license is in their directories under licenses/go.
-
-  GNU Lesser General Public License 3.0 (sddl): this library is used by the daemon and is covered by the
-  license in licenses/go/github.com/cloudsoda/sddl/LICENSE, which adds to the GNU General Public License
-  3.0 in licenses/texts/GPL-3.0.txt. (Its README calls it MIT; its license file is what is taken here.)
-  Its source is at https://github.com/cloudsoda/sddl. The daemon's complete source, to rebuild it with a
-  changed copy of the library, is https://github.com/kewe87/techo5 (branch radar-fw), built as
-  docs/building.md says.
 
 Alpine Linux, https://alpinelinux.org
   The release root filesystems are assembled from Alpine 3.24 packages (armv7), unmodified except
-  bluealsa and wpa_supplicant; each package keeps its own license (several GPL, among them e2fsprogs and iptables), and
-  its source is published by Alpine. Reverbox's releases also carry it, in
+  bluealsa and wpa_supplicant, whose programs are built here; each package keeps its own license (several GPL,
+  among them e2fsprogs and iptables), and its source is published by Alpine. The image has no package
+  database; these are the packages, each as name-version (tools/linux/build-rootfs.py checks the list):
+
+    alpine-baselayout-3.7.2-r1 alpine-baselayout-data-3.7.2-r1 alpine-keys-2.6-r0 alpine-release-3.24.4-r0
+    alsa-lib-1.2.15.3-r0 apk-tools-3.0.15-r0 avahi-0.9_rc4-r0 avahi-libs-0.9_rc4-r0 bluez-5.86-r2
+    bluez-alsa-4.3.1-r0 bluez-btmgmt-5.86-r2 bluez-btmon-5.86-r2 bluez-libs-5.86-r2 busybox-1.37.0-r35
+    busybox-binsh-1.37.0-r35 ca-certificates-bundle-20261020-r0 dbus-1.16.6-r0 dbus-libs-1.16.6-r0
+    dnsmasq-2.92_p2-r0 dropbear-2026.95-r0 e2fsprogs-1.47.4-r0 e2fsprogs-libs-1.47.4-r0 eudev-libs-3.2.14-r6
+    fdk-aac-2.0.2-r4 glib-2.88.4-r1 iptables-1.8.13-r0 iptables-legacy-1.8.13-r0 json-c-0.18-r1 libapk-3.0.15-r0
+    libblkid-2.42.3-r1 libcap2-2.78-r0 libcom_err-1.47.4-r0 libconfig-1.8.2-r0 libcrypto3-3.5.10-r0
+    libdaemon-0.14-r6 libeconf-0.8.3-r0 libevent-2.1.13-r0 libexpat-2.11.0-r0 libffi-3.8.3-r0
+    libfreeaptx-0.2.2-r0 libgcc-15.2.0-r5 libgcrypt-1.12.2-r0 libgomp-15.2.0-r5 libgpg-error-1.61-r0
+    libintl-1.0-r0 libip4tc-1.8.13-r0 libip6tc-1.8.13-r0 libjpeg-turbo-3.1.3-r0 liblc3-1.0.4-r0
+    libldac-2.0.2.3-r1 libmnl-1.0.5-r2 libmount-2.42.3-r1 libncursesw-6.6_p20260516-r0 libnftnl-1.3.1-r0
+    libnl3-3.11.0-r0 libplist-2.7.0-r1 libsharpyuv-1.6.0-r0 libsodium-1.0.22-r0 libssl3-3.5.10-r0
+    libuuid-2.42.3-r1 libwebp-1.6.0-r0 libxtables-1.8.13-r0 mpg123-libs-1.33.5-r0 musl-1.2.6-r5
+    musl-utils-1.2.6-r5 ncurses-terminfo-base-6.6_p20260516-r0 opus-1.6.1-r0 pcre2-10.49-r0
+    pcsc-lite-libs-2.4.0-r4 popt-1.19-r4 readline-8.3.3-r1 sbc-2.1-r0 scanelf-1.3.9-r1 skalibs-libs-2.15.0.0-r0
+    soxr-0.1.3-r7 spandsp-0.0.6-r5 ssl_client-1.37.0-r35 tiff-4.7.2-r0 tzdata-2026f-r0 utmps-libs-0.1.3.3-r0
+    wpa_supplicant-2.11-r4 zlib-1.4-r0 zstd-libs-1.6.0-r1
+
+  Reverbox's releases also carry their source, in
   reverbox-third-party-sources.tar.gz, for every Alpine package under the GPL, LGPL, AGPL or MPL in the root
   filesystem and in the rescue packages: the package's build files and patches from Alpine's aports
   (https://gitlab.alpinelinux.org/alpine/aports) at the commit it was built from, and the source archives

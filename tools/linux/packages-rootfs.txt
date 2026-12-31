@@ -7,9 +7,22 @@
 # never paired has no way to say where it is.
 tzdata-2026f-r0.apk
 #
-# AirPlay (the daemon's feature/streaming): shairport-sync, and avahi to announce it, with what they
-# need that the rescue and Bluetooth sets do not already carry.
-shairport-sync-5.5.1-r0.apk
+# The base image's own packages that the branch has newer builds of: the minirootfs is pinned
+# (tools/reverboxlib.py), so these are unpacked over it, as "apk upgrade" would. libssl3, libcrypto3 and
+# zlib are in packages-rescue.txt. A package the base gets an update for is added here.
+alpine-release-3.24.4-r0.apk
+apk-tools-3.0.15-r0.apk
+busybox-1.37.0-r35.apk
+busybox-binsh-1.37.0-r35.apk
+ca-certificates-bundle-20261020-r0.apk
+libapk-3.0.15-r0.apk
+musl-1.2.6-r5.apk
+musl-utils-1.2.6-r5.apk
+ssl_client-1.37.0-r35.apk
+#
+# AirPlay (the daemon's feature/streaming): avahi to announce the receivers, with what it and they need
+# that the rescue and Bluetooth sets do not already carry. The receivers themselves are built here
+# (build-shairport-classic.sh) and in TECHO5 (build-shairport-sync.sh), not Alpine's.
 avahi-0.9_rc4-r0.apk
 avahi-libs-0.9_rc4-r0.apk
 libdaemon-0.14-r6.apk

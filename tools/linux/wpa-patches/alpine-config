@@ -430,8 +430,8 @@ CONFIG_DEBUG_SYSLOG_FACILITY=LOG_DAEMON
 # Enable privilege separation (see README 'Privilege separation' for details)
 #CONFIG_PRIVSEP=y
 
-# Enable mitigation against certain attacks against TKIP by delaying the
-# TKIP message integrity check (MIC) error reports by a random amount of time between 0 and 60 seconds
+# Enable mitigation against certain attacks against TKIP by delaying Michael
+# MIC error reports by a random amount of time between 0 and 60 seconds
 CONFIG_DELAYED_MIC_ERROR_REPORT=y
 
 # Enable tracing code for developer debugging

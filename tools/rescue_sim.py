@@ -586,6 +586,8 @@ class Machine:
                       self.script('rootfs/usr/local/sbin/' + f, dot and f == 'slotctl'), 0o755)
         # What needs the hardware or the network itself.
         write(j(root, 'usr', 'local', 'sbin', 'techo5-net'), '#!/bin/sh\necho 192.0.2.7\n', 0o755)
+        # A slot on trial is kept once the Wi-Fi is up (boot.sh, TRIAL_NEEDS_NETWORK); the models here have it.
+        write(j(root, 'sbin', 'wpa_cli'), '#!/bin/sh\necho wpa_state=COMPLETED\n', 0o755)
         for f in ('techo5-firewall', 'techo5-bt'):
             write(j(root, 'usr', 'local', 'sbin', f), '#!/bin/sh\n', 0o755)
         for f in ('usr/local/bin/wmtup', 'usr/sbin/iptables-legacy', 'usr/sbin/dropbear'):

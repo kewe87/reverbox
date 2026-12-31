@@ -1,6 +1,7 @@
 """Tests for the root filesystem's build (linux/mkrootfs.py, linux/build-rootfs.py), what goes in it
 and the release script, with no inputs fetched. Run: python3 -m unittest tools/test_rootfs.py"""
 import gzip
+import hashlib
 import importlib.util
 import io
 import os
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,6 +104,27 @@ class PackageDirs(unittest.TestCase):
                 self.assertIsNotNone(name, f)
                 self.assertNotIn(name, seen, '%s in packages-%s.txt and packages-%s.txt' % (name, lst, seen.get(name)))
                 seen[name] = lst
+
+    def test_the_checksum_list_covers_the_lists(self):
+        # Every listed package and busybox.static has a sum, and the list holds nothing else.
+        sums = build.read_checksums(os.path.join(HERE, 'linux', 'packages.sha256'))
+        want = {'busybox.static'}
+        for lst, _ in build.PACKAGE_DIRS:
+            want.update(build.apk_list(os.path.join(HERE, 'linux', 'packages-%s.txt' % lst)))
+        self.assertEqual(set(sums), want)
+        for name, value in sums.items():
+            self.assertRegex(value, r'^[0-9a-f]{64}$', name)
+
+    def test_a_file_the_checksum_list_does_not_name_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, 'a-1-r0.apk'), os.path.join(d, 'b-1-r0.apk')
+            for p in (a, b):
+                with open(p, 'wb') as f:
+                    f.write(b'x')
+            good = hashlib.sha256(b'x').hexdigest()
+            self.assertEqual(build.checksum_problem({'a-1-r0.apk': good, 'b-1-r0.apk': good}, [a, b]), '')
+            self.assertIn('b-1-r0.apk is not in the checksum list', build.checksum_problem({'a-1-r0.apk': good}, [a, b]))
+            self.assertIn('a-1-r0.apk is not the file', build.checksum_problem({'a-1-r0.apk': '0' * 64}, [a]))
 
     def test_the_hotspots_dnsmasq(self):
         # The sign-in hotspot's dnsmasq, which drops root for techo5-dns (uid 90), in inet (echod feature/portal).
@@ -375,6 +398,12 @@ class Image(unittest.TestCase):
                 self.assertIn(build.wpa_fixed.__globals__['WPA_FIXED_MARK'],
                               tf.extractfile(members['sbin/wpa_supplicant']).read())
                 self.assertEqual(members['sbin/wpa_supplicant'].mode, 0o755)
+                for rel, data in (('sbin/wpa_cli', b'wpa_cli'), ('sbin/wpa_passphrase', b'wpa_passphrase'),
+                                  ('usr/bin/shairport-sync', b'shairport-sync')):
+                    self.assertEqual(tf.extractfile(members[rel]).read(), data, rel)
+                    self.assertEqual(members[rel].mode, 0o755, rel)
+                # The package database would name the base's versions, not what was unpacked.
+                self.assertEqual([n for n, m in members.items() if n.startswith('lib/apk/db/') and not m.isdir()], [])
                 release = tf.extractfile(members['etc/techo5-release']).read().decode('utf-8')
                 self.assertTrue(release.startswith('reverbox v0.0.0-test ('), release)
                 # The boot images of installed units look for the old name; a person types the new one.
@@ -467,6 +496,92 @@ class Image(unittest.TestCase):
             self.assertEqual(len(kept('-last_kmsg')), 7)
 
 
+CLEAN_CONSOLE = '''[    0.000000] ramoops: error in header
+[    0.000000] console [ramoops-1] enabled
+[    1.902000] mtk-wdt 10007000.watchdog: Watchdog enabled (timeout=31 sec, nowayout=0)
+[ 3601.120000] reboot: Restarting system
+
+ECC: No errors detected
+'''
+
+
+class CrashRecords(unittest.TestCase):
+    """What boot.sh keeps of pstore, and how long techo5-logs keeps the daemon's log."""
+
+    def test_boot_drops_the_console_of_a_clean_restart(self):
+        boot = read(BOOT_SH)
+        start = boot.index('if [ -d /data/techo5-linux ] && { $BB mount -t pstore')
+        block = boot[start:boot.index('# The 3.18 kernels have no pstore')]
+        cases = {
+            'console-ramoops-0': (CLEAN_CONSOLE, False),
+            'console-ramoops-1': ('[ 5.0] Internal error: Oops: 17\n' + CLEAN_CONSOLE, True),
+            'console-ramoops-2': ('[ 5.0] BUG: scheduling while atomic\n' + CLEAN_CONSOLE, True),
+            'console-ramoops-3': ('[ 50.0] the last line before a reset\n\nECC: No errors detected\n', True),
+            'dmesg-ramoops-0': (CLEAN_CONSOLE, True),
+        }
+        with tempfile.TemporaryDirectory() as d:
+            data, pstore = os.path.join(d, 'data'), os.path.join(d, 'pstore')
+            os.makedirs(data)
+            os.mkdir(pstore)
+            for name, (body, _) in cases.items():
+                with open(os.path.join(pstore, name), 'w') as f:
+                    f.write(body)
+            script = ('BB=; say() { :; }; mount() { return 1; }\n' + block
+                      .replace('/data/techo5-linux', data.replace('\\', '/'))
+                      .replace('/sys/fs/pstore', pstore.replace('\\', '/')))
+            r = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stderr), (0, ''))
+            self.assertEqual(os.listdir(pstore), [])
+            left = os.listdir(os.path.join(data, 'crash'))
+            # Each as <date>-<time>-<name>, all of one start under one time.
+            self.assertEqual(sorted(n[16:] for n in left), sorted(n for n, (_, kept) in cases.items() if kept))
+            self.assertEqual(len({n[:15] for n in left}), 1)
+
+    def test_the_daemons_log_holds_a_week(self):
+        script = read(HERE, 'linux', 'rootfs', 'usr', 'local', 'sbin', 'techo5-logs')
+        day = 86400
+        with tempfile.TemporaryDirectory() as d:
+            ntp = os.path.join(d, 'ntp-set')
+            log, other = os.path.join(d, 'echod.log'), os.path.join(d, 'net.log')
+
+            def write(path, text):
+                with open(path, 'w') as f:
+                    f.write(text)
+
+            def run(begun=None):
+                """One turn of the loop, with the logs begun this long ago."""
+                if begun is not None:
+                    for path in (log, other):
+                        write(path + '.since', '%d\n' % (int(time.time()) - begun))
+                s = (script.replace('BB=/bin/busybox.static', 'BB=')
+                     .replace('DIR=/data/techo5-linux', 'DIR=' + d.replace('\\', '/'))
+                     .replace('NTP=/run/techo5/ntp-set', 'NTP=' + ntp.replace('\\', '/'))
+                     .replace('$BB sleep 600', 'exit 0'))
+                r = subprocess.run(['sh', '-c', s], capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stderr), (0, ''))
+
+            write(log, 'one\n')
+            write(other, 'net\n')
+            run(begun=5 * day)  # the clock is not set
+            self.assertFalse(os.path.exists(log + '.1'))
+            write(ntp, '')
+            run(begun=3 * day)
+            self.assertFalse(os.path.exists(log + '.1'))
+            run(begun=4 * day)
+            self.assertEqual(read(log + '.1'), 'one\n')
+            self.assertIn('emptied', read(log))
+            self.assertLess(time.time() - int(read(log + '.since')), 60)
+            run(begun=8 * day)
+            self.assertFalse(os.path.exists(log + '.1'), 'a copy older than a week is kept')
+            self.assertFalse(os.path.exists(other + '.1'), 'only the daemon\'s log goes by age')
+            os.remove(log + '.since')
+            run()
+            self.assertTrue(os.path.exists(log + '.since'))
+            write(log, 'x' * 1048577)
+            run()
+            self.assertEqual(os.path.getsize(log + '.1'), 1048577)
+
+
 class ReleaseSource(unittest.TestCase):
     """The installers download from the project release.ps1 publishes to."""
 
@@ -505,6 +620,11 @@ class Release(unittest.TestCase):
     def test_the_vendor_wake_reader_is_built_for_size(self):
         self.assertIn("(Join-Path $vwDir 'exec-flags.txt')", self.src)
         self.assertIn("& $Go build -trimpath -ldflags '-s -w' @execFlags -o $execBuilt ./cmd/vendorwake-exec", self.src)
+
+    def test_its_daemon_is_built_as_reverbox(self):
+        # Without the reverbox tag the daemon is TECHO5's build, not the one that was tried on a unit.
+        self.assertIn("& $Go build -tags 'dot,reverbox' -trimpath -ldflags $ldflags "
+                      "-o (Join-Path $out 'reverbox-echod-arm') ./cmd/echod", self.src)
 
     def test_its_daemon_is_told_which_techo5_it_is_made_from(self):
         self.assertEqual(re.findall(r"\$Techo5Base = '(v[\d.]+)'", self.src), ['v1.0.117'])
@@ -647,23 +767,34 @@ def dot_argv(d):
                 extra = (('etc/avahi/services/ssh.service', b'<service-group/>'),
                          ('etc/avahi/services/sftp-ssh.service', b'<service-group/>'))
             elif apk.startswith('wpa_supplicant-'):
-                extra = (('sbin/wpa_supplicant', b"Alpine's"),)
+                extra = (('sbin/wpa_supplicant', b"Alpine's"), ('sbin/wpa_cli', b"Alpine's"),
+                         ('sbin/wpa_passphrase', b"Alpine's"))
+            elif apk.startswith('alpine-release-'):
+                extra = (('lib/apk/db/installed', b'P:musl\nV:0-r0\n'),)
             make_targz(os.path.join(apkdir, apk), extra)
     with open(os.path.join(inputs, 'busybox.static'), 'wb') as f:
         f.write(b'busybox')
     files = {}
     for name in ('echod', 'wmtup', 'bluealsa', 'pryon_stream', 'vendorwake-exec', 'techo5-shairport-sync',
-                 'techo5-nqptp'):
+                 'techo5-nqptp', 'shairport-sync', 'wpa_cli', 'wpa_passphrase'):
         files[name] = os.path.join(d, name)
         with open(files[name], 'wb') as f:
             f.write(b'echod/cmd/internal/btbridge legacy-advertising' if name == 'echod' else name.encode())
     files['wpa_supplicant'] = os.path.join(d, 'wpa_supplicant')
     with open(files['wpa_supplicant'], 'wb') as f:
         f.write(b'our wpa_supplicant: ' + build.wpa_fixed.__globals__['WPA_FIXED_MARK'])
+    # The made-up files' own checksum list, as packages.sha256 is the real ones'.
+    sums = os.path.join(d, 'packages.sha256')
+    with open(sums, 'w') as out:
+        for path in [os.path.join(inputs, 'busybox.static')] + [os.path.join(inputs, sub, n)
+                     for _, sub in build.PACKAGE_DIRS for n in os.listdir(os.path.join(inputs, sub))]:
+            with open(path, 'rb') as f:
+                out.write('%s  %s\n' % (hashlib.sha256(f.read()).hexdigest(), os.path.basename(path)))
     return ['--daemon', files['echod'], '--inputs', inputs, '--wmtup', files['wmtup'], '--wpa-supplicant',
             files['wpa_supplicant'], '--bluealsa',
             files['bluealsa'], '--pryon-stream', files['pryon_stream'], '--vendorwake-exec', files['vendorwake-exec'],
-            '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp']]
+            '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp'],
+            '--shairport-classic', files['shairport-sync'], '--checksums', sums]
 
 
 def make_targz(path, files=()):
