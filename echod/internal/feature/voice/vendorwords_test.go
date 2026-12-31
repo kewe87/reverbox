@@ -36,7 +36,7 @@ func TestASavedVendorWordWithoutItsEngine(t *testing.T) {
 			[]string{wake.DefaultModel, "alexa"}, []string{amazon, ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
 			for slot, id := range tc.saved {
 				if err := config.Set().Wake(slot).Choice(id, ""); err != nil {
 					t.Fatal(err)

@@ -51,7 +51,7 @@ func TestAReplacedSavedVendorWordIsSaid(t *testing.T) {
 	d.lib = wake.NewLibrary(dir)
 	d.wakeProblem = newWakeProblemEntity()
 	start := func(first, second string) []string {
-		config.Use(filepath.Join(t.TempDir(), "state.json"))
+		t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
 		for slot, id := range []string{first, second} {
 			if err := config.Set().Wake(slot).Choice(id, ""); err != nil {
 				t.Fatal(err)

@@ -28,6 +28,7 @@ op=$1 c=$2
 shift 2
 [ -n "$NO_OWNER" ] && case " $* " in *" owner "*) exit 2 ;; esac
 case $op in
+-P) [ -e "$d/$c" ] ;;
 -N) [ -e "$d/$c" ] && exit 1; : > "$d/$c" ;;
 -F) [ -e "$d/$c" ] || exit 1; : > "$d/$c" ;;
 -X) [ -e "$d/$c" ] && [ ! -s "$d/$c" ] || exit 1; rm "$d/$c" ;;
@@ -174,9 +175,13 @@ func TestTheFenceWithoutTheOwnerMatch(t *testing.T) {
 		t.Errorf("said:\n%s", out)
 	}
 	for _, tool := range tools {
-		in, _ := r.rules(t, tool, "TECHO5-IN")
-		if len(in) == 0 || in[len(in)-1] != "-j DROP" {
-			t.Errorf("%s TECHO5-IN is not whole: %q", tool, in)
+		// The rest of the firewall: the Show's chain for Wi-Fi with its DROP, or, on the Echo 2nd gen, INPUT itself.
+		if in, there := r.rules(t, tool, "TECHO5-IN"); there {
+			if len(in) == 0 || in[len(in)-1] != "-j DROP" {
+				t.Errorf("%s TECHO5-IN is not whole: %q", tool, in)
+			}
+		} else if in, _ := r.rules(t, tool, "INPUT"); !slices.Contains(in, "-p tcp --dport 6053 -j ACCEPT") {
+			t.Errorf("%s INPUT is not whole: %q", tool, in)
 		}
 		if got, _ := r.rules(t, tool, "OUTPUT"); len(got) != 0 {
 			t.Errorf("%s OUTPUT: %q", tool, got)

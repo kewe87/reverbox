@@ -351,11 +351,15 @@ func TestBootScriptHasTheSameRuleForACleanRestart(t *testing.T) {
 	}
 	script := strings.ReplaceAll(string(b), "\r\n", "\n")
 	from := strings.Index(script, "t5_clean_restart() {")
-	to := strings.Index(script[max(from, 0):], "\n}\n")
+	// The function ends at the brace as far in as its first line: the Echo 2nd gen's boot.sh defines it
+	// inside another block.
+	indent := script[strings.LastIndex(script[:max(from, 0)], "\n")+1 : max(from, 0)]
+	end := "\n" + indent + "}\n"
+	to := strings.Index(script[max(from, 0):], end)
 	if from < 0 || to < 0 {
 		t.Fatal("boot.sh has no t5_clean_restart")
 	}
-	fn := script[from : from+to+3]
+	fn := script[from : from+to+len(end)]
 	if !strings.Contains(script, `if t5_clean_restart "$f"; then`) {
 		t.Fatal("boot.sh does not ask it before keeping a record")
 	}

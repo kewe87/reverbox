@@ -1310,7 +1310,8 @@ class Switching(Home):
         code, text = self.run_program(typed='j\n')
         self.assertEqual(code, 0, text)
         self.assertIn('TECHO5 Dot 1.0.119', text)
-        self.assertIn('noch nicht an einem echten Gerät', text)
+        # Changing from TECHO5 Dot has worked on a real Echo: no warning that it is untried.
+        self.assertNotIn('noch nicht an einem echten Gerät', text)
         self.done(text)
         # The other system stays in its place.
         self.assertEqual(self.state()['slots']['a'], {'release': DOT, 'state': 'good'})

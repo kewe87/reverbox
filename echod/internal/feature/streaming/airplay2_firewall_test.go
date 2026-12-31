@@ -133,8 +133,9 @@ func TestTheClassicAirPlayPortsAreTheOnesLetIn(t *testing.T) {
 	log := firewallRules(t, "32768\t60999")
 	want := fmt.Sprintf("-p udp --dport %d:%d -j ACCEPT", airplayUDPBase, airplayUDPBase+airplayUDPCount-1)
 	for _, tool := range []string{"iptables-legacy", "ip6tables-legacy"} {
-		if !slices.Contains(added(log, tool, "TECHO5-IN"), want) {
-			t.Errorf("%s TECHO5-IN lacks %q", tool, want)
+		// The Echo 2nd gen's image has no chain for Wi-Fi: INPUT itself lets its ports in.
+		if !slices.Contains(added(log, tool, "TECHO5-IN"), want) && !slices.Contains(added(log, tool, "INPUT"), "-i wlan0 "+want) {
+			t.Errorf("%s lets in no %q", tool, want)
 		}
 	}
 	for _, airplay2 := range []bool{false, true} {

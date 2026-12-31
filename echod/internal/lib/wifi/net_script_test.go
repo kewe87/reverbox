@@ -76,6 +76,11 @@ func netShells(t *testing.T) [][]string {
 	if _, err := os.Stat(netScript); err != nil {
 		t.Skipf("no techo5-net here: %v", err)
 	}
+	// The Echo 2nd gen's techo5-net joins Wi-Fi and keeps a lease; it tries no fixed address, and the daemon
+	// offers none with it (netCaps).
+	if !netToolCan(netScript) {
+		t.Skip("this image's techo5-net tries no fixed addresses")
+	}
 	var shells [][]string
 	if sh, err := exec.LookPath("sh"); err == nil {
 		shells = append(shells, []string{sh})
