@@ -14,3 +14,15 @@ LICENSE text eol=lf
 *.png binary
 *.tflite binary
 *.wav binary
+
+# The voice software (echod/, from TECHO5) is built and tested from this checkout: every text file in it,
+# embedded ones too, stays LF on every platform, so a Windows build gives the same bytes as a Linux one.
+echod/** text=auto eol=lf
+tools/gpu/** text eol=lf
+*.ttf binary
+*.pcm binary
+*.ulaw binary
+# Golden test data, byte for byte.
+echod/internal/lib/mwwfront/testdata/* binary
+echod/third_party/microwakeword/testdata/*.bin binary
+echod/internal/feature/person/testdata/*.gray binary

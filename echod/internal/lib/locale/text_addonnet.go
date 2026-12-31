@@ -1,0 +1,150 @@
+package locale
+
+// What an add-on may reach on the network (net1): the consent lines and what the setup page's cards
+// say of it.
+func init() {
+	for key, texts := range map[string]map[string]string{
+		"web_addon_cap_net_device": {
+			"en":          "Uses no network beyond this device: it reaches neither your home network nor the internet.",
+			"ca":          "No fa servir cap xarxa fora d'aquest dispositiu: no arriba ni a la xarxa de casa ni a Internet.",
+			"ca-valencia": "No usa cap xarxa fora d'este dispositiu: no arriba ni a la xarxa de casa ni a Internet.",
+			"de":          "Nutzt kein Netz außerhalb dieses Geräts: Es erreicht weder dein Heimnetz noch das Internet.",
+			"es":          "No usa ninguna red fuera de este dispositivo: no llega ni a tu red doméstica ni a Internet.",
+			"fr":          "N'utilise aucun réseau en dehors de cet appareil : il n'atteint ni votre réseau domestique ni Internet.",
+			"gl":          "Non usa ningunha rede fóra deste dispositivo: non chega nin á rede da casa nin a Internet.",
+			"it":          "Non usa alcuna rete al di fuori di questo dispositivo: non raggiunge né la rete di casa né Internet.",
+			"ja":          "このデバイスの外のネットワークは使いません。ホームネットワークにもインターネットにも接続しません。",
+			"nl":          "Gebruikt geen netwerk buiten dit apparaat: het bereikt je thuisnetwerk niet en het internet ook niet.",
+			"pl":          "Nie korzysta z sieci poza tym urządzeniem: nie ma dostępu ani do sieci domowej, ani do Internetu.",
+			"ro":          "Nu folosește nicio rețea în afara acestui dispozitiv: nu ajunge nici la rețeaua de acasă, nici la Internet.",
+			"tr":          "Bu cihazın dışında ağ kullanmaz: ne ev ağınıza ne de internete erişir.",
+		},
+		"web_addon_cap_net_local": {
+			"en":          "Reaches devices and services on your home network.",
+			"ca":          "Accedeix a dispositius i serveis de la xarxa de casa.",
+			"ca-valencia": "Accedix a dispositius i servicis de la xarxa de casa.",
+			"de":          "Erreicht Geräte und Dienste in deinem Heimnetz.",
+			"es":          "Accede a dispositivos y servicios de tu red doméstica.",
+			"fr":          "Accède aux appareils et services de votre réseau domestique.",
+			"gl":          "Accede a dispositivos e servizos da rede da casa.",
+			"it":          "Raggiunge dispositivi e servizi della rete di casa.",
+			"ja":          "ホームネットワーク上の機器やサービスに接続します。",
+			"nl":          "Bereikt apparaten en diensten in je thuisnetwerk.",
+			"pl":          "Łączy się z urządzeniami i usługami w sieci domowej.",
+			"ro":          "Accesează dispozitive și servicii din rețeaua de acasă.",
+			"tr":          "Ev ağınızdaki cihazlara ve hizmetlere erişir.",
+		},
+		"web_addon_cap_net_internet": {
+			"en":          "Reaches these places on the internet: %s.",
+			"ca":          "Accedeix a aquests llocs d'Internet: %s.",
+			"ca-valencia": "Accedix a estos llocs d'Internet: %s.",
+			"de":          "Erreicht diese Ziele im Internet: %s.",
+			"es":          "Accede a estos sitios de Internet: %s.",
+			"fr":          "Accède à ces destinations sur Internet : %s.",
+			"gl":          "Accede a estes lugares de Internet: %s.",
+			"it":          "Raggiunge queste destinazioni su Internet: %s.",
+			"ja":          "インターネット上の次の接続先にアクセスします：%s。",
+			"nl":          "Bereikt deze bestemmingen op internet: %s.",
+			"pl":          "Łączy się z tymi miejscami w Internecie: %s.",
+			"ro":          "Accesează aceste destinații de pe Internet: %s.",
+			"tr":          "İnternette şu adreslere erişir: %s.",
+		},
+		"web_addons_net_any_address": {
+			"en": "any address", "ca": "qualsevol adreça", "ca-valencia": "qualsevol adreça", "de": "beliebige Adressen",
+			"es": "cualquier dirección", "fr": "n'importe quelle adresse", "gl": "calquera enderezo",
+			"it": "qualsiasi indirizzo", "ja": "すべてのアドレス", "nl": "elk adres", "pl": "dowolny adres",
+			"ro": "orice adresă", "tr": "her adres",
+		},
+		"web_addons_net_undeclared": {
+			"en":          "Network access not stated: the add-on can reach your home network and the internet.",
+			"ca":          "Accés a la xarxa no indicat: el complement pot accedir a la xarxa de casa i a Internet.",
+			"ca-valencia": "Accés a la xarxa no indicat: el complement pot accedir a la xarxa de casa i a Internet.",
+			"de":          "Netzzugriff nicht angegeben: Das Add-on kann dein Heimnetz und das Internet erreichen.",
+			"es":          "Acceso a la red no indicado: el complemento puede acceder a tu red doméstica y a Internet.",
+			"fr":          "Accès réseau non précisé : le module peut atteindre votre réseau domestique et Internet.",
+			"gl":          "Acceso á rede non indicado: o complemento pode acceder á rede da casa e a Internet.",
+			"it":          "Accesso alla rete non dichiarato: il componente aggiuntivo può raggiungere la rete di casa e Internet.",
+			"ja":          "ネットワークアクセスの指定なし：このアドオンはホームネットワークとインターネットに接続できます。",
+			"nl":          "Netwerktoegang niet opgegeven: de add-on kan je thuisnetwerk en het internet bereiken.",
+			"pl":          "Nie podano dostępu do sieci: dodatek może łączyć się z siecią domową i Internetem.",
+			"ro":          "Accesul la rețea nu este precizat: suplimentul poate ajunge la rețeaua de acasă și la Internet.",
+			"tr":          "Ağ erişimi belirtilmemiş: eklenti ev ağınıza ve internete erişebilir.",
+		},
+		"web_addons_net_off": {
+			"en":          "The network restriction is switched off on this device: the add-on can reach your home network and the internet.",
+			"ca":          "La restricció de xarxa està desactivada en aquest dispositiu: el complement pot accedir a la xarxa de casa i a Internet.",
+			"ca-valencia": "La restricció de xarxa està desactivada en este dispositiu: el complement pot accedir a la xarxa de casa i a Internet.",
+			"de":          "Die Netzsperre ist auf diesem Gerät abgeschaltet: Das Add-on kann dein Heimnetz und das Internet erreichen.",
+			"es":          "La restricción de red está desactivada en este dispositivo: el complemento puede acceder a tu red doméstica y a Internet.",
+			"fr":          "La restriction réseau est désactivée sur cet appareil : le module peut atteindre votre réseau domestique et Internet.",
+			"gl":          "A restrición de rede está desactivada neste dispositivo: o complemento pode acceder á rede da casa e a Internet.",
+			"it":          "La limitazione di rete è disattivata su questo dispositivo: il componente aggiuntivo può raggiungere la rete di casa e Internet.",
+			"ja":          "このデバイスではネットワーク制限が無効です。アドオンはホームネットワークとインターネットに接続できます。",
+			"nl":          "De netwerkbeperking is op dit apparaat uitgeschakeld: de add-on kan je thuisnetwerk en het internet bereiken.",
+			"pl":          "Ograniczenie sieci jest na tym urządzeniu wyłączone: dodatek może łączyć się z siecią domową i Internetem.",
+			"ro":          "Restricția de rețea este dezactivată pe acest dispozitiv: suplimentul poate ajunge la rețeaua de acasă și la Internet.",
+			"tr":          "Bu cihazda ağ kısıtlaması kapalı: eklenti ev ağınıza ve internete erişebilir.",
+		},
+		// The first sentence of web_addons_warning for an add-on whose network is held: the rest of
+		// that warning follows it.
+		"web_addons_warning_held": {
+			"en":          "Add-ons run on this device with access to its microphones, speaker and your Home Assistant connection, and to the network only as stated for this one.",
+			"ca":          "Els complements s'executen en aquest dispositiu amb accés als seus micròfons, a l'altaveu i a la teva connexió amb Home Assistant, i a la xarxa només com s'indica per a aquest.",
+			"ca-valencia": "Els complements s'executen en este dispositiu amb accés als seus micròfons, a l'altaveu i a la teua connexió amb Home Assistant, i a la xarxa només com s'indica per a este.",
+			"de":          "Add-ons laufen auf diesem Gerät mit Zugriff auf seine Mikrofone, seinen Lautsprecher und deine Home-Assistant-Verbindung, auf das Netzwerk nur so, wie es bei diesem angegeben ist.",
+			"es":          "Los complementos se ejecutan en este dispositivo con acceso a sus micrófonos, su altavoz y tu conexión con Home Assistant, y a la red solo como se indica para este.",
+			"fr":          "Les modules s'exécutent sur cet appareil avec un accès à ses microphones, à son haut-parleur et à votre connexion Home Assistant, et au réseau uniquement comme indiqué pour celui-ci.",
+			"gl":          "Os complementos execútanse neste dispositivo con acceso aos seus micrófonos, ao altofalante e á túa conexión con Home Assistant, e á rede só como se indica para este.",
+			"it":          "I componenti aggiuntivi vengono eseguiti su questo dispositivo con accesso ai suoi microfoni, all'altoparlante e alla tua connessione a Home Assistant, e alla rete solo come indicato per questo.",
+			"ja":          "アドオンはこのデバイス上で動作し、マイク、スピーカー、Home Assistantとの接続にアクセスできます。ネットワークは、このアドオンについて示された範囲に限られます。",
+			"nl":          "Add-ons draaien op dit apparaat met toegang tot de microfoons, de luidspreker en je Home Assistant-verbinding, en tot het netwerk alleen zoals bij deze staat aangegeven.",
+			"pl":          "Dodatki działają na tym urządzeniu z dostępem do jego mikrofonów, głośnika i Twojego połączenia z Home Assistant, a do sieci tylko tak, jak podano dla tego dodatku.",
+			"ro":          "Suplimentele rulează pe acest dispozitiv cu acces la microfoanele și difuzorul lui și la conexiunea ta cu Home Assistant, iar la rețea doar așa cum este indicat pentru acesta.",
+			"tr":          "Eklentiler bu cihazda; mikrofonlarına, hoparlörüne ve Home Assistant bağlantınıza erişimle, ağa ise yalnızca bu eklenti için belirtildiği kadarıyla çalışır.",
+		},
+		"web_addons_net_mic_warning": {
+			"en":          "Careful: this add-on hears the room and can reach the internet. What is said near this device can leave your home.",
+			"ca":          "Compte: aquest complement sent l'habitació i pot accedir a Internet. El que es diu a prop del dispositiu pot sortir de casa.",
+			"ca-valencia": "Compte: este complement sent l'habitació i pot accedir a Internet. El que es diu prop del dispositiu pot eixir de casa.",
+			"de":          "Achtung: Dieses Add-on hört den Raum und kann das Internet erreichen. Was in der Nähe dieses Geräts gesagt wird, kann dein Zuhause verlassen.",
+			"es":          "Cuidado: este complemento oye la habitación y puede acceder a Internet. Lo que se diga cerca del dispositivo puede salir de tu casa.",
+			"fr":          "Attention : ce module entend la pièce et peut accéder à Internet. Ce qui est dit près de cet appareil peut sortir de chez vous.",
+			"gl":          "Coidado: este complemento oe a habitación e pode acceder a Internet. O que se diga preto do dispositivo pode saír da casa.",
+			"it":          "Attenzione: questo componente aggiuntivo sente la stanza e può accedere a Internet. Ciò che si dice vicino al dispositivo può uscire di casa.",
+			"ja":          "注意：このアドオンは部屋の音を聞き、インターネットに接続できます。このデバイスの近くで話した内容が家の外に出る可能性があります。",
+			"nl":          "Let op: deze add-on hoort de kamer en kan het internet bereiken. Wat bij dit apparaat wordt gezegd, kan je huis verlaten.",
+			"pl":          "Uwaga: ten dodatek słyszy pokój i ma dostęp do Internetu. To, co mówi się w pobliżu urządzenia, może opuścić dom.",
+			"ro":          "Atenție: acest supliment aude camera și poate accesa Internetul. Ce se spune lângă dispozitiv poate ieși din casă.",
+			"tr":          "Dikkat: bu eklenti odayı duyar ve internete erişebilir. Cihazın yakınında söylenenler evinizden dışarı çıkabilir.",
+		},
+		"web_addons_more_net_open": {
+			"en": "unrestricted network access", "ca": "accés il·limitat a la xarxa",
+			"ca-valencia": "accés il·limitat a la xarxa", "de": "uneingeschränkter Netzzugriff",
+			"es": "acceso sin restricciones a la red", "fr": "un accès réseau sans restriction",
+			"gl": "acceso sen restricións á rede", "it": "accesso alla rete senza limiti", "ja": "無制限のネットワークアクセス",
+			"nl": "onbeperkte netwerktoegang", "pl": "nieograniczony dostęp do sieci", "ro": "acces nerestricționat la rețea",
+			"tr": "sınırsız ağ erişimi",
+		},
+		"web_addons_more_net_all": {
+			"en": "the whole internet", "ca": "tot Internet", "ca-valencia": "tot Internet", "de": "das gesamte Internet",
+			"es": "todo Internet", "fr": "tout Internet", "gl": "todo Internet", "it": "tutto Internet",
+			"ja": "インターネット全体", "nl": "het hele internet", "pl": "cały Internet", "ro": "tot Internetul",
+			"tr": "internetin tamamı",
+		},
+		"web_addons_more_net_host_s": {
+			"en": "the internet address %s", "ca": "l'adreça d'Internet %s", "ca-valencia": "l'adreça d'Internet %s",
+			"de": "die Internetadresse %s", "es": "la dirección de Internet %s", "fr": "l'adresse Internet %s",
+			"gl": "o enderezo de Internet %s", "it": "l'indirizzo Internet %s", "ja": "インターネットのアドレス %s",
+			"nl": "het internetadres %s", "pl": "adres internetowy %s", "ro": "adresa de Internet %s",
+			"tr": "%s internet adresi",
+		},
+	} {
+		for lang, text := range texts {
+			if lang == "en" {
+				uiEnglish[key] = text
+			} else {
+				uiTranslations[lang][key] = text
+			}
+		}
+	}
+}

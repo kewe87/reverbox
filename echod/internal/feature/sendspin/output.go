@@ -1,0 +1,678 @@
+// Package sendspin plays a room's part of a synchronized stream.
+//
+// Wire format and clock filter come from sendspin-go's protocol and sync packages. Everything past the
+// socket is echod's: the listener a server dials in to, the decoders, and the speaker.
+package sendspin
+
+import (
+	"fmt"
+	"log/slog"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	ssync "github.com/Sendspin/sendspin-go/pkg/sync"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+)
+
+// holdMax bounds what is held ahead. The server keeps within the buffer capacity we advertised, so
+// reaching this means a timestamp we cannot believe rather than a server sending too much.
+const holdMax = 60 * speaker.Rate
+
+// Drift correction. The anchor maps server time to output frames at the nominal rate, but the speaker's
+// clock is not the server's: measured on device, one Dot ran about 200 ppm fast and pulled ahead of
+// another by 12 ms a minute. So every render period the frame being heard is compared with the frame
+// the server clock says should be, the error is smoothed, and one frame is dropped or repeated per
+// period while the smoothed error is outside the band. A frame is 21 us; the spec's own suggestion,
+// and inaudible at the handful per second a real drift needs.
+//
+// driftGain is the smoothing: at 47 periods a second, a time constant of about a second, enough to
+// take the scheduling jitter out of when a period happens to be rendered. driftBand is 2 ms either
+// side, which is what that jitter leaves: off carries several milliseconds of it, and a second of
+// smoothing brings the residual down to the order of one. A band inside that residual corrects
+// against the noise instead of the drift, and spends most of its corrections undoing the last ones.
+//
+// An error past snapBand is not drift but a misplaced anchor, most often a period's worth of phase
+// between the write counter and the card at the moment the stream started, or an underrun that moved
+// the counter on without playing anything. That is put right in one step of silence or one skip, which
+// the spec allows on a start, and the fine correction takes it from there.
+//
+// tailFrames is the output latency in frames when there is no card to ask (a test's out has no
+// Player): the write counter is that far ahead of what is heard, and the anchor was laid in terms of
+// what is heard. A running room asks the card instead (tail).
+const (
+	driftGain  = 0.02
+	driftBand  = speaker.Rate / 500
+	snapBand   = speaker.Rate / 100
+	tailFrames = int64(speaker.DefaultLatency * speaker.Rate / time.Second)
+
+	// maxSnap is the largest correction that can be one, above which the anchor predates a change of
+	// clock rather than having drifted.
+	maxSnap = 2 * speaker.Rate
+)
+
+// out places this room's audio by output frame index. Arrival order cannot line two rooms up: a burst
+// of jitter on one of them shifts it against the other for good, because nothing says where the audio
+// was meant to go. The server's timestamps say, so they decide.
+type out struct {
+	p     *speaker.Player
+	clock *Clock
+	// fed says when clock last had a round, for a session that keeps it (Sendspin's); nil for one that
+	// does not (Snapcast's, whose rounds are a second apart and keep Quality honest).
+	fed *fed
+
+	mu    sync.Mutex
+	ready bool
+	held  bool
+	// gain is what frames are multiplied by now and target what a duck has asked for: gain moves toward
+	// it over duckRamp, as media's stream does, since a jump of 15 dB either way is heard as a step (#509).
+	gain, target float32
+	// duckDB and lowerDB are what target is made of: a duck, and the level an alarm's music is held at
+	// as it comes up (Lower), in dB under full.
+	duckDB, lowerDB int
+	// turn is a voice turn being on, and holding one that began over the stream now open with Music
+	// during a turn set to Pause. grouped is the room being known to play along with others, as last
+	// heard. Holding and not grouped, the room is silent (retarget).
+	turn, holding, grouped bool
+	// ask has grouped looked up again, answered through setGrouped. It is nil for an output that never
+	// pauses (Snapcast's), which is only ever turned down.
+	ask func()
+	// level is the stream's own volume on top of gain, for a protocol whose server sets a client's
+	// volume without it being the device's (Snapcast); 1 for Sendspin, which moves the device's.
+	level float32
+
+	// pcm holds frames from base onward. played is where the card has got to, which is what decides
+	// whether a chunk is late — base only says what we happen to be holding. Frames leave from the
+	// front by slicing, never by moving the rest down: with seconds queued that is megabytes every
+	// period, under mu, on the audio thread (#801). An append past the end copies only what is left.
+	base   uint64
+	played uint64
+	pcm    []int16
+
+	// The frame that carries server time at. Fixed once per stream: recomputing it per chunk would
+	// feed the sampling jitter of "what is playing now" straight back into where audio lands. Drift
+	// correction nudges frame by whole frames instead, in step with the audio it moves.
+	anchored bool
+	frame    uint64
+	at       int64
+
+	// delay is the room's static playback delay in frames: audio is placed that much later than the
+	// server's timestamp asks for, to match a slower player. It is on the placement only. frame and
+	// the drift loop stay in terms of what the server clock says is heard now, which is the card's
+	// position, so the delay never reads as an error to correct.
+	delay int64
+
+	// drift is the smoothed error between the frame being heard and the frame the server clock wants,
+	// in frames, positive when the room is playing early. corrected counts frames repeated (positive)
+	// or dropped (negative) to hold it.
+	drift     float64
+	corrected int64
+
+	// nextReport is the frame the next correction line is due at, one a minute.
+	nextReport uint64
+
+	// now stands in for the clock, so a test can hold the server's time still.
+	now func() int64
+
+	// heardAt is when the server last sent audio louder than silence, zero before it has and again once
+	// what was queued is dropped (reset) or the server says it paused or stopped (unheard): see audibleAt.
+	heardAt time.Time
+
+	late    atomic.Int64
+	dropped atomic.Int64
+}
+
+var (
+	_ speaker.Producer  = (*out)(nil)
+	_ speaker.Lowerer   = (*out)(nil)
+	_ speaker.Quietener = (*out)(nil)
+	_ speaker.Source    = (*out)(nil)
+)
+
+func newOut(p *speaker.Player) *out { return &out{p: p, gain: 1, target: 1, level: 1} }
+
+// duckFrames is how many frames a full move between silence and full level takes: 60 ms, as media's
+// stream ramps a duck.
+const duckFrames = speaker.Rate * 60 / 1000
+
+// use points the renderer at this session's clock, and fed at when its rounds went in (nil if the
+// session does not keep that). One server at a time, so it changes only between sessions.
+func (o *out) use(clock *Clock, fed *fed) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.clock, o.fed = clock, fed
+}
+
+// staleAfter is how long after its newest round the clock stops being corrected against: three rounds
+// missed. It stands until then on its offset and drift, which is what it does between rounds anyway.
+const staleAfter = 3 * syncEvery
+
+// fed is when a clock filter last had a round, as Unix nanoseconds, 0 before the first.
+type fed struct{ at atomic.Int64 }
+
+// fedBase is what a round's time is measured from: time.Now's monotonic reading, so a step of the
+// wall clock (NTP setting it back) never makes an old round look new.
+var fedBase = time.Now()
+
+func (f *fed) mark(now time.Time) { f.at.Store(int64(now.Sub(fedBase)) + 1) } // +1: never 0
+
+// ever is whether the filter has had a round at all.
+func (f *fed) ever() bool { return f.at.Load() != 0 }
+
+// age is how long before now the newest round went in, rounded to the second, or 0 before the first.
+func (f *fed) age(now time.Time) time.Duration {
+	at := f.at.Load()
+	if at == 0 {
+		return 0
+	}
+	return (now.Sub(fedBase) - time.Duration(at-1)).Round(time.Second)
+}
+
+// fresh is whether it has had one within staleAfter of now.
+func (f *fed) fresh(now time.Time) bool {
+	at := f.at.Load()
+	if at == 0 {
+		return false
+	}
+	d := now.Sub(fedBase) - time.Duration(at-1)
+	return d >= 0 && d <= staleAfter
+}
+
+// synced is whether the clock can be corrected against: it has had a round, and not so long ago it
+// has gone stale. Without a fed record (Snapcast), Quality says, its rounds being a second apart.
+// Wants mu.
+func (o *out) synced() bool {
+	if o.fed != nil {
+		return o.fed.fresh(time.Now())
+	}
+	return o.clock.Quality() != ssync.QualityLost
+}
+
+// open refuses anything the speaker cannot play, rather than playing it at the wrong speed.
+func (o *out) open(sampleRate, channels, bitDepth int) error {
+	if sampleRate != speaker.Rate || channels != speaker.Channels || bitDepth != speaker.Bits {
+		return fmt.Errorf("sendspin: cannot play %d Hz/%dch/%d-bit, the speaker is %d/%d/%d",
+			sampleRate, channels, bitDepth, speaker.Rate, speaker.Channels, speaker.Bits)
+	}
+
+	o.mu.Lock()
+	o.ready = true
+	held := o.held
+	// A stream that starts during a turn is not the music the turn was called over: it is what was
+	// asked for, or what replaces it, and it is heard.
+	o.holding = false
+	o.retarget()
+	o.mu.Unlock()
+	o.askGroup()
+
+	// Not while stood down: a new stream/start without an end, during a cast, would take the speaker's
+	// one slot and leave the cast silent. Resume takes it back when the hold ends.
+	if !held {
+		o.p.Attach(o)
+	}
+	return nil
+}
+
+func (o *out) close() {
+	// Only this output: another (Snapcast's, Sendspin's) may have taken the speaker since.
+	o.p.Detach(o)
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.ready = false
+	// Closing leaves the speaker's backgrounds, and a hold is not released to one that has left: kept,
+	// the next stream would join already held, silent for as long as it played.
+	o.held = false
+	o.reset()
+}
+
+// write places a decoded chunk at the frame its timestamp asks for.
+func (o *out) write(at int64, samples []int16) {
+	loud := media.Audible(samples)
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if !o.ready {
+		o.dropped.Add(1)
+		return
+	}
+	// Noted on arrival, also for a chunk dropped below: it came over the link, whenever it plays.
+	if loud {
+		o.heardAt = time.Now()
+	}
+
+	frame := o.frameFor(at) + uint64(o.delay)
+	if frame > o.played && frame-o.played > holdMax {
+		o.dropped.Add(1)
+		return
+	}
+
+	// A chunk that reaches us after its frames have played is late: whatever is left of it still
+	// belongs where it was meant to go, and the rest is gone. Playing it anyway is what leaves a room
+	// behind for good.
+	span := uint64(len(samples) / speaker.Channels)
+	if frame+span <= o.played {
+		o.late.Add(1)
+		return
+	}
+	if frame < o.played {
+		samples = samples[(o.played-frame)*speaker.Channels:]
+		frame = o.played
+	}
+
+	if len(o.pcm) == 0 {
+		o.base = frame
+	}
+	if frame < o.base {
+		o.pcm = append(make([]int16, (o.base-frame)*speaker.Channels), o.pcm...)
+		o.base = frame
+	}
+
+	off := int(frame-o.base) * speaker.Channels
+	if need := off + len(samples); need > len(o.pcm) {
+		o.pcm = append(o.pcm, make([]int16, need-len(o.pcm))...)
+	}
+	copy(o.pcm[off:], samples)
+}
+
+// frameFor converts a server timestamp to an output frame. Wants mu.
+func (o *out) frameFor(at int64) uint64 {
+	if o.anchored {
+		return uint64(int64(o.frame) + (at-o.at)*speaker.Rate/1e6)
+	}
+
+	// Frame Written() is going to the card next and is heard the card's latency later, so this is
+	// where the server's intended moment falls. It has to be the real latency rather than a margin: a
+	// Show next to an ESPHome speaker that measures its own (or anything else that follows the spec)
+	// is only in step if both mean the same moment by "play at". HardwareTail here put every Show
+	// early by the difference, 150 ms against at most a 64 ms ring. The frame and its latency come
+	// from one reading of the card (position), so they always belong together.
+	written, latency := o.position()
+	ahead := o.clock.Until(at) - latency
+	o.frame = written + uint64(max(0, ahead.Seconds()*speaker.Rate))
+	o.at = at
+	o.anchored = true
+	o.played = o.frame
+
+	// Both conversions of the same timestamp: ahead_ms goes through local time, lead_ms stays in the
+	// server's frame, and correct() holds the room to the second. They should agree.
+	slog.Info("sendspin anchored", "frame", o.frame, "ahead_ms", ahead.Milliseconds(),
+		"latency_ms", latency.Milliseconds(),
+		"lead_ms", (at-o.clock.Server())/1000, "written", written,
+		"quality", o.clock.Quality())
+	return o.frame
+}
+
+// Render is the speaker asking what this room plays next.
+func (o *out) Render(from uint64, buf []int16) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if from > o.played {
+		o.played = from
+	}
+
+	// The card has passed these, and an underrun can ask for the same frames twice, so dropping has to
+	// be idempotent rather than a consume.
+	//
+	// room is the queue from one frame before its new head, still the same memory, for correct to repeat
+	// a frame into. It is nil when nothing left the front, or everything did.
+	var room []int16
+	if from > o.base && len(o.pcm) > 0 {
+		if gone := int((from - o.base) * speaker.Channels); gone >= len(o.pcm) {
+			o.pcm = o.pcm[:0]
+		} else {
+			room = o.pcm[gone-speaker.Channels:]
+			o.pcm = o.pcm[gone:]
+		}
+	}
+	if from > o.base {
+		o.base = from
+	}
+
+	if o.held || !o.ready || from < o.base {
+		return
+	}
+	o.correct(from, room)
+	n := min(len(buf), len(o.pcm))
+	if o.gain == o.target {
+		gain := o.gain * o.level
+		for i := range n {
+			buf[i] = scale(o.pcm[i], gain)
+		}
+		return
+	}
+	// A duck or its release under way: a step toward the target each frame, both channels alike.
+	const step = 1.0 / duckFrames
+	for f := 0; f+speaker.Channels <= n; f += speaker.Channels {
+		if o.gain < o.target {
+			o.gain = min(o.gain+step, o.target)
+		} else {
+			o.gain = max(o.gain-step, o.target)
+		}
+		gain := o.gain * o.level
+		for c := range speaker.Channels {
+			buf[f+c] = scale(o.pcm[f+c], gain)
+		}
+	}
+}
+
+// correct holds the room to the server clock. Wants mu, pcm's head at from, and room as Render has it.
+func (o *out) correct(from uint64, room []int16) {
+	if !o.anchored || len(o.pcm) < 2*speaker.Channels {
+		return
+	}
+	now := o.now
+	if now == nil {
+		if o.clock == nil {
+			return
+		}
+		// Without a sync the clock reads the server's timestamps as local ones, decades out, and every
+		// period would re-anchor against an answer it does not have. Hold what is queued: the anchor is
+		// wrong until a sync lands, and the first correction after one puts it right in a single step.
+		// Not Quality for Sendspin: it reads lost 5 s after every round, with rounds 10 s apart,
+		// so the room went uncorrected half the time, and all the time over a slow link (#943).
+		if !o.synced() {
+			return
+		}
+		now = o.clock.Server
+	}
+
+	// The frame the server clock says should be heard now, against the one that is: the frame being
+	// rendered less the ring it has yet to travel, which the card reported just before this render.
+	want := int64(o.frame) + (now()-o.at)*speaker.Rate/1e6
+	tail := o.tail()
+
+	// The loop has the hardware tail in it: frames already handed to the card still play at the old
+	// alignment, so a correction at full gain overshoots and the next one swings back. driftGain is
+	// what damps that, and a snap is bounded by it for the same reason.
+	off := float64(int64(from) - tail - want)
+	o.drift += (off - o.drift) * driftGain
+
+	// What the correction is actually looking at, once a minute: off should sit near zero and stay
+	// there. Where it does not, these say whether the room, the anchor or the server clock is moving.
+	// Not more often: the diagnostics report keeps only the last lines of the log, and this one every
+	// second pushed what went wrong out of it. A snap and a re-anchor have lines of their own.
+	if from >= o.nextReport {
+		o.nextReport = from + 60*speaker.Rate
+		slog.Info("sendspin correction", "off_ms", int64(off)*1000/speaker.Rate,
+			"drift_ms", int64(o.drift)*1000/speaker.Rate, "from", from, "want", want,
+			"anchor_frame", o.frame, "corrected", o.corrected, "tail_ms", tail*1000/speaker.Rate,
+			"queued_ms", len(o.pcm)/speaker.Channels*1000/speaker.Rate)
+	}
+
+	// Re-anchor rather than snap: the next chunk lays one against the clock the server is using now.
+	if off > maxSnap || off < -maxSnap {
+		slog.Warn("sendspin re-anchoring", "off_s", int64(off)/speaker.Rate)
+		o.anchored = false
+		o.drift = 0
+		return
+	}
+
+	switch {
+	case o.drift > snapBand:
+		n := int(o.drift)
+		o.pcm = append(make([]int16, n*speaker.Channels), o.pcm...)
+		o.frame += uint64(n)
+		o.corrected += int64(n)
+		o.drift = 0
+		slog.Info("sendspin snapped later", "ms", n*1000/speaker.Rate)
+	case o.drift < -snapBand:
+		n := min(int(-o.drift), len(o.pcm)/speaker.Channels-1)
+		o.pcm = o.pcm[n*speaker.Channels:]
+		o.frame -= uint64(n)
+		o.corrected -= int64(n)
+		o.drift = 0
+		slog.Info("sendspin snapped earlier", "ms", n*1000/speaker.Rate)
+	case o.drift > driftBand:
+		// Early: say the first frame twice, and move the anchor with it so what arrives next lands in
+		// step with what is already queued.
+		//
+		// The frame goes into the place a played one left free. Moving everything queued along instead is
+		// megabytes under mu on the audio thread, as taking from the front was (#801). With no such place
+		// it still has to be moved, which takes the same frames being asked for twice or the like.
+		if room != nil {
+			copy(room, o.pcm[:speaker.Channels])
+			o.pcm = room
+		} else {
+			o.pcm = append(o.pcm, o.pcm[:speaker.Channels]...)
+			copy(o.pcm[speaker.Channels:], o.pcm[:len(o.pcm)-speaker.Channels])
+		}
+		o.frame++
+		o.drift--
+		o.corrected++
+	case o.drift < -driftBand:
+		// Late: skip the first frame.
+		o.pcm = o.pcm[speaker.Channels:]
+		o.frame--
+		o.drift++
+		o.corrected--
+	}
+}
+
+// setDelay holds the room back by ms against the server's schedule, now: what is queued moves with it.
+// A longer delay puts silence in front of what is queued, a shorter one takes the front off it, which
+// is a skip forward of the difference, and what arrives next is placed at the new delay either way.
+func (o *out) setDelay(ms int) {
+	n := int64(config.SendspinDelay(ms)) * speaker.Rate / 1000
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	d := n - o.delay
+	o.delay = n
+	if d == 0 || len(o.pcm) == 0 {
+		return
+	}
+	if d > 0 {
+		o.pcm = append(make([]int16, int(d)*speaker.Channels), o.pcm...)
+		return
+	}
+	drop := min(int(-d), len(o.pcm)/speaker.Channels)
+	o.pcm = o.pcm[drop*speaker.Channels:]
+}
+
+// position is the next frame to go to the card and how long until it is heard: the card's word for
+// both, or the full ring when there is no card to ask.
+func (o *out) position() (uint64, time.Duration) {
+	if o.p == nil {
+		return 0, time.Duration(tailFrames) * time.Second / speaker.Rate
+	}
+	return o.p.Position()
+}
+
+// tail is latency in frames.
+func (o *out) tail() int64 {
+	if o.p == nil {
+		return tailFrames
+	}
+	return int64(o.p.Latency() * speaker.Rate / time.Second)
+}
+
+// drifting reports the smoothed error in frames and the frames corrected so far, for the log.
+func (o *out) drifting() (drift float64, corrected int64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.drift, o.corrected
+}
+
+// flush drops what has not been heard yet, and the anchor with it: what comes next is a new timeline.
+func (o *out) flush() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.reset()
+	// Nor is it the music a turn now on was called over.
+	o.holding = false
+	o.retarget()
+}
+
+// reset wants mu.
+func (o *out) reset() {
+	o.pcm = o.pcm[:0]
+	o.base = 0
+	o.anchored = false
+	o.drift = 0
+	o.heardAt = time.Time{}
+}
+
+// audibleAt is when the server last sent audio louder than silence to a stream that is playing: zero with
+// no stream open, or with the output stood down for something else on the speaker.
+func (o *out) audibleAt() time.Time {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.ready || o.held {
+		return time.Time{}
+	}
+	return o.heardAt
+}
+
+// unheard forgets what was heard, for a server that says it paused or stopped and may keep its stream
+// open. Audio that does arrive afterwards counts again.
+func (o *out) unheard() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.heardAt = time.Time{}
+}
+
+func (o *out) misses() (late, dropped int64) { return o.late.Load(), o.dropped.Load() }
+
+func (o *out) queuedMs() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.pcm) / speaker.Channels * 1000 / speaker.Rate
+}
+
+// setVolume and setMuted go through the device's own player rather than the speaker underneath it: it
+// owns the level, shows it in Home Assistant and remembers it across a restart. In quiet hours a raise
+// stops at the night volume, as Spotify's does, and the level reported back moves the slider to it.
+func (o *out) setVolume(volume int) {
+	p := media.Get()
+	p.Set(p.CapRaise(percentToStep(volume)))
+}
+
+// percentToStep and stepToPercent turn the wire's 0-100 into the device's steps and back, both rounded: a
+// server that puts back the level it was told (Music Assistant after an announcement) then lands on the
+// same step. Truncating both ways sent step 5 as 16 and took 16 back as step 4 (#1121).
+func percentToStep(volume int) int {
+	v := max(0, min(volume, 100))
+	return (v*speaker.VolumeSteps + 50) / 100
+}
+
+func stepToPercent(step int) int {
+	s := max(0, min(step, speaker.VolumeSteps))
+	return (s*100 + speaker.VolumeSteps/2) / speaker.VolumeSteps
+}
+
+func (o *out) setMuted(muted bool) { media.Get().Mute(muted) }
+
+// Suspend and Resume do not keep a place: the rest of the house carried on, so this rejoins where they
+// are now, which is what the frame index already says.
+func (o *out) Suspend() {
+	o.mu.Lock()
+	o.held = true
+	o.mu.Unlock()
+	slog.Info("sendspin suspend", "queued_ms", o.queuedMs())
+}
+
+func (o *out) Resume() {
+	o.mu.Lock()
+	o.held = false
+	ready := o.ready
+	o.mu.Unlock()
+	// A cast (or anything else that attached while this was stood down) took the speaker's one source
+	// slot and cleared it when it ended: take it back, or the music carries on in silence.
+	if ready {
+		o.p.Attach(o)
+	}
+	slog.Info("sendspin resume", "queued_ms", o.queuedMs())
+}
+
+// Duck only quietens: it says nothing about who is asking.
+func (o *out) Duck(db int) { o.Quiet(db, speaker.Asking{}) }
+
+// Quiet implements speaker.Quietener. With config.Media.OnTurn set to pause, the room is silent for as
+// long as a voice turn lasts. Anything else only turns it down, and so does a room known to play in a
+// group: a hole in one room of a whole-house stream is worse than a quiet stretch.
+//
+// Silent, not paused: the stream carries on and is rendered at nothing, so the room's place and clock are
+// kept, and a stop or other music asked for in the turn arrives from the server as it always does. A pause
+// asked of the server would look the same as that stop, and Home Assistant would not see the room playing.
+func (o *out) Quiet(db int, why speaker.Asking) {
+	pause := config.Get().Media.OnTurn == config.OnTurnPause
+
+	o.mu.Lock()
+	// Only the start of a turn holds: a second wake or a follow-up changes nothing, and neither does
+	// joining the speaker in the middle of one.
+	began := why.Turn && !o.turn && !why.Joining
+	o.turn = why.Turn
+	switch {
+	case !why.Turn:
+		o.holding = false
+	case began:
+		o.holding = pause && o.ask != nil
+	}
+	o.duckDB = min(db, 0)
+	o.retarget()
+	o.mu.Unlock()
+
+	// Asked again here, since others can join this room's group without the server saying.
+	if began {
+		o.askGroup()
+	}
+}
+
+// askGroup has grouped looked up again, where the setting makes it matter. Not under mu: the answer
+// takes it.
+func (o *out) askGroup() {
+	if o.ask != nil && config.Get().Media.OnTurn == config.OnTurnPause {
+		o.ask()
+	}
+}
+
+// setGrouped is the answer to ask, which may come in the middle of a turn.
+func (o *out) setGrouped(grouped bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.grouped = grouped
+	o.retarget()
+}
+
+// retarget sets the gain to move toward. Wants mu.
+func (o *out) retarget() {
+	if o.holding && !o.grouped {
+		o.target = 0
+		return
+	}
+	o.target = dbGain(o.duckDB + o.lowerDB)
+}
+
+// Lower implements speaker.Lowerer: the room is held db under full, apart from any duck (#651).
+func (o *out) Lower(db int) {
+	o.mu.Lock()
+	o.lowerDB = min(db, 0)
+	o.retarget()
+	o.mu.Unlock()
+}
+
+// dbGain is db under full as a gain, 1 for none.
+func dbGain(db int) float32 {
+	if db >= 0 {
+		return 1
+	}
+	return float32(math.Pow(10, float64(db)/20))
+}
+
+// Requeue has nothing to do: the level is applied as frames are rendered, so none are waiting at the
+// one they were decoded at.
+func (o *out) Requeue() {}
+
+func scale(s int16, gain float32) int16 {
+	if gain == 1 {
+		return s
+	}
+	return int16(max(math.MinInt16, min(float64(s)*float64(gain), math.MaxInt16)))
+}
