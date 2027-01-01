@@ -3,7 +3,7 @@
 
     python3 tools/linux/reverbox-sources.py --inputs inputs --out build/reverbox-third-party-sources.tar.gz
     python3 tools/linux/reverbox-sources.py --inputs inputs --check build/reverbox-third-party-sources.tar.gz
-    python3 tools/linux/reverbox-sources.py --show athena.tar.gz cronos618.tar.gz \\
+    python3 tools/linux/reverbox-sources.py --show athena.tar.gz cronos618.tar.gz checkers618.tar.gz \\
         --out build/reverbox-show-third-party-sources.tar.gz
 
 It holds the sources of the programs built from others' sources (FFmpeg, Shairport Sync, nqptp, with their
@@ -334,7 +334,7 @@ notices are in https://github.com/kewe87/reverbox (LICENSE, NOTICE).
 """
 
 
-SHOW_README = """Third-party sources of the Reverbox %(version)s images (Echo Show 5 2nd gen and Echo Show 8 2nd gen)
+SHOW_README = """Third-party sources of the Reverbox %(version)s images (Echo Show 5 1st and 2nd gen, Echo Show 8 2nd gen)
 
 The root filesystems carry programs built from the sources in sources/ by the scripts in build-scripts/, with the
 patches in patches/ applied. Each source archive is the one the build script names and checks. Their licenses are

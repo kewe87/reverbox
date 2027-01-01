@@ -85,6 +85,14 @@ Linux kernel, https://git.kernel.org (GPL-2.0)
     - The script that builds it is tools/linux/build-kernel-61.sh --linux-618; the source archive carries it
       and says how to run it.
 
+MediaTek MT7668 firmware, linux-firmware (MediaTek's license)
+  Releases attach mt7668pr2h.bin as a file of its own, for the Echo Show 5 1st gen: the installer puts it into
+  the Show's store, and Bluetooth needs it. It is mediatek/mt7668pr2h.bin of linux-firmware
+  (https://gitlab.com/kernel-firmware/linux-firmware), unchanged, Copyright MediaTek Inc. It may be used and
+  redistributed for use with devices containing MediaTek chipsets. The license text is LICENCE.mediatek,
+  attached to the release beside it. Nothing else of the Echo Shows' firmware is shipped; what their system is
+  made of is named in NOTICE-show.
+
 Shairport Sync and nqptp
   The root filesystem carries both, built for 32-bit ARM, with their license files in
   /usr/share/licenses and in tools/linux/licenses here:

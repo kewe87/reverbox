@@ -1,14 +1,18 @@
 #!/bin/bash
 # ci-build-show.sh — the Echo Shows' part of .github/workflows/build.yml: every file of a release for the Echo
-# Show 5 2nd gen (cronos618) and the Echo Show 8 2nd gen (athena), from public sources. Linux only; needs no
-# key and writes nothing anywhere but into the folders below (and ~/apk/apk.static, where it is missing).
+# Show 5 1st gen (checkers618) and 2nd gen (cronos618) and the Echo Show 8 2nd gen (athena), from public
+# sources. Linux only; needs no key and writes nothing anywhere but into the folders below (and
+# ~/apk/apk.static, where it is missing).
 #
-#   tools/ci-build-show.sh kernel-key athena|cronos618    # what a cached kernel is valid for
-#   tools/ci-build-show.sh kernel athena|cronos618        # -> build/kernel-athena or build/kernel-cronos618
-#   tools/ci-build-show.sh package                        # -> $CI_OUT (default build/dist-show), with SHA256SUMS
+#   tools/ci-build-show.sh kernel-key BOARD    # what a cached kernel is valid for
+#   tools/ci-build-show.sh kernel BOARD        # -> build/kernel-BOARD
+#   tools/ci-build-show.sh package             # -> $CI_OUT (default build/dist-show), with SHA256SUMS
+#
+# BOARD is athena, cronos618 or checkers618.
 #
 # Their source is in show/ (tools/import-show.py). package takes VERSION and TECHO5_BASE (tools/release.env),
-# both kernels from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times (default: the commit's).
+# the three kernels from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times (default: the
+# commit's).
 # CI_WORK (default build/ci) holds downloads and everything in between; its path has to be without spaces.
 # The kernels need an aarch64 cross gcc, bc, bison, flex, libssl-dev, libelf-dev and cpio, and the Show 5's Go on
 # PATH too (its boot image carries the rescue loader's check); package needs qemu-user with binfmt, user namespaces
@@ -30,6 +34,12 @@ BASE_RELEASE=v1.6.91
 BASE_URL=https://github.com/HuskerMinion/techo5/releases/download/$BASE_RELEASE
 ATHENA_ROOTFS_SHA256=82db992689f1d799904f31dc423054091aaa6658b885d6dc1a717625daacda14
 CRONOS618_ROOTFS_SHA256=ab8728131191427e9d61cdf88b826a43740c94bdbe627be3e737bf3c24a03bdc
+CHECKERS618_ROOTFS_SHA256=9a9b50ee3d8e24ffe209b818bfbff2d66575760ed8816df75d713f3c683737fe
+# linux-firmware's ROM patch for the MT7668, which the Show 5 1st gen's installer puts into the unit's store
+# (show/tools/install-show5.py names the same checksum), and MediaTek's license for it. A release attaches both.
+FIRMWARE_URL=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260110
+PR2H_SHA256=465ed634c61b46b34bb21240736f33d3d347fefec7cbfbd1cb6e63334aec4cc9
+PR2H_LICENCE_SHA256=a90d3f66704d85889945fec5525ea77622549da83aced1aac99828383f8f1805
 # MediaTek's MT7668 Wi-Fi driver, from Amazon's GPL source release for the Echo Show 5, as TECHO5 publishes it
 # with its patches applied: they are taken off again, and the result has to be Amazon's tree.
 WIFI_TAR=mt76x8-wlan-techo5-cronos618-$BASE_RELEASE-source.tar.xz
@@ -58,17 +68,26 @@ fetch() {
 	echo "$3  $2" | sha256sum -c --quiet - || die "checksum mismatch: $2"
 }
 
-board() { [ "$1" = athena ] || [ "$1" = cronos618 ] || die "the board is athena or cronos618, not '$1'"; }
+board() {
+	case "$1" in
+	athena | cronos618 | checkers618) ;;
+	*) die "the board is athena, cronos618 or checkers618, not '$1'" ;;
+	esac
+}
+
+# codename BOARD: what the kernel build of tools/linux/mt8163 calls a Show 5, and its files carry.
+codename() { echo "${1%618}"; }
 
 # The files a kernel is made of.
 kernel_key() {
 	board "$1"
 	local dir=show/tools/linux/athena/kernel
 	[ "$1" = athena ] || dir=show/tools/linux/mt8163/kernel
-	# The Show 5's boot image carries the rescue loader and its check program.
+	# A Show 5's boot image carries the rescue loader and its check program.
 	local loader=()
 	[ "$1" = athena ] || loader=(show/tools/linux/rescue-show/loader.sh show/echod/cmd/t5-sigverify show/echod/go.mod)
-	(cd "$ROOT" && { find "$dir" show/tools/linux/mainline "${loader[@]}" -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
+	(cd "$ROOT" && { echo "$1"
+		find "$dir" show/tools/linux/mainline "${loader[@]}" -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
 		sha256sum tools/ci-build-show.sh; }) | sha256sum | cut -d' ' -f1
 }
 
@@ -127,15 +146,17 @@ kernel() {
 	inputs
 	wifi_source "$CI_WORK/mt76x8"
 	sigverify "$work/t5-sigverify"
-	PATH=$LLVM_BIN:$PATH BOARD=cronos LLVM=1 WORK=$work OUT=$work/out AMZSRC=$CI_WORK/mt76x8 \
+	local c
+	c=$(codename "$1")
+	PATH=$LLVM_BIN:$PATH BOARD=$c LLVM=1 WORK=$work OUT=$work/out AMZSRC=$CI_WORK/mt76x8 \
 		BUSYBOX=$INPUTS/busybox.static T5R_SIGVERIFY=$work/t5-sigverify bash "$SHOW/tools/linux/mt8163/kernel/build.sh"
-	cp "$work/out/boot-cronos.img" "$work/out/rootfs-modules-cronos.tar.gz" "$out/"
-	cp "$work/out/kernel.config" "$out/reverbox-kernel-cronos618.config"
-	cp "$work"/out/linux-*-techo5-mt8163-source.tar.xz "$out/reverbox-kernel-cronos618-source.tar.xz"
-	cp "$work/out/mt76x8_wlan-cronos-source.tar.xz" "$out/reverbox-wifi-cronos618-source.tar.xz"
+	cp "$work/out/boot-$c.img" "$work/out/rootfs-modules-$c.tar.gz" "$out/"
+	cp "$work/out/kernel.config" "$out/reverbox-kernel-$1.config"
+	cp "$work"/out/linux-*-techo5-mt8163-source.tar.xz "$out/reverbox-kernel-$1-source.tar.xz"
+	cp "$work/out/mt76x8_wlan-$c-source.tar.xz" "$out/reverbox-wifi-$1-source.tar.xz"
 }
 
-# The programs built from others' sources, the same for both boards, into $1.
+# The programs built from others' sources, the same for every board, into $1.
 programs() {
 	local out=$1
 	mkdir -p "$HOME/apk" "$out"
@@ -151,8 +172,12 @@ programs() {
 
 # The ready-built programs of board $1, out of TECHO5's root filesystem for it, into $2.
 prebuilt() {
-	local b=$1 out=$2 sum=$ATHENA_ROOTFS_SHA256 tar
-	[ "$b" = athena ] || sum=$CRONOS618_ROOTFS_SHA256
+	local b=$1 out=$2 sum tar
+	case "$b" in
+	athena) sum=$ATHENA_ROOTFS_SHA256 ;;
+	cronos618) sum=$CRONOS618_ROOTFS_SHA256 ;;
+	checkers618) sum=$CHECKERS618_ROOTFS_SHA256 ;;
+	esac
 	tar=$CI_WORK/dl/techo5-rootfs-$b-$BASE_RELEASE.tar.gz
 	fetch "$BASE_URL/techo5-rootfs-$b-$BASE_RELEASE.tar.gz" "$tar" "$sum"
 	mkdir -p "$out"
@@ -215,9 +240,9 @@ rootfs() {
 	cp "$work"/programs/* "$work/prebuilt-$b"/* "$SHOW/bin/"
 	[ "$b" != athena ] || extra=busybox-extras
 	local image=$ROOT/build/kernel-athena/boot-athena.img
-	if [ "$b" = cronos618 ]; then
-		image=$ROOT/build/kernel-cronos618/boot-cronos.img
-		modules=$ROOT/build/kernel-cronos618/rootfs-modules-cronos.tar.gz
+	if [ "$b" != athena ]; then
+		image=$ROOT/build/kernel-$b/boot-$(codename "$b").img
+		modules=$ROOT/build/kernel-$b/rootfs-modules-$(codename "$b").tar.gz
 	fi
 	BUILD_TAGS=reverbox DEVICE_OVERLAY="$SHOW/tools/linux/$b/overlay" EXTRA_PACKAGES="$extra" \
 		KERNEL_IMAGE="$image" MODULES_TGZ="$modules" TRIAL_NEEDS_NETWORK=1 \
@@ -270,13 +295,16 @@ package() {
 	[ "$TECHO5_BASE" = "$BASE_RELEASE" ] ||
 		die "release.env names TECHO5 $TECHO5_BASE, the ready-built programs here are from $BASE_RELEASE"
 	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
-	for b in athena cronos618; do
+	for b in athena cronos618 checkers618; do
 		[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||
 			die "no kernel in build/kernel-$b"
 	done
-	# A release's Show 5 boot image carries the rescue loader, also one that came from the cache.
-	python3 "$SHOW/tools/linux/mt8163/kernel/check-boot.py" --board cronos --system --require-loader \
-		--baseline "$SHOW/tools/linux/mt8163/kernel/hardening-baseline-cronos-llvm.json" "$ROOT/build/kernel-cronos618/boot-cronos.img"
+	# A release's Show 5 boot images carry the rescue loader, also one that came from the cache.
+	local c
+	for c in cronos checkers; do
+		python3 "$SHOW/tools/linux/mt8163/kernel/check-boot.py" --board "$c" --system --require-loader \
+			--baseline "$SHOW/tools/linux/mt8163/kernel/hardening-baseline-$c-llvm.json" "$ROOT/build/kernel-${c}618/boot-$c.img"
+	done
 	local out=${CI_OUT:-$ROOT/build/dist-show} work=$CI_WORK/show
 	rm -rf "$work" "$out"
 	mkdir -p "$work" "$out"
@@ -284,7 +312,7 @@ package() {
 	programs "$work/programs"
 	daemons "$work"
 
-	for b in athena cronos618; do
+	for b in athena cronos618 checkers618; do
 		prebuilt "$b" "$work/prebuilt-$b"
 		rootfs "$b" "$out/reverbox-rootfs-$b-$VERSION.tar.gz" "$work"
 		python3 "$SHOW/tools/build-rescue-show.py" --rootfs "$out/reverbox-rootfs-$b-$VERSION.tar.gz" \
@@ -292,14 +320,22 @@ package() {
 		tar -xzOf "$out/reverbox-rootfs-$b-$VERSION.tar.gz" ./usr/share/licenses/techo5/NOTICE > "$work/NOTICE-$b"
 		[ -s "$work/NOTICE-$b" ] || die "the $b root filesystem has no NOTICE"
 	done
-	cmp "$work/NOTICE-athena" "$work/NOTICE-cronos618" || die "the two root filesystems carry different NOTICEs"
+	for b in cronos618 checkers618; do
+		cmp "$work/NOTICE-athena" "$work/NOTICE-$b" || die "the root filesystems carry different NOTICEs"
+	done
 	cp "$work/NOTICE-athena" "$out/NOTICE-show"
 	store "$out" "$work"
 
-	cp "$ROOT"/build/kernel-athena/reverbox-* "$ROOT"/build/kernel-cronos618/reverbox-* "$out/"
+	fetch "$FIRMWARE_URL/mediatek/mt7668pr2h.bin" "$CI_WORK/dl/mt7668pr2h.bin" "$PR2H_SHA256"
+	fetch "$FIRMWARE_URL/LICENCE.mediatek" "$CI_WORK/dl/LICENCE.mediatek" "$PR2H_LICENCE_SHA256"
+	cp "$CI_WORK/dl/mt7668pr2h.bin" "$CI_WORK/dl/LICENCE.mediatek" "$out/"
+
+	cp "$ROOT"/build/kernel-athena/reverbox-* "$ROOT"/build/kernel-cronos618/reverbox-* \
+		"$ROOT"/build/kernel-checkers618/reverbox-* "$out/"
 	python3 "$HERE/linux/reverbox-sources.py" --version "$VERSION" --cache "$CI_WORK/sources-cache" \
 		--show "$out/reverbox-rootfs-athena-$VERSION.tar.gz" "$out/reverbox-rootfs-cronos618-$VERSION.tar.gz" \
-		"$work/store-db.tar.gz" --out "$out/reverbox-show-third-party-sources.tar.gz"
+		"$out/reverbox-rootfs-checkers618-$VERSION.tar.gz" "$work/store-db.tar.gz" \
+		--out "$out/reverbox-show-third-party-sources.tar.gz"
 	rm -rf "$SHOW/bin"
 	(cd "$out" && sha256sum -- * > "$work/SHA256SUMS")
 	cp "$work/SHA256SUMS" "$out/SHA256SUMS"
@@ -311,5 +347,5 @@ case "$command" in
 kernel-key) kernel_key "${1:-}" ;;
 kernel) kernel "${1:-}" ;;
 package) package ;;
-*) die "usage: ci-build-show.sh kernel-key|kernel athena|cronos618, or package" ;;
+*) die "usage: ci-build-show.sh kernel-key|kernel athena|cronos618|checkers618, or package" ;;
 esac

@@ -188,7 +188,8 @@ class Text(Temp):
         body = ci.release_body(a_repo(self.tmp), VERSION)
         order = ['<a id="english"></a>', '# \U0001F50A Reverbox 2026.12.3', 'English [here]', '<a id="deutsch"></a>',
                  'Deutsch\n', '<details>', "The Echo 2nd gen's kernels", 'LibreEcho-Linux, commit a3a6',
-                 'The Echo Show 5 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71', '`NOTICE-show`',
+                 'The Echo Show 5 1st and 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71', '`NOTICE-show`',
+                 '`LICENCE.mediatek`',
                  'in the attached `NOTICE` and `reverbox-licenses.zip`', 'CC BY 4.0', '</details>']
         places = [body.index(s, body.index(order[0])) for s in order]
         self.assertEqual(places, sorted(places))
@@ -233,15 +234,27 @@ class LikeReleaseScript(unittest.TestCase):
         build = ci.read_text(os.path.join(HERE, 'ci-build-show.sh'))
         for name in ci.show_names(VERSION):
             pattern = re.escape(name.replace(VERSION, '$VERSION'))
-            pattern = re.sub(r'athena|cronos618', r'(?:athena|cronos618|\\$b|\\$1)', pattern)
+            pattern = re.sub(r'athena|cronos618|checkers618', r'(?:athena|cronos618|checkers618|\\$b|\\$1)', pattern)
             self.assertRegex(build, pattern, name)
+
+    def test_the_firmware_is_the_one_the_installer_asks_for(self):
+        build = ci.read_text(os.path.join(HERE, 'ci-build-show.sh'))
+        installer = ci.read_text(os.path.join(ROOT, 'show', 'tools', 'install-show5.py'))
+        want = re.search(r"^PR2H_SHA = '([0-9a-f]{64})'$", installer, re.M).group(1)
+        self.assertIn('\nPR2H_SHA256=%s\n' % want, build)
+        self.assertIn("\nPR2H = '%s'\n" % ci.PR2H, installer)
+        self.assertIn(ci.PR2H, ci.manifest_assets(VERSION))
+        self.assertIn(ci.PR2H_LICENCE, ci.release_names(VERSION))
+        for name in (ci.PR2H, ci.PR2H_LICENCE):
+            self.assertIn(name, ci.read_text(os.path.join(ROOT, 'NOTICE')))
 
     def test_the_shows_build_puts_the_rescue_loader_in_and_insists_on_it(self):
         build = ci.read_text(os.path.join(HERE, 'ci-build-show.sh'))
         self.assertIn('-tags reverbox -trimpath -buildvcs=false', build)
         self.assertRegex(build, r'T5R_SIGVERIFY=\$work/t5-sigverify bash "\$SHOW/tools/linux/mt8163/kernel/build.sh"')
         self.assertRegex(build, r'T5R_SIGVERIFY=\$work/t5-sigverify APK=.* bash "\$SHOW/tools/linux/athena/mkstore.sh"')
-        self.assertIn('--board cronos --system --require-loader', build)
+        self.assertIn('for c in cronos checkers; do', build)
+        self.assertIn('--board "$c" --system --require-loader', build)
         self.assertIn('inst.check_rescue_loader(', build)
 
     def test_the_shows_build_pins_what_the_other_does(self):
@@ -322,9 +335,10 @@ class Sign(Temp):
         self.assertEqual(seen['env'], [])
         self.assertEqual([a for i, a in enumerate(seen['args']) if seen['args'][i - 1] == '-asset'],
                          [os.path.join(self.tmp, 'dist', n) for n in ci.manifest_assets(VERSION)])
+        self.assertEqual([a for i, a in enumerate(seen['args']) if seen['args'][i - 1] == '-rootfs'],
+                         ['arm-%s=%s' % (b, os.path.join(self.tmp, 'dist', ci.show_rootfs(b, VERSION)))
+                          for b in ('athena', 'cronos618', 'checkers618')])
         for board, loader in ci.SHOWS.items():
-            at = seen['args'].index('-rootfs-arm-' + board)
-            self.assertEqual(seen['args'][at + 1], os.path.join(self.tmp, 'dist', ci.show_rootfs(board, VERSION)))
             with open(os.path.join(self.tmp, 'dist', ci.show_rescue(board)[1])) as f:
                 self.assertEqual(f.read(), loader)
 
@@ -373,6 +387,10 @@ class Verify(Temp):
             (lambda m: m['rootfs'].update({'arm-athena': m['rootfs']['arm-cronos618'],
                                            'arm-cronos618': m['rootfs']['arm-athena']}), 'root filesystems are'),
             (lambda m: m['rootfs'].pop('arm-athena'), 'the manifest names'),
+            (lambda m: m['rootfs'].pop('arm-checkers618'), 'the manifest names'),
+            (lambda m: m['rootfs'].update({'arm-checkers618': m['rootfs']['arm-cronos618'],
+                                           'arm-cronos618': m['rootfs']['arm-checkers618']}), 'root filesystems are'),
+            (lambda m: m['assets'].pop('mt7668pr2h.bin'), 'the manifest names'),
             (lambda m: m['assets'].pop('reverbox-boot-athena-%s.img' % VERSION), 'the manifest names'),
             (lambda m: m['assets'].pop('reverbox-system-athena-%s.img.gz' % VERSION), 'the manifest names'),
         )
@@ -380,6 +398,17 @@ class Verify(Temp):
             a_signed_manifest(self.folder, self.pem, change)
             with self.assertRaisesRegex(ci.Problem, why):
                 ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+
+    def test_stops_without_any_one_file_of_the_show_5_1st_gen(self):
+        names = [n for n in ci.unsigned_names(VERSION) if 'checkers618' in n or n in (ci.PR2H, ci.PR2H_LICENCE)]
+        self.assertEqual(len(names), 7, names)
+        for name in names:
+            a_signed_manifest(self.folder, self.pem)
+            path = os.path.join(self.folder, name)
+            os.rename(path, path + '.away')
+            with self.assertRaises((ci.Problem, OSError), msg=name):
+                ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+            os.rename(path + '.away', path)
 
     def test_stops_on_a_rescue_package_that_is_not_its_boards(self):
         for change in (lambda m: m.update(boards=['cronos']), lambda m: m.update(version='v2026.12.4'),
@@ -709,12 +738,31 @@ class BuildScript(Temp):
             self.assertIn(why, r.stderr)
 
 
+class ShowBuildScript(unittest.TestCase):
+    def script(self, *args):
+        return subprocess.run(['bash', os.path.join(HERE, 'ci-build-show.sh')] + list(args), capture_output=True,
+                              text=True)
+
+    def test_each_board_has_a_kernel_key_of_its_own(self):
+        keys = {b: self.script('kernel-key', b).stdout.strip() for b in ci.SHOWS}
+        self.assertEqual([len(k) for k in keys.values()], [64] * 3)
+        self.assertEqual(len(set(keys.values())), 3)
+
+    def test_refuses_a_board_it_does_not_build(self):
+        r = self.script('kernel-key', 'crown618')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("checkers618, not 'crown618'", r.stderr)
+
+
 class Workflows(unittest.TestCase):
-    def test_the_show_5_kernel_is_built_with_clang(self):
+    def test_the_show_5_kernels_are_built_with_clang(self):
         with open(os.path.join(HERE, 'ci-build-show.sh'), encoding='utf-8') as f:
-            self.assertIn('BOARD=cronos LLVM=1 ', f.read())
-        self.assertRegex(self.read('build.yml'),
-                         r'- board: cronos618\s+os: ubuntu-26\.04\s+compiler: [^\n]*clang-21 lld-21 llvm-21\b')
+            self.assertIn('BOARD=$c LLVM=1 ', f.read())
+        build = self.read('build.yml')
+        for board in ('cronos618', 'checkers618'):
+            self.assertRegex(build, r'- board: %s\s+os: ubuntu-26\.04\s+compiler: [^\n]*clang-21 lld-21 llvm-21\b'
+                             % board)
+            self.assertIn('path: build/kernel-' + board, build)
 
     def read(self, name):
         return ci.read_text(os.path.join(ROOT, '.github', 'workflows', name))

@@ -41,17 +41,23 @@ ASSETS = ('reverbox-kernel-618.zImage-dtb', 'reverbox-kernel-61.zImage-dtb',
 # Attached by the workflow besides what release.ps1 builds (tools/ci-build.sh), not named in the manifest.
 NOTICES = ('NOTICE', 'reverbox-licenses.zip')
 # The Echo Shows (tools/ci-build-show.sh): {board in the manifest's key: board the rescue package names}.
-SHOWS = {'athena': 'athena', 'cronos618': 'cronos'}
+SHOWS = {'athena': 'athena', 'cronos618': 'cronos', 'checkers618': 'checkers'}
+# linux-firmware's ROM patch for the MT7668, which the Show 5 1st gen's installer takes from the release, and
+# MediaTek's license for it. The manifest names the first.
+PR2H = 'mt7668pr2h.bin'
+PR2H_LICENCE = 'LICENCE.mediatek'
 # The Echo Show 8 2nd gen's installer takes these two as well, so the manifest names them. The Show 5's boot image
 # is the one its root filesystem carries.
 ATHENA_IMAGES = ('reverbox-system-athena-%s.img.gz', 'reverbox-boot-athena-%s.img')
 # In the collapsed part of the release text, after the paragraph on the Echo 2nd gen's kernels.
 SHOW_PARAGRAPH = (
-    'The Echo Show 5 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71 with TECHO5\'s patches (GPL-2.0). The '
-    'complete sources of their kernels are attached as reverbox-kernel-athena-618-source.tar.xz and '
-    'reverbox-kernel-cronos618-source.tar.xz, the source of the Show 5\'s Wi-Fi driver as '
-    'reverbox-wifi-cronos618-source.tar.xz and those of the other programs as '
-    'reverbox-show-third-party-sources.tar.gz. Their authors and licenses are in the attached `NOTICE-show`.')
+    'The Echo Show 5 1st and 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71 with TECHO5\'s patches (GPL-2.0). '
+    'The complete sources of their kernels are attached as reverbox-kernel-athena-618-source.tar.xz, '
+    'reverbox-kernel-cronos618-source.tar.xz and reverbox-kernel-checkers618-source.tar.xz, the sources of the '
+    'Show 5\'s Wi-Fi driver as reverbox-wifi-cronos618-source.tar.xz and reverbox-wifi-checkers618-source.tar.xz '
+    'and those of the other programs as reverbox-show-third-party-sources.tar.gz. Their authors and licenses are '
+    'in the attached `NOTICE-show`. `mt7668pr2h.bin` is MediaTek\'s firmware from linux-firmware, under the '
+    'attached `LICENCE.mediatek`.')
 # And after that one.
 LICENSE_PARAGRAPH = (
     'Authors and licenses of everything Reverbox carries are in the attached `NOTICE` and `reverbox-licenses.zip`. '
@@ -93,7 +99,9 @@ def show_names(version):
     return ([show_rootfs(b, version) for b in SHOWS] + athena_images(version) +
             ['reverbox-kernel-athena-618-source.tar.xz', 'reverbox-kernel-athena-618.config',
              'reverbox-kernel-cronos618-source.tar.xz', 'reverbox-kernel-cronos618.config',
-             'reverbox-wifi-cronos618-source.tar.xz'] +
+             'reverbox-wifi-cronos618-source.tar.xz',
+             'reverbox-kernel-checkers618-source.tar.xz', 'reverbox-kernel-checkers618.config',
+             'reverbox-wifi-checkers618-source.tar.xz', PR2H, PR2H_LICENCE] +
             [show_rescue(b)[0] for b in SHOWS] +
             ['reverbox-show-third-party-sources.tar.gz', 'NOTICE-show'])
 
@@ -123,7 +131,7 @@ def release_names(version):
 
 def manifest_assets(version):
     """Every file the manifest names besides the daemon and the root filesystems."""
-    return list(assets(version)) + athena_images(version) + [n for b in SHOWS for n in show_rescue(b)]
+    return list(assets(version)) + athena_images(version) + [PR2H] + [n for b in SHOWS for n in show_rescue(b)]
 
 
 def read_text(path):
@@ -286,7 +294,7 @@ def manifest_command(mkmanifest, folder, root, version, key_file, repo=REPO):
            '-arm-dot', path('reverbox-echod-arm'), '-rootfs-arm-dot', path('reverbox-rootfs-%s.tar.gz' % version),
            '-expires', EXPIRES]
     for board in SHOWS:  # the Shows run from slots: a root filesystem each, no program of its own
-        cmd += ['-rootfs-arm-%s' % board, path(show_rootfs(board, version))]
+        cmd += ['-rootfs', 'arm-%s=%s' % (board, path(show_rootfs(board, version)))]
     for name in manifest_assets(version):
         cmd += ['-asset', path(name)]
     return cmd + ['-out', path('manifest.json'), '-sign-key', key_file]
