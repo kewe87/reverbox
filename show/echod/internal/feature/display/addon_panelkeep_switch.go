@@ -12,6 +12,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // Who has the home screen and what it shows itself, outside the Reverbox edition (homeview_reverbox.go
@@ -88,6 +89,26 @@ func (d *Display) panelKeepNightReason(kept []string) []string {
 	return kept
 }
 func (d *Display) panelKeepLit() bool { return false }
+
+// panelHomeUntouched is whether the screen has been left alone long enough for a home view a person put
+// away to be offered again.
+func (d *Display) panelHomeUntouched(now time.Time) bool {
+	d.mu.Lock()
+	touched := d.touchedAt
+	d.mu.Unlock()
+	wait, ok := config.Get().Dashboard.Return()
+	if !ok {
+		wait = panelHomeWait
+	}
+	return now.Sub(touched) >= wait
+}
+
+// panelSwipeOut ends owner's panel for a swipe down from the top edge.
+func (d *Display) panelSwipeOut(h screenHost, owner string) {
+	if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
+		panelExitChime()
+	}
+}
 
 // homeViewHasScreen is never so here: a question's page takes the screen from a home view as it always
 // has.

@@ -1,7 +1,6 @@
 package addonhost
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -210,9 +209,7 @@ func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEnti
 				Base: esphome.Base{ObjectID: prefix + cmd, Name: name + " " + words(cmd), Icon: "mdi:puzzle", DeviceID: dev},
 				// It runs on Home Assistant's connection: the command is sent and not waited for.
 				OnPress: func() {
-					if _, err := h.srv.Command(context.Background(), id, cmd, nil, "button", false); err != nil {
-						logCommand(id, cmd, err)
-					}
+					h.PressCommand(id, cmd)
 				},
 			})
 		}

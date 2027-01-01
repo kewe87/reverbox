@@ -402,7 +402,11 @@ func (h *Host) Command(id, name, args string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandWait)
 	defer cancel()
-	return h.srv.Command(ctx, id, name, a, "action", true)
+	text, err := h.srv.Command(ctx, id, name, a, "action", true)
+	if err == nil {
+		asksForView(id, name)
+	}
+	return text, err
 }
 
 // SetScreenSize is the screen's size, which hello tells an add-on; the display sets it as it opens.

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -221,6 +222,7 @@ func (d *Display) homeViewHasScreen() bool {
 
 // homeViewState is what the frame loop remembers for the browser view; it alone reads and writes it.
 type homeViewState struct {
+	back   atomic.Bool         // a person wants the view back without a wait: it is offered at the next free moment
 	woke   *homeViewWoke       // the screen was lit for the view: how it was dark before
 	seen   []addonapi.KeptItem // what was up in the last frame and has had its chance to light the screen
 	gaveUp bool                // the view did not answer for what is up: it is not brought up for that again
@@ -243,6 +245,7 @@ func (d *Display) panelKeepOccasions(now time.Time, id, phase string) []addonapi
 // panelKeepFrame lights a dark screen for what the browser view is to show, at the start of a frame, and
 // puts it dark again once that is over.
 func (d *Display) panelKeepFrame(now time.Time, phase string) {
+	d.panelHomeFrame()
 	due := d.panelKeepOccasions(now, panelHomeChosen(), phase)
 	if len(due) == 0 {
 		d.addon.panel.home.seen, d.addon.panel.home.gaveUp = nil, false
@@ -345,14 +348,7 @@ func (d *Display) panelKeepOffer(now time.Time) {
 		return
 	}
 	d.addon.homeFree = true // the offer is not taken back as this frame ends
-	d.mu.Lock()
-	touched := d.touchedAt
-	d.mu.Unlock()
-	wait, set := config.Get().Dashboard.Return()
-	if !set {
-		wait = panelHomeWait
-	}
-	if h.OfferPanelFor(chosen, now.Sub(touched) >= wait) {
+	if h.OfferPanelFor(chosen, d.panelHomeUntouched(now)) {
 		slog.Info("display: offered the panel to the home view", "addon", chosen)
 	}
 }
@@ -381,4 +377,63 @@ func (d *Display) panelKeepNightReason(kept []string) []string {
 		return append(slices.Clone(kept), addonapi.KeepNight)
 	}
 	return kept
+}
+
+// panelHomeSoon is how long after the last touch the browser view is back where only the clock is up, with
+// no return time of the owner's own: less than 15 seconds, the frame that offers it included.
+const panelHomeSoon = 15*time.Second - panelHomeLook
+
+// panelHomeUntouched is whether a browser view a person put away may be offered again: at once after they
+// asked for it back, else once the screen has been left alone for the return time.
+func (d *Display) panelHomeUntouched(now time.Time) bool {
+	if d.addon.panel.home.back.Load() {
+		return true
+	}
+	d.mu.Lock()
+	touched := d.touchedAt
+	d.mu.Unlock()
+	wait := panelHomeSoon
+	if set := config.Get().Dashboard.ReturnAfter; set > 0 {
+		wait = time.Duration(set) * time.Second
+	}
+	return now.Sub(touched) >= wait
+}
+
+// panelSwipeOut ends owner's panel for a swipe down from the top edge. From the browser view that one
+// swipe opens the settings, and the view is back once they and what they open are closed. The settings
+// are the device's own drawing, so they are the way out of a view that hangs.
+func (d *Display) panelSwipeOut(h screenHost, owner string) {
+	home := h.PanelHome() == owner
+	if h.ReleasePanel(owner, addonapi.PanelReasonGesture) == "" {
+		return
+	}
+	panelExitChime()
+	if home {
+		d.panelHomeSheet()
+		d.addon.panel.home.back.Store(true)
+	}
+}
+
+// homeViewAsked is the add-on a person last asked to come up, until a frame has looked at it.
+var homeViewAsked atomic.Pointer[string]
+
+func init() {
+	addonhost.HomeViewAsked.Listen(func(id string) { homeViewAsked.Store(&id) })
+}
+
+// panelHomeFrame takes up, at the start of a frame, that the browser view was asked for, and forgets the
+// wish once the view has the screen. It lights nothing.
+func (d *Display) panelHomeFrame() {
+	chosen := panelHomeChosen()
+	if asked := homeViewAsked.Swap(nil); asked != nil && chosen != "" && *asked == chosen {
+		d.addon.panel.home.back.Store(true)
+		if d.sheetUp() {
+			d.closeSheet()
+		}
+	}
+	d.addon.panel.mu.Lock()
+	defer d.addon.panel.mu.Unlock()
+	if chosen == "" || d.addon.panel.owner == chosen {
+		d.addon.panel.home.back.Store(false)
+	}
 }

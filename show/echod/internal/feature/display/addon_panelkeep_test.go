@@ -115,7 +115,8 @@ func keepDisplay(t *testing.T, claims ...string) *keepRig {
 	r.srv.Now = r.clock
 	r.srv.SetPanel(keepPanel{d})
 	path, err := r.srv.Open(serve.Grant{ID: "wall", UID: uint32(os.Getuid()), Keeps: addonapi.Keeps,
-		Caps: []string{addonapi.CapScreen, addonapi.CapPanel, addonapi.CapPanelHome, addonapi.CapPanelKeep, addonapi.CapVoiceEvents}})
+		Caps:     []string{addonapi.CapScreen, addonapi.CapPanel, addonapi.CapPanelHome, addonapi.CapPanelKeep, addonapi.CapVoiceEvents, addonapi.CapCommands},
+		Commands: []addonapi.Command{{Name: "start"}, {Name: "open"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

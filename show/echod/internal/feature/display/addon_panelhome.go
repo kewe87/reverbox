@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/btaudio"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/remind"
@@ -105,14 +104,7 @@ func (d *Display) panelHomeOffer(now time.Time, free bool) bool {
 		}
 		return true
 	}
-	d.mu.Lock()
-	touched := d.touchedAt
-	d.mu.Unlock()
-	wait, ok := config.Get().Dashboard.Return()
-	if !ok {
-		wait = panelHomeWait
-	}
-	if h.OfferPanel(chosen, now.Sub(touched) >= wait) {
+	if h.OfferPanel(chosen, d.panelHomeUntouched(now)) {
 		slog.Info("display: offered the panel to the home view", "addon", chosen)
 	}
 	return true

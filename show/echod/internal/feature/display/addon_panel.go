@@ -692,9 +692,7 @@ func (d *Display) panelContact(c touch.Contact) {
 					p.mu.Unlock()
 					p.emitMu.Unlock()
 					slog.Info("display: panel lease ended by top-edge swipe during video stream", "addon", owner)
-					if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
-						panelExitChime()
-					}
+					d.panelSwipeOut(h, owner)
 					return
 				}
 				if iabs(dx) > panelTapDrift || dy < -panelTapDrift {
@@ -720,9 +718,7 @@ func (d *Display) panelContact(c touch.Contact) {
 				p.mu.Unlock()
 				p.emitMu.Unlock()
 				slog.Info("display: panel lease ended by top-edge swipe during video stream", "addon", owner)
-				if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
-					panelExitChime()
-				}
+				d.panelSwipeOut(h, owner)
 				return
 			}
 			isTap := iabs(dx) <= panelTapDrift && iabs(dy) <= panelTapDrift
@@ -797,9 +793,7 @@ func (d *Display) panelContact(c touch.Contact) {
 				p.mu.Unlock()
 				p.emitMu.Unlock()
 				slog.Info("display: panel lease ended by top-edge swipe", "addon", owner)
-				if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
-					panelExitChime()
-				}
+				d.panelSwipeOut(h, owner)
 				return
 			}
 			if iabs(dx) > panelTapDrift || dy < -panelTapDrift {
@@ -825,9 +819,7 @@ func (d *Display) panelContact(c touch.Contact) {
 				p.mu.Unlock()
 				p.emitMu.Unlock()
 				slog.Info("display: panel lease ended by top-edge swipe", "addon", owner)
-				if h.ReleasePanel(owner, addonapi.PanelReasonGesture) != "" {
-					panelExitChime()
-				}
+				d.panelSwipeOut(h, owner)
 				return
 			}
 			p.mu.Unlock()
