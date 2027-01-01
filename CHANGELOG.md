@@ -39,6 +39,15 @@ in this repository. Compared with 2026.12.4:
 - ↩️ **Going back to 2026.12.4?** If you have updated an add-on that uses the network in the meantime, install it
   again in its old version.
 
+### 🩹 Fixed
+
+- The ring stays on when the wake word interrupts a reply, or when an update takes longer.
+- Music over Sendspin in FLAC can no longer fill the memory: waiting audio is limited.
+- Echo 2nd gen: an expired Wi-Fi pin is released again.
+- Echo Shows: a crash of the picture output with certain video widths.
+- Echo Shows: after a restart, the screen wakes again when someone is there.
+- Echo Shows: Home Assistant now lists them with Reverbox as the maker.
+
 ### 🧹 Removed
 
 These are no longer part of Reverbox, and their entries in Home Assistant disappear with them:

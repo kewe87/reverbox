@@ -42,6 +42,15 @@ Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
 - ↩️ **Zurück zu 2026.12.4?** Hast du inzwischen ein Add-on mit Netzzugriff aktualisiert, installiere es in der alten
   Fassung neu.
 
+### 🩹 Behoben
+
+- Der Ring bleibt an, wenn das Weckwort eine Antwort unterbricht oder ein Update länger dauert.
+- Musik über Sendspin in FLAC kann den Speicher nicht mehr füllen: Wartender Ton ist begrenzt.
+- Echo 2. Generation: Eine abgelaufene WLAN-Bindung wird wieder gelöst.
+- Echo Shows: Absturz der Bildausgabe bei bestimmten Videobreiten.
+- Echo Shows: Nach einem Neustart wacht der Bildschirm wieder auf, wenn jemand da ist.
+- Echo Shows: Sie melden sich in Home Assistant mit dem Hersteller Reverbox.
+
 ### 🧹 Entfallen
 
 Das gehört nicht mehr zu Reverbox, und die zugehörigen Einträge in Home Assistant verschwinden mit:
