@@ -88,9 +88,12 @@ func (t *conversation) announce(a esphome.Announce) {
 		// was cut off was cut off on purpose, so nothing follows it.
 		if a.StartConversation && !claim.Stopped() {
 			var replyEnd time.Time
-			if playedHere && claim.Err() == nil {
+			if playedHere {
 				if q := claim.Quiet(); !q.IsZero() {
 					replyEnd = q.Add(-tail)
+				} else if claim.Err() != nil {
+					// Failed partway: heard as far as it got, and over only now.
+					replyEnd = t.now()
 				}
 			}
 			t.post(event{kind: evStart, slot: 0, asked: true, at: time.Now(), replyEnd: replyEnd})

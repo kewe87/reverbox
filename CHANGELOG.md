@@ -47,6 +47,8 @@ in this repository. Compared with 2026.12.4:
 
 - The ring stays on when the wake word interrupts a reply, or when an update takes longer.
 - Music over Sendspin in FLAC can no longer fill the memory: waiting audio is limited.
+- After a question from Home Assistant, the device no longer hears itself: it uses the follow-up tone instead of the
+  wake sound.
 - Echo 2nd gen: an expired Wi-Fi pin is released again.
 - Echo Shows: a crash of the picture output with certain video widths.
 - Echo Shows: after a restart, the screen wakes again when someone is there.

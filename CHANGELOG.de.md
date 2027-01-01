@@ -50,6 +50,8 @@ Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
 
 - Der Ring bleibt an, wenn das Weckwort eine Antwort unterbricht oder ein Update länger dauert.
 - Musik über Sendspin in FLAC kann den Speicher nicht mehr füllen: Wartender Ton ist begrenzt.
+- Nach einer Rückfrage aus Home Assistant hört sich das Gerät nicht mehr selbst: Es nimmt den Ton für
+  Anschlussfragen statt des Wecktons.
 - Echo 2. Generation: Eine abgelaufene WLAN-Bindung wird wieder gelöst.
 - Echo Shows: Absturz der Bildausgabe bei bestimmten Videobreiten.
 - Echo Shows: Nach einem Neustart wacht der Bildschirm wieder auf, wenn jemand da ist.
