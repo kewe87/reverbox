@@ -274,6 +274,7 @@ class LikeReleaseScript(unittest.TestCase):
         members = sources.show_members(os.path.join(os.path.dirname(HERE), 'show'), '', VERSION)
         for name in ('licenses/mesa/exceptions/Linux-Syscall-Note', 'licenses/nqptp/COPYING',
                      'patches/mesa/0001-pan-kmod-panfrost-let-a-backend-own-sync-objects-job.patch',
+                     'patches/mesa/fixes/0001-panfrost-reallocate-BO-when-linear-layout-grows.patch',
                      'patches/shairport-sync-stdout-delay.patch', 'build-scripts/build-jpeg.sh'):
             self.assertIn(name, members)
 

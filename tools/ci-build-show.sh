@@ -26,15 +26,17 @@ LLVM_BIN=${LLVM_BIN:-/usr/lib/llvm-21/bin}
 export PYTHONDONTWRITEBYTECODE=1
 
 # Everything fetched is pinned here by its checksum.
-# What is taken ready-built, from TECHO5's release of the base this is built on: the echo canceller, the GPU
-# helper and its Mesa, the video and JPEG decoders. Their sources are in show/tools and, for Mesa and
-# libjpeg-turbo, in the Shows' source archive. librespot and tailscaled are taken only so that the root
-# filesystem builder finds them; tools/reverbox_rootfs.py takes them out again.
+# The TECHO5 release the Shows' source is based on; tools/release.env has to name the same.
 BASE_RELEASE=v1.6.91
-BASE_URL=https://github.com/HuskerMinion/techo5/releases/download/$BASE_RELEASE
-ATHENA_ROOTFS_SHA256=82db992689f1d799904f31dc423054091aaa6658b885d6dc1a717625daacda14
-CRONOS618_ROOTFS_SHA256=ab8728131191427e9d61cdf88b826a43740c94bdbe627be3e737bf3c24a03bdc
-CHECKERS618_ROOTFS_SHA256=9a9b50ee3d8e24ffe209b818bfbff2d66575760ed8816df75d713f3c683737fe
+# What is taken ready-built, from a TECHO5 release of its own (it may be newer than the base): the echo
+# canceller, the GPU helper and its Mesa, the video and JPEG decoders. Their sources are in show/tools and, for
+# Mesa and libjpeg-turbo, in the Shows' source archive. librespot and tailscaled are taken only so that the root
+# filesystem builder finds them; tools/reverbox_rootfs.py takes them out again.
+PREBUILT_RELEASE=v1.6.93
+PREBUILT_URL=https://github.com/HuskerMinion/techo5/releases/download/$PREBUILT_RELEASE
+ATHENA_ROOTFS_SHA256=3945589598cc98ab3b3d4991e7cf242a25d264f86a567e0498d78acab8e0ae8c
+CRONOS618_ROOTFS_SHA256=9d96ac6dd15e48169cea8444ed6a647828e7b112d6ff92b56f40f3f7a6e6e671
+CHECKERS618_ROOTFS_SHA256=91227da764a7f96a5539bbca7644b01037337a1f58657c7da889a471b912499e
 # linux-firmware's ROM patch for the MT7668, which the Show 5 1st gen's installer puts into the unit's store
 # (show/tools/install-show5.py names the same checksum), and MediaTek's license for it. A release attaches both.
 FIRMWARE_URL=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260110
@@ -42,7 +44,7 @@ PR2H_SHA256=465ed634c61b46b34bb21240736f33d3d347fefec7cbfbd1cb6e63334aec4cc9
 PR2H_LICENCE_SHA256=a90d3f66704d85889945fec5525ea77622549da83aced1aac99828383f8f1805
 # MediaTek's MT7668 Wi-Fi driver, from Amazon's GPL source release for the Echo Show 5, as TECHO5 publishes it
 # with its patches applied: they are taken off again, and the result has to be Amazon's tree.
-WIFI_TAR=mt76x8-wlan-techo5-cronos618-$BASE_RELEASE-source.tar.xz
+WIFI_TAR=mt76x8-wlan-techo5-cronos618-$PREBUILT_RELEASE-source.tar.xz
 WIFI_TAR_SHA256=4bcd038aafc3733b01c0bfb4da09421bbbb168e84a977d248ac4f6130c1498c0
 WIFI_TREE_SHA256=77f3a667bfbe47bfaf3eb05ef0ddd2b12dd5c0c8082051633a4d4c5317e09cd7
 # The cross compiler of the AirPlay 2 receiver and nqptp, the one tools/ci-build.sh takes.
@@ -107,7 +109,7 @@ inputs() {
 # Amazon's Wi-Fi driver as it left their source release, into $1.
 wifi_source() {
 	local tar=$CI_WORK/dl/$WIFI_TAR dir=$1 patch file line lines=() sum
-	fetch "$BASE_URL/$WIFI_TAR" "$tar" "$WIFI_TAR_SHA256"
+	fetch "$PREBUILT_URL/$WIFI_TAR" "$tar" "$WIFI_TAR_SHA256"
 	rm -rf "$dir" "$dir.unpack"
 	mkdir -p "$dir.unpack"
 	tar -xJf "$tar" -C "$dir.unpack"
@@ -178,8 +180,8 @@ prebuilt() {
 	cronos618) sum=$CRONOS618_ROOTFS_SHA256 ;;
 	checkers618) sum=$CHECKERS618_ROOTFS_SHA256 ;;
 	esac
-	tar=$CI_WORK/dl/techo5-rootfs-$b-$BASE_RELEASE.tar.gz
-	fetch "$BASE_URL/techo5-rootfs-$b-$BASE_RELEASE.tar.gz" "$tar" "$sum"
+	tar=$CI_WORK/dl/techo5-rootfs-$b-$PREBUILT_RELEASE.tar.gz
+	fetch "$PREBUILT_URL/techo5-rootfs-$b-$PREBUILT_RELEASE.tar.gz" "$tar" "$sum"
 	mkdir -p "$out"
 	python3 - "$tar" "$out" "$b" <<'PY'
 import gzip, os, re, sys, tarfile
@@ -293,7 +295,7 @@ package() {
 		[ -n "${!v:-}" ] || die "$v is not set"
 	done
 	[ "$TECHO5_BASE" = "$BASE_RELEASE" ] ||
-		die "release.env names TECHO5 $TECHO5_BASE, the ready-built programs here are from $BASE_RELEASE"
+		die "release.env names TECHO5 $TECHO5_BASE, the Shows' source here is based on $BASE_RELEASE"
 	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
 	for b in athena cronos618 checkers618; do
 		[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||

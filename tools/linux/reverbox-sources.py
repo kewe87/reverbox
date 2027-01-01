@@ -346,8 +346,8 @@ in licenses/.
 - techo5-ffmpeg and, on the Echo Show 8, techo5-ffmpeg64: FFmpeg, built under the LGPL 2.1 or later, with one
   change to libavformat/rtsp.c that build-scripts/build-ffmpeg.sh applies.
 - wpa_supplicant, wpa_cli, wpa_passphrase: wpa_supplicant (BSD), with patches/wpa.
-- Mesa's libraries (MIT, parts under other licenses), ready-built in TECHO5 v1.6.91
-  (https://github.com/HuskerMinion/techo5), whose patches for them are in patches/mesa.
+- Mesa's libraries (MIT, parts under other licenses), ready-built in TECHO5 v1.6.93
+  (https://github.com/HuskerMinion/techo5), whose patches for them are in patches/mesa and patches/mesa/fixes.
 - techo5-jpeg (Echo Show 8): libjpeg-turbo (IJG and modified BSD licenses) linked into Reverbox's helper, whose
   source is in show/tools/jpeg of the repository.
 
@@ -414,8 +414,9 @@ def show_members(show, cache, version):
     put('patches', os.path.join(linux, 'nqptp-run-as-user.patch'))
     put('patches/wpa', os.path.join(linux, 'wpa-show', '*.patch'))
     put('patches/wpa', os.path.join(linux, 'wpa-show', 'alpine-config'))
-    # The patches of the release the ready-built Mesa is taken from; those under fixes/ are newer than it.
+    # The patches of the release the ready-built Mesa is taken from (PREBUILT_RELEASE of tools/ci-build-show.sh).
     put('patches/mesa', os.path.join(linux, 'patches', 'mesa', '*.patch'))
+    put('patches/mesa/fixes', os.path.join(linux, 'patches', 'mesa', 'fixes', '*.patch'))
     for name in ('build-ffmpeg.sh', 'build-ffmpeg-arm64.sh', 'build-shairport-sync.sh',
                  'build-wpa-supplicant-show.sh', 'build-mesa.sh'):
         put('build-scripts', os.path.join(linux, name))
