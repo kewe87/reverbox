@@ -587,6 +587,9 @@ class Screen:
             ui.say('s_untried')
         ui.say('s_report', path=path)
 
+    def log(self, text):
+        self.ctx.log.write('installer: ' + text)
+
     def window(self):
         return contextlib.redirect_stdout(self.out)
 

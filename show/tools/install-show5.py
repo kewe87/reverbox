@@ -21,6 +21,7 @@ A program with its own window uses it as a module:
 
 ui has: lang ('de' or 'en'), say(text), progress(step, steps, text), confirm(question) -> bool,
 ask(question, default='') -> str, secret(question) -> str. Texts and questions may hold line breaks.
+log(text): what a person need not see, as the unit's own words.
 While a partition is copied from the unit: copying(done_mb, total_mb) every second or so, checking() when all of
 it has arrived, copied(name, mb, seconds) when it is found to be right.
 
@@ -438,6 +439,9 @@ class ConsoleUI:
     def progress(self, step, steps, text):
         print('[%d/%d] %s' % (step, steps, text), flush=True)
 
+    def log(self, text):
+        pass
+
     def copying(self, done, total):
         print('\r  ' + TEXTS['copy_mb'][self.lang != 'de'] % (done, total), end='', flush=True)
 
@@ -847,14 +851,16 @@ class Show5:
         """A command that has to succeed."""
         out = self.sh(command + ' && echo T5-OK')
         if not out.split('\n')[-1].strip() == 'T5-OK':
-            raise self._broke(step, (out.strip().split('\n') or [''])[-1])
+            raise self._broke(step, out)
         return out
 
     def _broke(self, step, detail=''):
         """The reason a step on the unit failed: a lost connection, or what it said."""
         if self.adb.state() != 'recovery':
             return Fail(self.t('disconnect') % step)
-        return Fail(self.t('step_failed') % (step, detail[:200]))
+        self.ui.log('%s: %s' % (step, detail))
+        lines = [line.strip() for line in detail.split('\n') if line.strip()]    # one short line on the screen
+        return Fail(self.t('step_failed') % (step, lines[-1][:120] if lines else ''))
 
     def _untouched(self, text):
         """text, followed by what can truthfully be said about the unit."""
@@ -1557,17 +1563,23 @@ class Show5:
         return self._file_system(sb) is not None and not struct.unpack_from('<I', sb, 96)[0] & 0x30000
 
     def _erase_data(self, for_reverbox=True):
-        """userdata, emptied. What TWRP says it did is not taken for it: the file system from before has to
-        be gone, and for Reverbox the one there now has to be one the 6.18 kernel mounts."""
+        """userdata, emptied. What TWRP says is in the language of its screen and is only logged; the result is
+        looked at: there has to be a file system that was not there before, for Reverbox one the 6.18 kernel
+        mounts. Where TWRP did not leave one, it is made with mke2fs."""
         step, device = self.t('erase_data'), self.dev('userdata')
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
-            old = self._file_system(self._superblock(device, tmp))
-            out = self.sh('twrp format data')
-            if 'Done' not in out:
-                raise self._broke(step, out[-200:])
+            before = self._superblock(device, tmp)
+            if len(before) < 1024:      # not read: nothing to tell a new file system from the old one by
+                raise self._broke(step, 'userdata')
+            old = self._file_system(before)
+            said = self.sh('twrp format data')
+            self.ui.log('twrp format data: %s' % said)
+            if not self.sh('getprop ro.twrp.version'):     # the connection went meanwhile
+                raise self._broke(step, said)
             self._reboot_twrp()
             sb = self._superblock(device, tmp)
-            if (old and self._file_system(sb) == old) or (for_reverbox and not self._mounts_on_618(sb)):
+            new = self._file_system(sb)
+            if new is None or new == old or (for_reverbox and not self._mounts_on_618(sb)):
                 self._unmount(device, ('/data', '/sdcard'))
                 self.do('mke2fs -F -t ext4 -L userdata %s' % device, step)
                 sb = self._superblock(device, tmp)

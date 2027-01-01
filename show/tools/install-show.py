@@ -538,16 +538,33 @@ def logo_only(a):
         fail(said)
 
 
+def userdata_file_system(adb):
+    """What tells the file system on userdata from the next one: its UUID where it is ext4, else the bytes where
+    a superblock is. None where they cannot be read. Read as hex, which any language of TWRP leaves alone."""
+    part = adb.sh('for f in /sys/class/block/mmcblk0p*/uevent; do grep -qx PARTNAME=userdata "$f" && echo "$f"; done')
+    nums = re.findall(r'mmcblk0p(\d+)/uevent', part)
+    if len(nums) != 1:
+        return None
+    b = adb.sh('dd if=/dev/block/mmcblk0p%s bs=8 skip=128 count=19 2>/dev/null | od -An -v -tx1' % nums[0]).split()
+    if len(b) != 152:
+        return None
+    return b[104:120] if b[56:58] == ['53', 'ef'] else b
+
+
 def install_lineage(adb, zip_path):
     """Format userdata and install the LineageOS zip from TWRP, without ever starting LineageOS: its
     system partition is where this unit's drivers come from. Fire OS's userdata is encrypted, so it is
-    formatted first, and TWRP is restarted for /data to be usable again."""
-    out = adb.sh('twrp format data')
-    if 'Done' not in out:
-        fail('formatting userdata in TWRP failed:\n%s' % out)
+    formatted first, and TWRP is restarted for /data to be usable again. Whether it was formatted is read from
+    the partition: what TWRP says is in the language of its screen."""
+    before = userdata_file_system(adb)
+    if before is None:
+        fail('userdata cannot be read in TWRP; nothing was written')
+    adb.sh('twrp format data')
     adb.reboot('recovery')
     wait_for('TWRP after formatting userdata', 180,
              lambda: adb.state() == 'recovery' and ' /data ' in adb.sh('mount'), 3)
+    if userdata_file_system(adb) in (None, before):
+        fail('formatting userdata in TWRP failed; on the Show choose Wipe > Format Data, then run this again')
     note('userdata formatted')
     adb.push(zip_path, '/data/lineage.zip', ready=lambda: ' /data ' in adb.sh('mount'))
     with open(zip_path, 'rb') as f:

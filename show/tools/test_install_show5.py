@@ -29,6 +29,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -352,6 +353,8 @@ class Unit:
         self.boots_on = []              # expdb as it was at each restart
         self.encrypt_data = False
         self.format = None              # 'fails', or 'lies': says Done and formats nothing
+        self.format_says = None         # what twrp prints, in the language of its screen
+        self.mke2fs_fails = False
         self.cmdline = ('console=tty0 lcm=1-%s androidboot.serialno=%s androidboot.wifimac=%s'
                         % (PANEL, SERIAL, MAC))
         self.mount('/dev/block/mmcblk0p12', '/system_root')
@@ -572,13 +575,13 @@ class Unit:
             assert rest == ['format', 'data'], args
             self.writes.append('twrp format data')
             if self.format == 'fails':
-                out.append('E: Unable to wipe Data')
+                out.append(self.format_says or 'E: Unable to wipe Data')
                 return True
             if self.format != 'lies':
                 self.mounted.pop('/data', None)
                 self.parts['mmcblk0p16'] = build_ext4({}, len(self.parts['mmcblk0p16']), 'userdata',
                                                       '-O encrypt' if self.encrypt_data else '')
-            out.append('Done processing script file')
+            out.append('Done processing script file' if self.format_says is None else self.format_says)
             return True
         self.writes.append(' '.join(args))
         if cmd == 'umount':
@@ -590,6 +593,9 @@ class Unit:
         if cmd == 'mke2fs':
             device, label = rest[-1], rest[rest.index('-L') + 1]
             assert not any(v[0] == device for v in self.mounted.values()), 'mke2fs on a mounted partition'
+            if self.mke2fs_fails:
+                out.append('mke2fs 1.45.4\nCould not open %s\nDas Gerät ist belegt' % device)
+                return False
             name = self.device(device)
             self.parts[name] = build_ext4({}, len(self.parts[name]), label)
             return True
@@ -663,12 +669,16 @@ class UI:
     def __init__(self, lang='de', ssid=SSID, confirm=True):
         self.lang, self.ssid, self.yes, self.said, self.asked = lang, ssid, confirm, [], []
         self.copy = []          # what was said about a partition being copied
+        self.logged = []
 
     def say(self, text):
         self.said.append(text)
 
     def progress(self, step, steps, text):
         self.said.append(text)
+
+    def log(self, text):
+        self.logged.append(text)
 
     def copying(self, done, total):
         self.copy.append((done, total))
@@ -1246,12 +1256,70 @@ class InstallTest(Base):
         self.app().restore()
         self.assertNotIn('techo5-linux/wpa_supplicant.conf', read_ext4(self.unit.parts['mmcblk0p16']))
 
-    def test_format_that_fails(self):
-        self.unit.format = 'fails'
+    GERMAN = ('Formatiere Data mit mke2fs...\nAbgeschlossen.\nEin Neustart von TWRP kann notwendig sein, damit /data '
+              'wieder verwendet werden kann.\nSkript wurde verarbeitet')
+
+    def made_by_us(self):
+        return [w for w in self.unit.writes if w.startswith('mke2fs')]
+
+    def test_what_twrp_says_in_any_language_is_not_judged(self):
+        for said in (self.GERMAN, ''):
+            self.setUp()
+            self.old_data()
+            self.unit.format_says = said
+            self.install()
+            accepted_by_init(self, self.unit.parts)
+            self.assertNotIn('media/0/old-android-data', read_ext4(self.unit.parts['mmcblk0p16']))
+            self.assertIn('twrp format data: %s' % said, self.ui.logged)
+            self.assertFalse([t for t in self.ui.said if 'Formatiere' in t])
+
+    def test_format_that_fails_is_done_with_mke2fs(self):
+        self.old_data()
+        self.unit.format, self.unit.format_says = 'fails', 'E: Daten lassen sich nicht löschen'
+        self.install()
+        self.assertTrue(self.made_by_us())
+        self.assertNotIn('media/0/old-android-data', read_ext4(self.unit.parts['mmcblk0p16']))
+        accepted_by_init(self, self.unit.parts)
+
+    def test_where_nothing_can_erase_it_ends_with_one_short_line(self):
+        self.old_data()
+        self.unit.format, self.unit.mke2fs_fails = 'fails', True
         with self.assertRaises(m.Fail) as ctx:
             self.app().install()
         self.assertIn('Lösche die Benutzerdaten', str(ctx.exception))
+        self.assertIn('Das Gerät ist belegt', str(ctx.exception))
+        self.assertNotIn('\n', str(ctx.exception))
+        self.assertIn('Could not open', '\n'.join(self.ui.logged))
         self.assertEqual(self.unit.parts['mmcblk0p12'], self.originals()['mmcblk0p12'])
+
+    def test_a_restore_proves_the_new_file_system_too(self):
+        self.install()
+        self.unit.parts['mmcblk0p16'] = b'\x17' * len(self.unit.parts['mmcblk0p16'])   # nothing readable
+        self.unit.mounted.clear()
+        self.unit.format, self.unit.format_says = 'fails', self.GERMAN
+        del self.unit.writes[:]
+        self.app().restore()
+        self.assertTrue(self.made_by_us())
+        self.assertEqual(self.unit.parts['mmcblk0p16'][1080:1082], b'\x53\xef')
+
+    def test_goes_on_where_the_earlier_version_stopped_after_formatting(self):
+        # as it was left: the backup whole, state 'writing', userdata formatted, system still Fire OS's
+        def stopped(app, for_reverbox=True):
+            app.sh('twrp format data')
+            app._reboot_twrp()
+            raise app._broke(app.t('erase_data'), self.GERMAN)
+        self.unit.format_says = self.GERMAN
+        with mock.patch.object(m.Show5, '_erase_data', stopped):
+            with self.assertRaises(m.Fail):
+                self.app().install()
+        self.assertEqual(self.app().pending()['stage'], 'install')
+        self.assertEqual(self.unit.parts['mmcblk0p12'], self.originals()['mmcblk0p12'])
+        del self.unit.copies[:]
+        self.install()
+        accepted_by_init(self, self.unit.parts)
+        self.assertNotIn('mmcblk0p12', self.unit.copies)    # the backup from before is the one kept
+        with open(os.path.join(self.backups(), 'p12-system.img'), 'rb') as f:
+            self.assertEqual(f.read(), self.originals()['mmcblk0p12'])
 
     # ----- a cable that comes out, and what is said
 

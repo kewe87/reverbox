@@ -770,6 +770,70 @@ class ResolveLineageZip(unittest.TestCase):
             self.assertIn('lineage-18.1-cronos-v0.4', msg)
 
 
+class FormatData(unittest.TestCase):
+    """Whether TWRP formatted userdata is read from the partition, never from what TWRP says."""
+
+    class Adb:
+        GERMAN = 'Formatiere Data mit mke2fs...\nAbgeschlossen.\nSkript wurde verarbeitet'
+
+        def __init__(self, says, formats=True, kind='ext4'):
+            self.says, self.formats, self.kind, self.uuid, self.asked = says, formats, kind, 1, []
+
+        def sh(self, cmd):
+            self.asked.append(cmd)
+            if cmd.startswith('for f in '):
+                return '/sys/class/block/mmcblk0p16/uevent'
+            if cmd.startswith('dd if=/dev/block/mmcblk0p16 '):
+                raw = bytearray(152)
+                if self.kind == 'ext4' or self.uuid > 1:
+                    raw[56:58], raw[104:120] = b'\x53\xef', bytes([self.uuid]) * 16
+                else:
+                    raw[:] = b'\x5a' * 152     # encrypted
+                return ' '.join('%02x' % b for b in raw)
+            if cmd == 'twrp format data':
+                self.uuid += self.formats
+                return self.says
+            if cmd == 'mount':
+                return '/dev/block/mmcblk0p16 on /data type ext4 (rw)'
+            if cmd.startswith('sha256sum /data/lineage.zip'):
+                return hashlib.sha256(b'zip').hexdigest() + '  /data/lineage.zip'
+            if cmd.startswith('twrp install'):
+                return 'script succeeded: result was [1.0]'
+            return ''
+
+        def state(self):
+            return 'recovery'
+
+        def reboot(self, *a):
+            pass
+
+        def push(self, *a, **kw):
+            pass
+
+    def run_it(self, adb):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'lineage.zip')
+            with open(path, 'wb') as f:
+                f.write(b'zip')
+            with mock.patch.object(inst, 'wait_for', lambda what, seconds, ready, every=1: self.assertTrue(ready())), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                inst.install_lineage(adb, path)
+        return out.getvalue()
+
+    def test_german_or_nothing_said_is_fine_when_the_file_system_is_new(self):
+        for says in (self.Adb.GERMAN, ''):
+            for kind in ('ext4', 'encrypted'):
+                self.assertIn('userdata formatted', self.run_it(self.Adb(says, kind=kind)))
+
+    def test_a_format_that_changed_nothing_ends_the_run(self):
+        for kind in ('ext4', 'encrypted'):
+            adb = self.Adb('Done processing script file', formats=False, kind=kind)
+            with self.assertRaises(lib.Fail):
+                self.run_it(adb)
+            self.assertFalse([c for c in adb.asked if c.startswith('twrp install')])
+
+
 class BootLogoWarning(unittest.TestCase):
     """An install that writes the boot logo says so, with the danger, before its one question."""
 
