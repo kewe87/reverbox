@@ -65,7 +65,8 @@ Das gehört nicht mehr zu Reverbox, und die zugehörigen Einträge in Home Assis
 - das Babyfon
 - der Zugriff auf die Bedienung des Echos durch andere Programme (Fern-Schnittstelle)
 - das Teilen von Einstellungen zwischen Echos
-- Antworten ohne Home Assistant
+- die direkte Verbindung zu einem Online-Assistenten ohne Home Assistant (Timer, Wecker, Stopp und Uhrzeit gehen weiter
+  auch ohne Home Assistant, mit einem eigenen Server für die Spracherkennung)
 - Amazons Weckwort
 
 ### 🔧 Geändert

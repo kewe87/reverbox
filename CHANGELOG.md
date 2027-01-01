@@ -62,7 +62,8 @@ These are no longer part of Reverbox, and their entries in Home Assistant disapp
 - the baby monitor
 - remote access to the Echo's controls from other programs
 - sharing settings between Echos
-- answers without Home Assistant
+- the direct connection to an online assistant without Home Assistant (timers, alarms, stop and the time still work
+  without Home Assistant, with a speech-to-text server of your own)
 - Amazon's wake word
 
 ### 🔧 Changed
