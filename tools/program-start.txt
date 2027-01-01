@@ -3,7 +3,7 @@ Reverbox - set up and update an Echo (2nd generation) or an Echo Show 5 (1st gen
 1. Unpack the whole ZIP first. Do not start the program from inside the ZIP.
 2. Windows: double-click Reverbox.cmd. If Windows asks whether to run it, confirm.
    macOS and Linux: open a terminal in this folder and run: sh reverbox.sh
-3. Follow the instructions on the screen.
+3. The program first asks for the language. Then follow the instructions on the screen.
 
 The computer needs an internet connection. On Windows, nothing has to be installed first. macOS and Linux need
 Python 3.8 or newer.
@@ -27,7 +27,7 @@ Reverbox - Echo (2. Generation) oder Echo Show 5 (1. Generation) einrichten und 
 1. Entpacke zuerst die ganze ZIP-Datei. Starte das Programm nicht aus der ZIP-Datei heraus.
 2. Windows: Doppelklicke auf Reverbox.cmd. Wenn Windows nachfragt, bestätige den Start.
    macOS und Linux: Öffne ein Terminal in diesem Ordner und führe aus: sh reverbox.sh
-3. Folge den Anweisungen auf dem Bildschirm.
+3. Zuerst fragt das Programm nach der Sprache. Folge dann den Anweisungen auf dem Bildschirm.
 
 Der Computer braucht eine Internetverbindung. Unter Windows musst du vorher nichts installieren. macOS und Linux
 brauchen Python 3.8 oder neuer.

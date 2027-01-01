@@ -7,7 +7,9 @@ menu. An Echo Show on the USB cable is handled by reverbox_show.py. Started by d
     python3 tools/reverbox.py --update --yes --address <address>
     python3 tools/reverbox.py --setup
 
-With nothing given it asks. The switches take the same ways as the menu: --update (everything that is behind),
+It first asks for the language, German or English (not with --language, --yes or REVERBOX_LANG set).
+
+With nothing given it asks what to do. The switches take the same ways as the menu: --update (everything that is behind),
 --reinstall (the software again), --reinstall-rescue (Rescue Mode again), --linux-61 (back to Linux 6.1), --backup.
 --setup sets up the Echo on the USB cable (a new one, or one with another system); --for-someone-else without asking
 for Wi-Fi or name.
@@ -82,7 +84,7 @@ class Run:
                 os.remove(old)
             except OSError:
                 pass
-        self.ui = UI(self.log)
+        self.ui = UI(self.log, args.language)
         self.pending = update.Pending(os.path.join(self.home, 'pending.json'))
         self.ssh = None
         self.writing = False
@@ -521,6 +523,7 @@ def arguments(argv):
     ap.add_argument('--serial', help="go on only when the Echo has this serial number")
     ap.add_argument('--release', default='latest', help='a release tag (vX.Y.Z), or latest')
     ap.add_argument('--yes', action='store_true', help='ask nothing: take what Enter would')
+    ap.add_argument('--language', choices=('de', 'en'), help='the language, instead of asking for it')
     ap.add_argument('--dry-run', action='store_true', help='look and say what would be done; write nothing to the Echo')
     args = ap.parse_args(argv)
     for other in ('update', 'reinstall', 'reinstall_rescue', 'backup'):
@@ -537,8 +540,12 @@ def main(argv=None):
     ui = ctx.ui
     ctx.log.write('Reverbox program: python %s on %s, console %s/%s' % (
         sys.version.split()[0], sys.platform, sys.stdin.isatty(), sys.stdout.isatty()))
-    ui.title('title')
     try:
+        if not (args.language or args.yes or os.environ.get('REVERBOX_LANG')):
+            ui.ask_language()
+        # For whatever reads the setting itself, here or in a tool started from here.
+        os.environ['REVERBOX_LANG'] = ui.language
+        ui.title('title')
         return run(ctx)
     except Stop as e:
         ctx.log.write('stopped: %s %s' % (e.what, e.detail))

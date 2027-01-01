@@ -41,6 +41,7 @@ Das Startlogo von Reverbox setzt das Programm nur nach amonet-checkers 2.0.1. So
 5. Halte die Taste **Lauter** gedrückt und steck das Netzteil wieder ein.
 6. Lass los, wenn TWRP auf dem Bildschirm erscheint.
 7. Windows: Doppelklicke auf `Reverbox.cmd`. macOS und Linux: Führe im entpackten Ordner `sh reverbox.sh` aus.
+   Zuerst fragt das Programm nach der Sprache. Tippe **1** für Deutsch oder **2** für Englisch, oder drücke Enter.
 8. Warte, während das Programm den Show sichert und die Sicherung prüft.
 9. Lies die Warnung. Antworte mit **j**, um zu installieren. Alle Daten auf dem Show werden gelöscht.
 10. Gib den Namen deines WLANs, das Passwort und einen Namen für den Show ein.

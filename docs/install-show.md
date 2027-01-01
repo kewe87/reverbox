@@ -41,6 +41,7 @@ The program sets the Reverbox boot logo only after amonet-checkers 2.0.1. Otherw
 5. Hold **volume up** and plug the power adapter in again.
 6. Release the button when TWRP appears on the screen.
 7. Windows: double-click `Reverbox.cmd`. macOS and Linux: run `sh reverbox.sh` in the unpacked folder.
+   The program first asks for the language. Type **1** for German or **2** for English, or press Enter.
 8. Wait while the program saves the Show and checks the copy.
 9. Read the warning. Answer **y** to install. All data on the Show is erased.
 10. Enter your Wi-Fi name, its password and a name for the Show.

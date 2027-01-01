@@ -304,6 +304,17 @@ class Installing(WithStandIn):
         self.assertIn('Keep the folder with the backup to yourself', text)
         self.assertNotIn('Gefunden', text)
 
+    def test_2_at_the_language_question_holds_for_the_whole_way(self):
+        del os.environ['REVERBOX_LANG']
+        with mock.patch.object(reverbox_ui, 'system_language', lambda: 'de'):
+            code, text = self.run_program(typed='2\n' + ANSWERS.replace('j\n', 'y\n', 1))
+        self.assertEqual(code, 0, text)
+        after = text[len(programm.ASKED_ON['de']):]
+        for said in ('Found: Echo Show 5 (1st gen) on the USB cable.', 'Saving the Show: 1 of 2',
+                     'Install now? Fire OS is replaced', 'Done. Reverbox is running.'):
+            self.assertIn(said, as_a_terminal_shows(after))
+        self.assertEqual(programm.german_in(after), [])
+
     def test_the_warning_is_not_passed_by_enter(self):
         for typed in ('n\n', '\n', ''):
             code, text = self.run_program(typed=typed)
