@@ -273,10 +273,22 @@ class LikeReleaseScript(unittest.TestCase):
         sources.download = lambda urls, cache, name, algorithm, want: b''
         members = sources.show_members(os.path.join(os.path.dirname(HERE), 'show'), '', VERSION)
         for name in ('licenses/mesa/exceptions/Linux-Syscall-Note', 'licenses/nqptp/COPYING',
-                     'patches/mesa/0001-pan-kmod-panfrost-let-a-backend-own-sync-objects-job.patch',
-                     'patches/mesa/fixes/0001-panfrost-reallocate-BO-when-linear-layout-grows.patch',
-                     'patches/shairport-sync-stdout-delay.patch', 'build-scripts/build-jpeg.sh'):
+                     'patches/shairport-sync-stdout-delay.patch', 'build-scripts/build-mesa.sh',
+                     'build-scripts/mesa-armv7-cross.ini', 'build-scripts/build-jpeg.sh'):
             self.assertIn(name, members)
+        self.assertEqual([n for n in members if n.startswith('patches/mesa')], [])
+        names = [source[0] for source in sources.show_built_sources(os.path.join(os.path.dirname(HERE), 'show'))]
+        self.assertIn('mesa-26.3.3.tar.xz', names)
+        self.assertIn('libjpeg-turbo-3.2.2.tar.gz', names)
+
+    def test_the_shows_helpers_are_the_ones_built_here(self):
+        build = ci.read_text(os.path.join(HERE, 'ci-build-show.sh'))
+        taken = build.split('\nprebuilt() {')[1].split('\n}\n')[0]
+        for name in ('techo5-gpu', 'techo5-jpeg', 'mesa'):
+            self.assertNotIn(name, taken)
+        self.assertIn('\thelpers_ready ||\n\t\tdie "no helpers', build)
+        workflow = ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'build.yml'))
+        self.assertIn('needs: [settings, show-kernel, show-helpers]', workflow)
 
     def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
         self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
@@ -748,6 +760,49 @@ class ShowBuildScript(unittest.TestCase):
         keys = {b: self.script('kernel-key', b).stdout.strip() for b in ci.SHOWS}
         self.assertEqual([len(k) for k in keys.values()], [64] * 3)
         self.assertEqual(len(set(keys.values())), 3)
+
+    def test_a_kernel_is_cached_for_the_kernels_part_of_the_script(self):
+        with tempfile.TemporaryDirectory() as root:
+            show = os.path.join(root, 'show')
+            for name in ('tools/linux/mainline/m', 'tools/linux/athena/kernel/k', 'tools/linux/mt8163/kernel/k',
+                         'tools/linux/rescue-show/loader.sh', 'echod/cmd/t5-sigverify/main.go', 'echod/go.mod'):
+                put(os.path.join(show, *name.split('/')), 'x')
+            put(os.path.join(show, 'tools', 'fetch-inputs.py'), "'busybox-static-1-r0.apk'\n")
+            original = ci.read_text(os.path.join(HERE, 'ci-build-show.sh')).replace('\r\n', '\n')
+
+            def keys(old='', new=''):
+                self.assertIn(old, original)
+                script = put(os.path.join(root, 'tools', 'ci-build-show.sh'), original.replace(old, new, 1))
+                return [subprocess.run(['bash', script, 'kernel-key', b], check=True, capture_output=True,
+                                       text=True).stdout.strip() for b in ('athena', 'cronos618')]
+
+            before = keys()
+            for old, new in (('grep -aq "Mesa $version"', 'grep -a "Mesa $version"'),
+                             ("programs = {'usr/local/bin/techo5-aec'", "programs = {'usr/local/bin/other'"),
+                             ('\nATHENA_ROOTFS_SHA256=', '\nATHENA_ROOTFS_SHA256=0'),
+                             ('# rootfs BOARD OUT WORK', '# changed')):
+                self.assertEqual(keys(old, new), before, old)
+            for old, new in (('RUSTC=no-rustc', 'RUSTC=other'), ('\nWIFI_TREE_SHA256=', '\nWIFI_TREE_SHA256=0'),
+                             ('BOARD=$c LLVM=1', 'BOARD=$c LLVM=2'), ('\nCOMMIT_ABBREV=9', '\nCOMMIT_ABBREV=10')):
+                after = keys(old, new)
+                self.assertNotEqual(after[0], before[0], old)
+                self.assertNotEqual(after[1], before[1], old)
+
+    def test_the_kernel_key_names_everything_set_above_that_a_kernel_uses(self):
+        text = ci.read_text(os.path.join(HERE, 'ci-build-show.sh')).replace('\r\n', '\n')
+        recipe = re.search(r'^kernel_recipe\(\) \{\n(.*?)\n\}', text, re.M | re.S).group(1)
+        functions = re.search(r'declare -f (.*)', recipe).group(1).split()
+        bodies = ''
+        for name in functions:
+            found = re.search(r'^%s\(\) \{(?:[^\n]*\}$|.*?^\})' % name, text, re.M | re.S)
+            self.assertIsNotNone(found, name)
+            bodies += found.group(0) + '\n'
+        assigned = set(re.findall(r'^([A-Z][A-Z0-9_]*)=', text, re.M))
+        used = assigned & set(re.findall(r'\$\{?([A-Z][A-Z0-9_]*)', bodies))
+        # Paths, which the key is not to depend on.
+        used -= {'HERE', 'ROOT', 'SHOW', 'CI_WORK'}
+        listed = set(re.findall(r'\$\{?([A-Z][A-Z0-9_]*)', recipe))
+        self.assertEqual(used - listed, set())
 
     def test_refuses_a_board_it_does_not_build(self):
         r = self.script('kernel-key', 'crown618')

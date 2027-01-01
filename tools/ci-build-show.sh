@@ -6,13 +6,15 @@
 #
 #   tools/ci-build-show.sh kernel-key BOARD    # what a cached kernel is valid for
 #   tools/ci-build-show.sh kernel BOARD        # -> build/kernel-BOARD
+#   tools/ci-build-show.sh helpers-key         # what cached helpers are valid for
+#   tools/ci-build-show.sh helpers             # -> build/show-helpers: GPU helper, its Mesa, JPEG decoder
 #   tools/ci-build-show.sh package             # -> $CI_OUT (default build/dist-show), with SHA256SUMS
 #
 # BOARD is athena, cronos618 or checkers618.
 #
 # Their source is in show/ (tools/import-show.py). package takes VERSION and TECHO5_BASE (tools/release.env),
-# the three kernels from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times (default: the
-# commit's).
+# the three kernels and the helpers from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times
+# (default: the commit's). helpers needs Docker, and QEMU's binfmt for armv7.
 # CI_WORK (default build/ci) holds downloads and everything in between; its path has to be without spaces.
 # The kernels need an aarch64 cross gcc, bc, bison, flex, libssl-dev, libelf-dev and cpio, and the Show 5's Go on
 # PATH too (its boot image carries the rescue loader's check); package needs qemu-user with binfmt, user namespaces
@@ -26,16 +28,20 @@ LLVM_BIN=${LLVM_BIN:-/usr/lib/llvm-21/bin}
 export PYTHONDONTWRITEBYTECODE=1
 # The commit the programs name, also in the scripts called from here: nine characters, on a shallow clone as on a
 # full one.
+COMMIT_ABBREV=9
 n=${GIT_CONFIG_COUNT:-0}
-export "GIT_CONFIG_KEY_$n=core.abbrev" "GIT_CONFIG_VALUE_$n=9" GIT_CONFIG_COUNT=$((n + 1))
+export "GIT_CONFIG_KEY_$n=core.abbrev" "GIT_CONFIG_VALUE_$n=$COMMIT_ABBREV" GIT_CONFIG_COUNT=$((n + 1))
+# The helpers built here (build_helpers), which the root filesystems take.
+HELPERS=$ROOT/build/show-helpers
+HELPER_FILES=(techo5-gpu-arm techo5-jpeg-arm techo5-mesa-arm.tar.gz)
 
 # Everything fetched is pinned here by its checksum.
 # The TECHO5 release the Shows' source is based on; tools/release.env has to name the same.
 BASE_RELEASE=v1.6.91
 # What is taken ready-built, from a TECHO5 release of its own (it may be newer than the base): the echo
-# canceller, the GPU helper and its Mesa, the video and JPEG decoders. Their sources are in show/tools and, for
-# Mesa and libjpeg-turbo, in the Shows' source archive. librespot and tailscaled are taken only so that the root
-# filesystem builder finds them; tools/reverbox_rootfs.py takes them out again.
+# canceller and the video decoder. Their sources are in show/tools. librespot and tailscaled are taken only so
+# that the root filesystem builder finds them; tools/reverbox_rootfs.py takes them out again. The GPU helper,
+# Mesa and the JPEG decoder are built here; that release's athena image is only what they are checked against.
 PREBUILT_RELEASE=v1.6.93
 PREBUILT_URL=https://github.com/HuskerMinion/techo5/releases/download/$PREBUILT_RELEASE
 ATHENA_ROOTFS_SHA256=3945589598cc98ab3b3d4991e7cf242a25d264f86a567e0498d78acab8e0ae8c
@@ -84,7 +90,14 @@ board() {
 # codename BOARD: what the kernel build of tools/linux/mt8163 calls a Show 5, and its files carry.
 codename() { echo "${1%618}"; }
 
-# The files a kernel is made of.
+# The part of this script that makes a kernel: its functions, and what is set above that they use. A change
+# elsewhere in the script leaves the cached kernels valid.
+kernel_recipe() {
+	declare -f die show_software fetch board codename sigverify inputs wifi_source kernel
+	printf '%s\n' "$COMMIT_ABBREV" "$LLVM_BIN" "$PREBUILT_URL" "$WIFI_TAR" "$WIFI_TAR_SHA256" "$WIFI_TREE_SHA256"
+}
+
+# The files a kernel is made of, and how.
 kernel_key() {
 	board "$1"
 	local dir=show/tools/linux/athena/kernel
@@ -96,7 +109,7 @@ kernel_key() {
 	(cd "$ROOT" && { echo "$1"
 		find "$dir" show/tools/linux/mainline "${loader[@]}" -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
 		[ "$1" = athena ] || grep -o "busybox-static-[^']*\.apk" show/tools/fetch-inputs.py
-		sha256sum tools/ci-build-show.sh; }) | sha256sum | cut -d' ' -f1
+		kernel_recipe; }) | sha256sum | cut -d' ' -f1
 }
 
 # The check the rescue loader trusts, built with Reverbox's release key (tag reverbox), into $1.
@@ -193,37 +206,137 @@ prebuilt() {
 	fetch "$PREBUILT_URL/techo5-rootfs-$b-$PREBUILT_RELEASE.tar.gz" "$tar" "$sum"
 	mkdir -p "$out"
 	python3 - "$tar" "$out" "$b" <<'PY'
-import gzip, os, re, sys, tarfile
+import os, sys, tarfile
 
 source, out, board = sys.argv[1:]
-programs = {'usr/local/bin/techo5-aec': 'techo5-aec-arm', 'usr/local/bin/techo5-gpu': 'techo5-gpu-arm',
+programs = {'usr/local/bin/techo5-aec': 'techo5-aec-arm',
             'usr/local/bin/techo5-librespot': 'techo5-librespot-arm', 'usr/local/bin/tailscaled': 'tailscaled-arm64',
             'usr/share/licenses/tailscale/LICENSE': 'tailscaled-arm64.LICENSE'}
-if board == 'athena':
-    programs['usr/local/bin/techo5-jpeg'] = 'techo5-jpeg-arm'
-else:
+if board != 'athena':
     programs['usr/local/bin/techo5-vdec'] = 'techo5-vdec-arm'
-mesa = re.compile(r'usr/lib/(gbm/|libEGL\.so|libGLESv2\.so|libgallium-|libgbm\.so)|usr/share/drirc\.d/')
 found = []
-with tarfile.open(source, 'r:gz') as t, open(os.path.join(out, 'techo5-mesa-arm.tar.gz'), 'wb') as raw:
-    with gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as gz:
-        with tarfile.open(fileobj=gz, mode='w', format=tarfile.GNU_FORMAT) as o:
-            for m in t:
-                name = m.name[2:] if m.name.startswith('./') else m.name
-                if name in programs:
-                    with open(os.path.join(out, programs[name]), 'wb') as f:
-                        f.write(t.extractfile(m).read())
-                    os.chmod(os.path.join(out, programs[name]), 0o755)
-                    found.append(name)
-                elif mesa.match(name) and not m.isdir():
-                    m.name = name
-                    o.addfile(m, t.extractfile(m) if m.isfile() else None)
-                    found.append(name)
+with tarfile.open(source, 'r:gz') as t:
+    for m in t:
+        name = m.name[2:] if m.name.startswith('./') else m.name
+        if name in programs:
+            with open(os.path.join(out, programs[name]), 'wb') as f:
+                f.write(t.extractfile(m).read())
+            os.chmod(os.path.join(out, programs[name]), 0o755)
+            found.append(name)
 missing = sorted(set(programs) - set(found))
-if missing or not any('libgallium-' in n for n in found):
-    sys.exit('%s lacks %s' % (source, ', '.join(missing) or 'Mesa'))
+if missing:
+    sys.exit('%s lacks %s' % (source, ', '.join(missing)))
 print('taken from %s: %d files' % (os.path.basename(source), len(found)))
 PY
+}
+
+# What the cached helpers are valid for: their sources and recipes, how they are built and what they are
+# checked against.
+helpers_key() {
+	(cd "$ROOT" && { { find show/tools/gpu show/tools/jpeg show/tools/linux/patches/mesa -type f
+			echo show/tools/linux/build-mesa.sh
+			echo show/tools/linux/mesa-armv7-cross.ini; } | LC_ALL=C sort | xargs -d '\n' sha256sum
+		declare -f build_helpers check_helpers
+		echo "$ATHENA_ROOTFS_SHA256"; }) | sha256sum | cut -d' ' -f1
+}
+
+# The GPU helper, its Mesa and the JPEG decoder from show/, into $HELPERS, by their own build scripts.
+build_helpers() {
+	rm -rf "$HELPERS" "$SHOW/bin"
+	mkdir -p "$HELPERS"
+	sh "$SHOW/tools/gpu/build.sh" arm --cross
+	sh "$SHOW/tools/linux/build-mesa.sh" arm --cross
+	sh "$SHOW/tools/jpeg/build.sh" arm
+	local f
+	for f in "${HELPER_FILES[@]}"; do
+		cp "$SHOW/bin/$f" "$HELPERS/"
+	done
+	(cd "$HELPERS" && sha256sum "${HELPER_FILES[@]}" > SHA256SUMS)
+	rm -rf "$SHOW/bin"
+}
+
+# The helpers in $HELPERS against the ready-built ones of TECHO5's Show 8 image: the same architecture and
+# loader, no library they did not need, the Mesa the build script names, and they start under QEMU.
+check_helpers() {
+	local tar=$CI_WORK/dl/techo5-rootfs-athena-$PREBUILT_RELEASE.tar.gz work=$CI_WORK/helpers-check version
+	fetch "$PREBUILT_URL/techo5-rootfs-athena-$PREBUILT_RELEASE.tar.gz" "$tar" "$ATHENA_ROOTFS_SHA256"
+	rm -rf "$work"
+	mkdir -p "$work/new/usr/local/bin" "$work/old"
+	tar -xzf "$HELPERS/techo5-mesa-arm.tar.gz" -C "$work/new"
+	install -m 755 "$HELPERS/techo5-gpu-arm" "$work/new/usr/local/bin/techo5-gpu"
+	install -m 755 "$HELPERS/techo5-jpeg-arm" "$work/new/usr/local/bin/techo5-jpeg"
+	tar -xzf "$tar" -C "$work/old" --wildcards '*usr/local/bin/techo5-gpu' '*usr/local/bin/techo5-jpeg' \
+		'*usr/lib/libEGL.so*' '*usr/lib/libGLESv2.so*' '*usr/lib/libgbm.so*' '*usr/lib/libgallium-*' '*usr/lib/gbm/*'
+	python3 - "$work/old" "$work/new" <<'PY'
+import os, re, subprocess, sys
+
+def survey(root):
+    kinds, needed, provided = {}, {}, set()
+    for d, _, files in os.walk(root):
+        for f in files:
+            path = os.path.join(d, f)
+            provided.add(f)
+            if os.path.islink(path) or open(path, 'rb').read(4) != b'\x7fELF':
+                continue
+            text = subprocess.run(['readelf', '-hld', path], check=True, capture_output=True, text=True).stdout
+            head = tuple(re.search(r'%s:\s*(.*)' % k, text).group(1).strip() for k in ('Class', 'Machine', 'Flags'))
+            loader = re.search(r'program interpreter: ([^\]]+)\]', text)
+            name = re.sub(r'libgallium-[\d.]+\.so', 'libgallium.so', os.path.relpath(path, root))
+            kinds[name] = (head, loader and loader.group(1))
+            needed[name] = set(re.findall(r'\(NEEDED\).*\[(.+)\]', text))
+    outside = set().union(*needed.values()) - provided
+    return kinds, needed, outside
+
+old, new = survey(sys.argv[1]), survey(sys.argv[2])
+bad = []
+for name in sorted(set(old[0]) | set(new[0])):
+    if name not in old[0] or name not in new[0]:
+        bad.append('only in one of them: ' + name)
+        continue
+    print(name, new[0][name], sorted(new[1][name]))
+    if old[0][name] != new[0][name]:
+        bad.append('%s: %s, was %s' % (name, new[0][name], old[0][name]))
+if new[2] - old[2]:
+    bad.append('needs libraries the ready-built ones did not: %s' % sorted(new[2] - old[2]))
+sys.exit('\n'.join(bad) if bad else 0)
+PY
+	version=$(sed -n 's/^VERSION=//p' "$SHOW/tools/linux/build-mesa.sh")
+	grep -aq "Mesa $version" "$work/new/usr/lib/libgallium-$version.so" || die "the Mesa built is not $version"
+	echo "Mesa $version"
+	docker run --rm --platform linux/arm/v7 -v "$work/new:/new:ro" arm32v7/alpine:3.25 sh -ec '
+		apk add -q --no-cache libdrm expat zlib zstd-libs libstdc++ libgcc >/dev/null
+		cp -a /new/. /
+		out=$(/usr/local/bin/techo5-gpu --mm21 2>&1) && rc=0 || rc=$?
+		echo "techo5-gpu --mm21: $rc $out"
+		[ "$rc" -lt 126 ]
+		echo "$out" | grep -qi usage
+		out=$(/usr/local/bin/techo5-jpeg 1 </dev/null 2>&1) && rc=0 || rc=$?
+		echo "techo5-jpeg 1 </dev/null: $rc $out"
+		[ "$rc" -gt 0 ] && [ "$rc" -lt 126 ]
+		echo "$out" | grep -qi header
+		for f in /usr/lib/libgallium-*.so /usr/lib/gbm/*.so /usr/lib/libEGL.so.1 /usr/lib/libGLESv2.so.2; do
+			ldd "$f" >/tmp/ldd 2>&1 || { cat /tmp/ldd; exit 1; }
+			if grep -i -e error -e "not found" /tmp/ldd; then exit 1; fi
+		done'
+}
+
+# Whether $HELPERS holds what helpers built and checked from this source.
+helpers_ready() {
+	[ "$(cat "$HELPERS/KEY" 2>/dev/null)" = "$(helpers_key)" ] &&
+		(cd "$HELPERS" && sha256sum -c --quiet SHA256SUMS)
+}
+
+# Builds the helpers, unless they are there for this source already, and checks them in either case. KEY is
+# written only after that: without it package takes nothing.
+helpers() {
+	show_software
+	local key built=''
+	key=$(helpers_key)
+	helpers_ready && built=1
+	rm -f "$HELPERS/KEY"
+	[ -n "$built" ] || build_helpers
+	check_helpers
+	echo "$key" > "$HELPERS/KEY"
 }
 
 # The Go programs, with the flags tools/release.ps1 gives the Echo 2nd gen's.
@@ -249,6 +362,10 @@ rootfs() {
 	rm -rf "$SHOW/bin"
 	mkdir -p "$SHOW/bin"
 	cp "$work"/programs/* "$work/prebuilt-$b"/* "$SHOW/bin/"
+	# The helpers built here. Only the Show 8 takes the JPEG decoder; the modes are set, as an artifact loses them.
+	install -m 755 "$HELPERS/techo5-gpu-arm" "$SHOW/bin/"
+	install -m 644 "$HELPERS/techo5-mesa-arm.tar.gz" "$SHOW/bin/"
+	[ "$b" != athena ] || install -m 755 "$HELPERS/techo5-jpeg-arm" "$SHOW/bin/"
 	[ "$b" != athena ] || extra=busybox-extras
 	local image=$ROOT/build/kernel-athena/boot-athena.img
 	if [ "$b" != athena ]; then
@@ -310,6 +427,9 @@ package() {
 		[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||
 			die "no kernel in build/kernel-$b"
 	done
+	# There is no other place to take them from.
+	helpers_ready ||
+		die "no helpers built from this source in build/show-helpers (run tools/ci-build-show.sh helpers)"
 	# A release's Show 5 boot images carry the rescue loader, also one that came from the cache.
 	local c
 	for c in cronos checkers; do
@@ -357,6 +477,8 @@ command=${1:-}
 case "$command" in
 kernel-key) kernel_key "${1:-}" ;;
 kernel) kernel "${1:-}" ;;
+helpers-key) helpers_key ;;
+helpers) helpers ;;
 package) package ;;
-*) die "usage: ci-build-show.sh kernel-key|kernel athena|cronos618|checkers618, or package" ;;
+*) die "usage: ci-build-show.sh kernel-key|kernel athena|cronos618|checkers618, helpers-key, helpers or package" ;;
 esac

@@ -1,9 +1,9 @@
 #!/bin/sh
 # build.sh — techo5-jpeg, in an Alpine container of the root filesystem's architecture, linked statically
 # against libjpeg-turbo (its NEON code included), so the root filesystem needs no library for it.
-# libjpeg-turbo is built in the container, unmodified, from the release Alpine 3.24 packages, checked
-# against the sha512 Alpine's APKBUILD pins for that tarball (aports, 3.24-stable, main/libjpeg-turbo),
-# with Alpine's own options for its static library.
+# libjpeg-turbo is built in the container, unmodified, from its newest stable release, checked against
+# the sha512 of that release's tarball (whose sha256 GitHub lists with the release), with Alpine's own
+# options for its static library.
 #
 #   tools/jpeg/build.sh [arm|arm64]
 #
@@ -14,14 +14,14 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 ARCH=${1:-arm}
 case "$ARCH" in
-arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.24;;
-arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.24;;
+arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.25;;
+arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.25;;
 *) echo "usage: $0 [arm|arm64]" >&2; exit 1;;
 esac
 # The architecture's own Alpine image: a plain alpine tag pulled for one platform would stand in for
 # the other, and the build would come out for the wrong one.
-VERSION=3.1.3
-SHA512=d3410a072044b4962c1aa08eb144b4e4b959f4f65203dfac4013b14e2fd987b9a6ee9b59f5570980fa691ddf5e9f9d3aa328a63afb487a46c2e76de722f3d693
+VERSION=3.2.2
+SHA512=81eee19e9a4a6464750ed741be8fc5290582b52f51f67fa5bdf2b8b913e456218e62fcb661b3fed56c56a68a8aecc6bb936cdbd4c7ea2aa74607670f0b7d034d
 mkdir -p "$ROOT/bin"
 docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512" -e ARCH="$ARCH" \
 	-v "$ROOT/tools/jpeg:/src:ro" -v "$ROOT/bin:/out" "$IMAGE" sh -ec '

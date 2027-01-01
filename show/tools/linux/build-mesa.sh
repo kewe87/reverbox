@@ -12,15 +12,13 @@
 # arm (the default) is the armv7 userspace every image runs, athena's on its 64-bit kernel too
 # (panfrost's ioctls are the same for a 32-bit caller); arm64 is for a 64-bit root filesystem. Runs
 # in an Alpine container of that architecture (docker --platform; QEMU's binfmt runs it on another
-# machine, slowly: the arm build took an hour on an Apple Silicon host), from the same Mesa release
-# Alpine packages, checked against the sha512 Alpine's APKBUILD pins for that tarball (aports,
-# 3.24-stable, main/mesa). Output: bin/techo5-mesa-<arch>.tar.gz, the files to lay over the root
+# machine, slowly: the arm build took an hour on an Apple Silicon host), from Mesa's newest stable
+# release, checked against the sha512 its release notes give (docs.mesa3d.org/relnotes). Output: bin/techo5-mesa-<arch>.tar.gz, the files to lay over the root
 # filesystem (/usr/lib; mkrootfs.sh's inputs/techo5-mesa.tar.gz). At run time they need libdrm,
 # expat, zlib, zstd-libs, libstdc++ and libgcc from Alpine (mkrootfs.sh adds them with the tarball).
 #
 # tools/linux/patches/mesa/fixes goes into every build: Mesa's own fixes that VERSION does not have yet. Take
-# out what a newer VERSION has. Now it is the memory a picture outgrows when its width is no multiple of 64,
-# which ended the GPU helper after 8 frames of a 720x540 video (#1364; Mesa's !43893).
+# out what a newer VERSION has. Now there are none.
 #
 # --kbase applies tools/linux/patches/mesa: panfrost on Arm's own kernel driver, kbase (/dev/mali0),
 # which is what the 1st gen Show 5's vendor kernel has for its Mali-T720, with no DRM at all. The
@@ -44,18 +42,18 @@ for arg in "$@"; do
 	esac
 done
 case "$ARCH" in
-arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.24;;
-arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.24;;
+arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.25;;
+arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.25;;
 esac
 if [ -n "$CROSS" ]; then
 	[ "$ARCH" = arm ] || { echo "$0: --cross builds arm only" >&2; exit 1; }
-	PLATFORM=linux/amd64 IMAGE=docker.io/amd64/alpine:3.24
+	PLATFORM=linux/amd64 IMAGE=docker.io/amd64/alpine:3.25
 fi
 OUT=techo5-mesa-$ARCH${KBASE:+-kbase}.tar.gz
 # The architecture's own Alpine image: a plain alpine tag pulled for one platform would stand in for
 # the other, and the build would come out for the wrong one.
-VERSION=26.1.6
-SHA512=6746b73f5b87e8ff3723eee586b4b5f033dbe6d13cd0309d743b7fa484c350268859ec8ff21aadcbca7a04070cdaa7828146dd28dde4b1935bb879891d687f0b
+VERSION=26.3.3
+SHA512=cdf57f90f9bec7e9d6480cbce6f449652916c48ff5279cea79ebda1c0e373f5e83044c73fe54555ef36e4a5bfa37ba8864b91726e10d3005a30003c7b6b7760d
 mkdir -p "$ROOT/bin"
 docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512" -e ARCH="$ARCH" -e KBASE="$KBASE" \
 	-e CROSS="$CROSS" -e OUT="$OUT" -v "$ROOT/bin:/out" -v "$ROOT/tools/linux/patches/mesa:/patches:ro" \
@@ -69,6 +67,7 @@ docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512"
 	tar -xJf "mesa-$VERSION.tar.xz"
 	cd "mesa-$VERSION"
 	for p in /patches/fixes/*.patch ${KBASE:+/patches/*.patch}; do
+		[ -e "$p" ] || continue
 		echo "patch: $(basename "$p")"
 		patch -p1 -s < "$p"
 	done
@@ -77,7 +76,7 @@ docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512"
 		# The compiler, and what it links against: Alpine armv7 packages unpacked under /sysroot.
 		apk add -q --no-cache clang lld llvm >/dev/null
 		apk add -q --no-cache --root /sysroot --arch armv7 --initdb --no-scripts --keys-dir /usr/share/apk/keys/armv7 \
-			-X https://dl-cdn.alpinelinux.org/alpine/v3.24/main -X https://dl-cdn.alpinelinux.org/alpine/v3.24/community \
+			-X https://dl-cdn.alpinelinux.org/alpine/v3.25/main -X https://dl-cdn.alpinelinux.org/alpine/v3.25/community \
 			musl-dev gcc g++ libstdc++-dev linux-headers libdrm-dev expat-dev zlib-dev zstd-dev >/dev/null
 		CROSS_FILE="--cross-file /cross.ini" STRIP=llvm-strip
 	fi

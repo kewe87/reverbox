@@ -334,11 +334,14 @@ Ubuntu 26.04); the workflow builds that one kernel on Ubuntu 26.04.
 ```
 bash tools/ci-build-show.sh kernel athena
 bash tools/ci-build-show.sh kernel cronos618
+bash tools/ci-build-show.sh helpers
 VERSION=v2026.12.5 TECHO5_BASE=v1.6.91 bash tools/ci-build-show.sh package
 ```
 
-The echo canceller, the GPU helper with its Mesa and the video and JPEG decoders are taken ready-built from
-TECHO5's release of the same base, pinned by their sha256 in the script.
+`helpers` builds the GPU helper with its Mesa and the JPEG decoder (libjpeg-turbo) from `show/`, with Docker and
+QEMU's binfmt for armv7, and checks them against the ready-built ones of TECHO5's Show 8 image; `package` stops
+without them. The echo canceller and the video decoder are taken ready-built from a TECHO5 release, pinned by its
+sha256 in the script.
 
 ### Rescue Mode package of a Show
 

@@ -22,16 +22,16 @@ for arg in "$@"; do
 	esac
 done
 case "$ARCH" in
-arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.24;;
-arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.24;;
+arm) PLATFORM=linux/arm/v7 IMAGE=arm32v7/alpine:3.25;;
+arm64) PLATFORM=linux/arm64 IMAGE=arm64v8/alpine:3.25;;
 esac
 if [ -n "$CROSS" ]; then
 	[ "$ARCH" = arm ] || { echo "$0: --cross builds arm only" >&2; exit 1; }
 	mkdir -p "$ROOT/bin"
-	docker run --rm --platform linux/amd64 -v "$ROOT/tools/gpu:/src:ro" -v "$ROOT/bin:/out" docker.io/amd64/alpine:3.24 sh -ec '
+	docker run --rm --platform linux/amd64 -v "$ROOT/tools/gpu:/src:ro" -v "$ROOT/bin:/out" docker.io/amd64/alpine:3.25 sh -ec '
 		apk add -q --no-cache clang lld llvm >/dev/null
 		apk add -q --no-cache --root /sysroot --arch armv7 --initdb --no-scripts --keys-dir /usr/share/apk/keys/armv7 \
-			-X https://dl-cdn.alpinelinux.org/alpine/v3.24/main -X https://dl-cdn.alpinelinux.org/alpine/v3.24/community \
+			-X https://dl-cdn.alpinelinux.org/alpine/v3.25/main -X https://dl-cdn.alpinelinux.org/alpine/v3.25/community \
 			musl-dev gcc linux-headers mesa-dev libdrm-dev >/dev/null
 		clang --target=armv7-alpine-linux-musleabihf --sysroot=/sysroot -fuse-ld=lld -march=armv7-a -mfpu=neon \
 			-mfloat-abi=hard -mthumb -O2 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare \

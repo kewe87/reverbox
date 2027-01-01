@@ -642,10 +642,10 @@ librespot, https://github.com/librespot-org/librespot (MIT)
   tools/linux/licenses/librespot and, where it is carried, /usr/share/licenses/librespot.
 
 Mesa, https://mesa3d.org (MIT, with some files under other licenses)
-  Every screen model's root filesystem carries Mesa 26.1.6's libraries in /usr/lib for its GPU helper
+  Every screen model's root filesystem carries Mesa 26.3.3's libraries in /usr/lib for its GPU helper
   (/usr/local/bin/techo5-gpu, TECHO5's own): built with only the panfrost driver, EGL, GLES and GBM by
-  tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.1.6.tar.xz (its SHA-512 is
-  in the build script), with two later fixes of Mesa's own by Takuro Ashie (tools/linux/patches/mesa/fixes).
+  tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.3.3.tar.xz (its SHA-512 is
+  in the build script).
   The Echo Spot's and the Shows' on Amazon's kernel are also built with tools/linux/patches/mesa applied
   (build-mesa.sh --kbase), a backend for Arm's kbase kernel driver. Its patches 0001-0003 are bjakra's,
   from the sauerkraut5 fork of TECHO5 (https://github.com/bjakra/sauerkraut5), under the same MIT License
@@ -659,16 +659,16 @@ Mesa, https://mesa3d.org (MIT, with some files under other licenses)
 
 libjpeg-turbo, https://libjpeg-turbo.org (IJG License and Modified BSD License)
   The Echo Show 8 2nd gen's (athena) root filesystem carries /usr/local/bin/techo5-jpeg (TECHO5's own,
-  tools/jpeg), linked statically against libjpeg-turbo 3.1.3, built unmodified by tools/jpeg/build.sh from
-  https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.3/libjpeg-turbo-3.1.3.tar.gz (its
+  tools/jpeg), linked statically against libjpeg-turbo 3.2.2, built unmodified by tools/jpeg/build.sh from
+  https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2.tar.gz (its
   SHA-512 is in the build script). Its licenses are in tools/linux/licenses/libjpeg-turbo and, where it is
   carried, /usr/share/licenses/libjpeg-turbo.
   This software is based in part on the work of the Independent JPEG Group.
   The libjpeg library is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
   The TurboJPEG API library is under the Modified (3-clause) BSD License:
 
-  Copyright (C)2009-2025 D. R. Commander.  All Rights Reserved.
-  Copyright (C)2015 Viktor Szathmáry.  All Rights Reserved.
+  Copyright (C) 2009-2026 D. R. Commander
+  Copyright (C) 2018-2023 Randy <randy408@protonmail.com>
 
   Redistribution and use in source and binary forms, with or without modification, are permitted
   provided that the following conditions are met: redistributions of source code must retain the
