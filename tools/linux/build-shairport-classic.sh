@@ -37,8 +37,8 @@ SRC_URL=https://github.com/mikebrady/shairport-sync/archive/refs/tags/$SPS_VERSI
 # Shairport Sync 5 decodes with FFmpeg (its other ALAC decoders are deprecated for security reasons). As in
 # TECHO5's build a small one, the ALAC and AAC decoders and swresample, is linked in statically; the same
 # source and sum as there.
-FF_VERSION=8.1.4
-FF_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+FF_VERSION=9.1
+FF_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 
 alpine_root_enter "$0" -o "$OUTDIR"
 

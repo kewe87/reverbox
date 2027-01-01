@@ -104,7 +104,7 @@ Shairport Sync and nqptp
       changed by tools/linux/shairport-sync-stdout-delay.patch (from TECHO5, a delay() for its stdout output),
       MIT too, and tools/linux/shairport-sync-ssrc0-fallback.patch (iVolt1's, so Music Assistant's buffered
       stream plays).
-      FFmpeg 8.1.4's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
+      FFmpeg 9.1's ALAC and AAC decoders and swresample (LGPL-2.1-or-later, https://ffmpeg.org) are
       linked into both statically, with FFmpeg's license files in /usr/share/licenses/ffmpeg, and the
       build scripts above rebuild or relink them.
     - nqptp 1.2.9, https://github.com/mikebrady/nqptp, the clock AirPlay 2 needs, as
