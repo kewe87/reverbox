@@ -268,7 +268,7 @@ func (a *API) Start(ctx context.Context) error {
 		Name:         a.name,
 		FriendlyName: device.Name,
 		MACAddress:   mac,
-		Manufacturer: layout.Manufacturer,
+		Manufacturer: layout.Product,
 		Model:        layout.Model,
 		// The daemon's release goes as the project's version, beside the ESPHome release it speaks
 		// (compat.go): Home Assistant shows the firmware as "v1.6.21 (ESPHome 2026.5.1)", takes the

@@ -147,3 +147,57 @@ func TestARestartLeavesAScreenSomebodyTurnedOff(t *testing.T) {
 		t.Fatal("lit although somebody turned it off")
 	}
 }
+
+// A screen turned off by hand, lit by a ring and put out again for sleep, an empty home or an empty
+// room: a restart leaves it dark while that holds, and it is lit once it is over (#1464).
+func TestARestartKeepsAScreenOutForAWhileDarkUntilItIsOver(t *testing.T) {
+	relit := func(d *Display) {
+		d.apply(false, 60, true) // by hand
+		d.apply(true, 60, false) // the ring
+	}
+	for name, over := range map[string]func(*testing.T, bool){"sleep": asleep, "away": gone} {
+		t.Run(name, func(t *testing.T) {
+			d := roomDisplay(t)
+			now := time.Now()
+			relit(d)
+			over(t, true)
+			d.frameAt(now, false, false, false)
+			if d.lit() {
+				t.Fatal("still lit")
+			}
+			d = restarted(t, d)
+			d.frameAt(now.Add(time.Second), false, false, false)
+			if d.lit() {
+				t.Fatal("lit by the restart while it still holds")
+			}
+			over(t, false)
+			d.frameAt(now.Add(time.Minute), false, false, false)
+			if !d.lit() {
+				t.Fatal("not lit once it is over")
+			}
+		})
+	}
+	t.Run("empty room", func(t *testing.T) {
+		d := roomDisplay(t)
+		since, blind := emptyRoom(t)
+		now := time.Now()
+		relit(d)
+		d.frameAt(now.Add(-time.Hour), false, false, false)
+		*since = now
+		d.frameAt(now.Add(6*time.Minute), false, false, false)
+		if d.lit() {
+			t.Fatal("still lit with the room empty")
+		}
+		d = restarted(t, d)
+		*blind = true
+		d.frameAt(now.Add(7*time.Minute), false, false, false)
+		if d.lit() {
+			t.Fatal("lit by the restart with nothing known of the room")
+		}
+		*blind, *since = false, time.Time{}
+		d.frameAt(now.Add(8*time.Minute), false, false, false)
+		if !d.lit() {
+			t.Fatal("not lit for somebody")
+		}
+	})
+}

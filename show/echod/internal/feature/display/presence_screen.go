@@ -124,7 +124,7 @@ func (d *Display) awayTick(now time.Time, on, busy, spoken, night bool) bool {
 		}
 		slog.Info("screen: nobody near, off", "after", after)
 		set(true)
-		d.apply(false, d.ceilingOrDefault(), false)
+		d.goDark()
 		saveRoomDark(true)
 		return true
 	}
@@ -198,8 +198,23 @@ func (d *Display) overTick(now time.Time, why presence.Why, on, busy, spoken, ni
 	// As the night leaves a screen it put out: a page Home Assistant asks for lights it at night.
 	d.nightGlow, d.nightDark = false, night && nightTakesScreen()
 	d.mu.Unlock()
-	d.apply(false, d.ceilingOrDefault(), false)
+	d.goDark()
 	return true
+}
+
+// goDark puts a lit screen out for a while: the room is empty, it is night, a cover closed over it, or a
+// sensor stands over the room. Nobody turned it off, so it is not saved as off. Nor does an earlier off
+// stay saved: one turned off in Home Assistant and then lit by a ring or a pop-up, which is not saved,
+// would come up off after a restart, when nothing is left to say that somebody coming near lights it
+// (#1464).
+func (d *Display) goDark() {
+	d.apply(false, d.ceilingOrDefault(), false)
+	if config.Get().Screen.On {
+		return
+	}
+	if err := config.Set().Screen().On(true); err != nil {
+		slog.Error("saving the screen state failed", "err", err)
+	}
 }
 
 // overEnd is nothing standing over the room any more. A screen out for that comes back as the rest has
