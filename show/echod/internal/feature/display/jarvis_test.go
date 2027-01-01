@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/brand"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -129,6 +128,9 @@ func TestTheJarvisTurnScreen(t *testing.T) {
 
 // Only the Jarvis skin has a start picture of its own; it turns, and the mark stays with every other.
 func TestTheJarvisStartPicture(t *testing.T) {
+	if brandPlainStart {
+		t.Skip("the brand's start is its mark under every skin (brand_reverbox_test.go)")
+	}
 	newJarvisDevice(t)
 	for _, size := range jarvisSizes {
 		a := image.NewRGBA(image.Rectangle{Max: size})
@@ -141,8 +143,7 @@ func TestTheJarvisStartPicture(t *testing.T) {
 		}
 		still := image.NewRGBA(image.Rectangle{Max: size})
 		BootStill(still)
-		// A brand with a still picture of its own (brandStill) shows that instead.
-		if brand.Name == "TECHO5" && !bytes.Equal(a.Pix, still.Pix) {
+		if !bytes.Equal(a.Pix, still.Pix) {
 			t.Errorf("%v: the still picture is not the first frame", size)
 		}
 	}

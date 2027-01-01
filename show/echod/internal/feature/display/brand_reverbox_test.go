@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,45 +77,47 @@ func TestReverboxStartPictures(t *testing.T) {
 	}
 }
 
-// In the Jarvis look the still picture is the mark on the ring's background, and the start writes the
-// lettering under its ring until the waiting lines want the room.
+// In the Jarvis look too the start is the bootloader's picture from the first frame to the clock: black,
+// the mark where the bootloader paints it, nothing moving around it, and the waiting lines below it.
 func TestReverboxJarvisStart(t *testing.T) {
 	newJarvisDevice(t)
 	if skin() != skinJarvis {
 		t.Fatalf("a new device wears %q", skin())
 	}
-	for _, size := range []image.Point{{X: 960, Y: 480}, {X: 1280, Y: 800}} {
+	start := decoded(t, startPNG)
+	slot := bootSlot(t, "../../../../tools/boot-logo/cronos-reverbox.bin")
+	for _, size := range jarvisSizes {
 		r := image.Rectangle{Max: size}
-		bg := image.NewRGBA(r)
-		draw.Draw(bg, r, skinBgImage(skinPack(), size.X, size.Y), image.Point{}, draw.Src)
+		// The bootloader centers its slot's picture on black.
+		want := image.NewRGBA(r)
+		draw.Draw(want, r, image.Black, image.Point{}, draw.Src)
+		at := r.Max.Sub(slot.Rect.Size()).Div(2)
+		draw.Draw(want, slot.Rect.Add(at), slot, slot.Rect.Min, draw.Src)
+		mark := start.Bounds().Sub(start.Bounds().Min).Add(r.Max.Sub(start.Bounds().Size()).Div(2))
 
-		still, first, half, ring := image.NewRGBA(r), image.NewRGBA(r), image.NewRGBA(r), image.NewRGBA(r)
+		still := image.NewRGBA(r)
 		BootStill(still)
-		drawSkinStart(first, 0)
-		drawSkinStart(half, startFade/2)
-		drawSkinStart(ring, startFade)
-		if bytes.Equal(still.Pix, bg.Pix) || !bytes.Equal(still.Pix, first.Pix) {
-			t.Errorf("%v: the start does not begin on the still picture", size)
+		if !bytes.Equal(still.Pix, want.Pix) {
+			t.Errorf("%v: the still picture is not the bootloader's", size)
 		}
-		if bytes.Equal(half.Pix, still.Pix) || bytes.Equal(half.Pix, ring.Pix) {
-			t.Errorf("%v: the still picture does not fade into the ring", size)
+		dst := image.NewRGBA(r)
+		d, s, loading := newRenderer(dst), newSplash(size.X, size.Y), loadingFrame(dst)
+		for _, at := range []time.Duration{0, 500 * time.Millisecond, 3 * time.Second} {
+			d.drawSplash(s, at)
+			if !bytes.Equal(dst.Pix, want.Pix) {
+				t.Errorf("%v: the splash at %v is not the bootloader's picture", size, at)
+			}
+			loading(at)
+			if !bytes.Equal(dst.Pix, want.Pix) {
+				t.Errorf("%v: the loading picture at %v is not the bootloader's", size, at)
+			}
 		}
-		// The name stands in the bottom right corner, outside the arcs of the background (the
-		// outermost about 0.55 of the height from the middle).
-		side := int(jarvisStartRing * float64(min(size.X, size.Y)))
-		word := ringWordAt(int(ringWord * float64(side))).Rect.Size()
-		at := image.Pt(size.X-size.Y/20, size.Y-size.Y/20).Sub(word)
-		if d := math.Hypot(float64(at.X-size.X/2), float64(at.Y-size.Y/2)); d < 0.56*float64(size.Y) {
-			t.Errorf("%v: the name is %.0f pixels from the middle, on the arcs", size, d)
+		d.drawSplash(s, waitingAfter)
+		if above := image.Rect(0, 0, size.X, mark.Max.Y); !sameWithin(dst, want, above) {
+			t.Errorf("%v: the waiting lines reach into the mark", size)
 		}
-		corner := image.Rectangle{Min: at, Max: at.Add(word)}
-		if sameWithin(ring, bg, corner) {
-			t.Errorf("%v: the name is not written", size)
-		}
-		late := image.NewRGBA(r)
-		drawSkinStart(late, waitingAfter)
-		if !sameWithin(late, bg, corner) {
-			t.Errorf("%v: the lettering stays once the device says what it waits for", size)
+		if sameWithin(dst, want, image.Rect(0, mark.Max.Y, size.X, size.Y)) {
+			t.Errorf("%v: nothing says what the start waits for", size)
 		}
 	}
 }

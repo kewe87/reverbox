@@ -186,7 +186,9 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 	}
 	if !drawSkinStart(r.dst, elapsed) {
 		fillCanvas(r.dst, s.ground)
-		r.arcs(s.arcCenter, elapsed)
+		if !brandPlainStart {
+			r.arcs(s.arcCenter, elapsed)
+		}
 		draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
 	}
 	if elapsed >= waitingAfter {
@@ -215,7 +217,7 @@ func (r *renderer) splashWaiting(s *splash) {
 	// they need, they sit on the bottom edge instead of climbing onto the mark.
 	gap, lead := r.s(26), r.s(32)
 	y := s.at.Y + s.img.Bounds().Dy() + gap
-	if skin() == skinJarvis {
+	if skin() == skinJarvis && !brandPlainStart {
 		y = r.h // no mark: on the bottom edge, below the ring
 	}
 	if bottom := r.h - r.s(6); y+lead > bottom {

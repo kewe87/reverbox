@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-// The loading picture moves until the panel is taken, and a refused frame is the last one drawn.
+// The loading picture is drawn until the panel is taken, and a refused frame is the last one drawn. It
+// moves, but for a brand with a plain start (brandPlainStart).
 func TestShowLoadingEndsWhenThePanelIsTaken(t *testing.T) {
 	var frames [][]byte
 	showLoading(func(img *image.RGBA) error {
@@ -22,7 +23,7 @@ func TestShowLoadingEndsWhenThePanelIsTaken(t *testing.T) {
 	if len(frames) != 4 {
 		t.Fatalf("%d frames, want 4", len(frames))
 	}
-	if bytes.Equal(frames[0], frames[3]) {
-		t.Error("the picture does not move")
+	if moves := !bytes.Equal(frames[0], frames[3]); moves == brandPlainStart {
+		t.Errorf("the picture moves: %v", moves)
 	}
 }

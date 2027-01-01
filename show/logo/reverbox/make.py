@@ -161,15 +161,11 @@ def main():
             f.write(svg())
 
     start = start_picture()
-    # The daemon keeps only the middle, START_WIDTH wide as TECHO5's is: the splash's arcs are centered
-    # for that width and show beside it.
+    # The daemon keeps only the middle, START_WIDTH wide as TECHO5's is.
     left = (LK_SIZE[0] - START_WIDTH) // 2
     start.crop((left, 0, left + START_WIDTH, LK_SIZE[1])).save(os.path.join(assets, 'reverbox-start.png'), optimize=True)
-    # The large mark: its middle where the splash's arcs start from (arcCenterX, arcCenterY), and
-    # narrow enough that they start outside it.
+    # The large mark, its middle at arcCenterX.
     stacked((330, 276), 29, 152, 250, 210, middle=164).save(os.path.join(assets, 'reverbox.png'), optimize=True)
-    stacked((660, 560), 0, 400, 600, 460).save(os.path.join(assets, 'reverbox-lockup.png'), optimize=True)
-    wordmark(360).save(os.path.join(assets, 'reverbox-word.png'), optimize=True)
 
     slot = bundle(start)
     for name in ('cronos-reverbox.bin', 'athena-reverbox.bin'):

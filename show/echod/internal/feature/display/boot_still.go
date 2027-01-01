@@ -10,11 +10,9 @@ import (
 
 // BootStill draws the splash's mark on dst with no arcs: what the screen shows from early in a start
 // until the daemon's own splash takes over (`techo5 tools boot-splash`, boot.sh). The first frame of the
-// splash has the mark in the same place, so nothing jumps: a brand with a still picture of its own for
-// the skin in force (brandStill) has that picture as the first frame too, and fades from it to the
-// turning ring (brandFade).
+// splash has the mark in the same place, so nothing jumps.
 func BootStill(dst *image.RGBA) {
-	if brandStill(dst) || drawSkinStart(dst, 0) {
+	if drawSkinStart(dst, 0) {
 		return
 	}
 	fillCanvas(dst, navy)
@@ -24,7 +22,8 @@ func BootStill(dst *image.RGBA) {
 	}
 }
 
-// loadingFrame draws what the screen shows while an add-on starts up: the splash's mark and its arcs.
+// loadingFrame draws what the screen shows while an add-on starts up: the splash's mark and its arcs,
+// or the mark alone for a brand with a plain start (brandPlainStart).
 func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	w, h := dst.Rect.Dx(), dst.Rect.Dy()
 	s := newSplash(w, h)
@@ -37,7 +36,9 @@ func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 			return
 		}
 		fillCanvas(dst, s.ground)
-		r.arcs(s.arcCenter, elapsed)
+		if !brandPlainStart {
+			r.arcs(s.arcCenter, elapsed)
+		}
 		draw.Draw(dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
 	}
 }

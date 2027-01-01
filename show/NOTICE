@@ -457,7 +457,11 @@ Linux kernel for the Echo Show 5 1st gen on 6.18, tools/linux/mt8163/kernel
   carries it ships the kernel as techo5-boot-checkers618-<version>.img and in the 6.18 root filesystem
   (usr/share/techo5/kernel/boot-checkers.img), and publishes its source and the Wi-Fi module's with it.
   The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
-  shipped: each unit's own are used.
+  shipped: each unit's own are used. One exception: a Reverbox release attaches linux-firmware's ROM patch
+  for the MT7668 as a file of its own, mt7668pr2h.bin, which the installer of this board puts into the
+  unit's store (Bluetooth needs it). It is unchanged from mediatek/mt7668pr2h.bin of linux-firmware
+  (https://gitlab.com/kernel-firmware/linux-firmware), Copyright MediaTek Inc., redistributable for use
+  with devices containing MediaTek chipsets under LICENCE.mediatek, which is attached beside it.
 
 Linux kernel for the Echo Show 8 1st gen on 6.18, tools/linux/mt8163/kernel
   The same patches, device trees and configuration as the Show 5 2nd gen's above, built for this board
@@ -606,9 +610,9 @@ Shairport Sync, https://github.com/mikebrady/shairport-sync (MIT, with parts und
   #468), lets it play Music Assistant's buffered AirPlay 2 stream, whose sender sends SSRC 0.
 
 wpa_supplicant, https://w1.fi/wpa_supplicant/ (BSD)
-  The root filesystems of the Echo Show 8 2nd gen (athena) and the Echo Show 5 2nd gen on Linux 6.18
-  (cronos618) carry wpa_supplicant 2.12.2 as /sbin/wpa_supplicant, /sbin/wpa_cli and /sbin/wpa_passphrase
-  (armv7). Copyright (c) 2003-2024 Jouni Malinen and contributors. It is built against the root
+  The root filesystems of the Echo Show 8 2nd gen (athena), of the Echo Show 5 2nd gen on Linux 6.18
+  (cronos618) and of Reverbox's releases for the Echo Show 5 1st gen (checkers618) carry wpa_supplicant 2.12.2
+  as /sbin/wpa_supplicant, /sbin/wpa_cli and /sbin/wpa_passphrase (armv7). Copyright (c) 2003-2024 Jouni Malinen and contributors. It is built against the root
   filesystem's own Alpine libraries, with Alpine's build configuration and patches
   (tools/linux/wpa-show: alpine-config and 0001-0003, from Alpine Linux v3.24 and later) and one change of
   TECHO5's, 0004: the replay counter field of the RSN capabilities stays zero, as MediaTek's drivers

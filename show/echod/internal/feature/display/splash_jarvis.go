@@ -65,9 +65,9 @@ func jarvisSpinAt(side, i int) *image.RGBA {
 }
 
 // drawSkinStart draws the start picture of the skin in force at elapsed, and whether that skin has
-// one of its own.
+// one of its own. A brand with a plain start (brandPlainStart) shows its mark under every skin.
 func drawSkinStart(dst *image.RGBA, elapsed time.Duration) bool {
-	if skin() != skinJarvis {
+	if brandPlainStart || skin() != skinJarvis {
 		return false
 	}
 	p := skinPack()
@@ -81,7 +81,5 @@ func drawSkinStart(dst *image.RGBA, elapsed time.Duration) bool {
 	f := jarvisSpinAt(side, int(elapsed*jarvisStartFPS/time.Second))
 	at := dst.Rect.Min.Add(image.Pt((w-side)/2, (h-side)/2))
 	draw.Draw(dst, f.Rect.Add(at), f, image.Point{}, draw.Over)
-	brandCorner(dst, side, elapsed)
-	brandFade(dst, elapsed)
 	return true
 }
