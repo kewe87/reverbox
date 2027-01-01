@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -279,6 +280,17 @@ func TestLeaseTheOtherWay(t *testing.T) {
 func TestOwnNetworkWhenNoneIsInReach(t *testing.T) {
 	home := Network{"Example Home", sampleKey(1)}
 	c, a, out := wifiDevice(t, home)
+	// The wait for APFor counts from the last poll that found it in use, which the test cannot see. Busy is asked
+	// only once nobody else holds the network, so one yes from it there gives a time that is not after that poll.
+	var leaving atomic.Bool
+	lastUse := make(chan time.Time, 1)
+	c.Busy = func() bool {
+		if !leaving.CompareAndSwap(true, false) {
+			return false
+		}
+		lastUse <- time.Now()
+		return true
+	}
 	begun := time.Now()
 	start(t, c)
 	waitFor(t, "the device's own network", netIs(c, NetAP))
@@ -309,8 +321,14 @@ func TestOwnNetworkWhenNoneIsInReach(t *testing.T) {
 	}
 	// They leave, and the known network is back: it is tried again.
 	a.add(home)
-	left := time.Now()
+	leaving.Store(true)
 	a.tell("p2p0: AP-STA-DISCONNECTED 02:00:00:00:00:99")
+	var left time.Time
+	select {
+	case left = <-lastUse:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waited in vain for the phone to be gone")
+	}
 	waitFor(t, "the known network", netIs(c, NetHome))
 	if time.Since(left) < c.APFor {
 		t.Error("it left its own network early")

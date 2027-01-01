@@ -283,6 +283,17 @@ func TestOwnNetworkWhenNoneIsInReach(t *testing.T) {
 	var used atomic.Bool
 	used.Store(true)
 	c.Used = used.Load
+	// The wait for APFor counts from the last poll that found it in use, which the test cannot see. Busy is asked
+	// only once Used says no, so one yes from it there gives a time that is not after that poll.
+	var leaving atomic.Bool
+	lastUse := make(chan time.Time, 1)
+	c.Busy = func() bool {
+		if !leaving.CompareAndSwap(true, false) {
+			return false
+		}
+		lastUse <- time.Now()
+		return true
+	}
 	begun := time.Now()
 	start(t, c)
 	waitFor(t, "the device's own network", netIs(c, NetAP))
@@ -314,8 +325,14 @@ func TestOwnNetworkWhenNoneIsInReach(t *testing.T) {
 	}
 	// Nobody is, the phone is only still connected, and the known network is back: it is tried again.
 	a.add(home)
-	left := time.Now()
+	leaving.Store(true)
 	used.Store(false)
+	var left time.Time
+	select {
+	case left = <-lastUse:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waited in vain for the page to be left")
+	}
 	waitFor(t, "the known network", netIs(c, NetHome))
 	if time.Since(left) < c.APFor {
 		t.Error("it left its own network early")
