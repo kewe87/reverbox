@@ -30,6 +30,8 @@ done_with() {
 trap done_with EXIT
 trap 'exit 1' HUP INT TERM
 
+# "rescue unpack" takes only folders that are there and empty.
+mkdir "$TMP/new" "$TMP/again" || die "no temporary folder"
 "$VERIFY" rescue unpack athena "$PKG" "$TMP/new" || die "the package is refused"
 for f in init rescue-loader.sh t5-sigverify; do
 	[ -f "$TMP/new/$f" ] || die "the package has no $f: not a boot package"
