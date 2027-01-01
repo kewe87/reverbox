@@ -16,7 +16,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compile and test the installer
         run: |
           python3 -m py_compile tools/*.py
@@ -47,7 +47,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           # The start the read-only test runs needs flock, which Ubuntu's busybox leaves out: it gets Alpine's,
           # as the unit does.
-          python3 -c 'import importlib, sys; sys.path.insert(0, "tools"); f = importlib.import_module("fetch-inputs"); f.from_apk(f.get_apk("busybox-static-1.37.0-r35.apk", "/tmp/bb", arch="x86_64"), "bin/busybox.static", "/tmp/bb/busybox")'
+          python3 -c 'import importlib, sys; sys.path.insert(0, "tools"); f = importlib.import_module("fetch-inputs"); f.from_apk(f.get_apk("busybox-static-1.38.0-r13.apk", "/tmp/bb", arch="x86_64"), "bin/busybox.static", "/tmp/bb/busybox")'
           T5_BUSYBOX=/tmp/bb/busybox python3 tools/test_root_ro.py
           python3 tools/rescue_tests.py --quick
 
@@ -82,6 +82,6 @@ jobs:
   starter-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test the Windows starter
         run: python tools/test_reverbox_programm.py CmdStarter

@@ -649,7 +649,7 @@ def dot_argv(d):
     os.makedirs(os.path.join(inputs, 'models'))
     with open(os.path.join(inputs, 'models', 'hey_echo.tflite'), 'wb') as f:
         f.write(b'tflite')
-    make_targz(os.path.join(inputs, 'alpine-minirootfs-3.24.2-armv7.tar.gz'), [('etc/alpine-release', b'3.24.2\n')])
+    make_targz(os.path.join(inputs, 'alpine-minirootfs-3.25.1-armv7.tar.gz'), [('etc/alpine-release', b'3.25.1\n')])
     for lst, sub in build.PACKAGE_DIRS:
         apkdir = os.path.join(inputs, sub)
         os.makedirs(apkdir, exist_ok=True)
@@ -667,7 +667,7 @@ def dot_argv(d):
     with open(os.path.join(inputs, 'busybox.static'), 'wb') as f:
         f.write(b'busybox')
     files = {}
-    for name in ('echod', 'wmtup', 'bluealsa', 'techo5-shairport-sync', 'techo5-nqptp', 'shairport-sync',
+    for name in ('echod', 'wmtup', 'techo5-shairport-sync', 'techo5-nqptp', 'shairport-sync',
                  'wpa_cli', 'wpa_passphrase'):
         files[name] = os.path.join(d, name)
         with open(files[name], 'wb') as f:
@@ -683,8 +683,7 @@ def dot_argv(d):
             with open(path, 'rb') as f:
                 out.write('%s  %s\n' % (hashlib.sha256(f.read()).hexdigest(), os.path.basename(path)))
     return ['--daemon', files['echod'], '--inputs', inputs, '--wmtup', files['wmtup'], '--wpa-supplicant',
-            files['wpa_supplicant'], '--bluealsa',
-            files['bluealsa'], '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp'],
+            files['wpa_supplicant'], '--shairport', files['techo5-shairport-sync'], '--nqptp', files['techo5-nqptp'],
             '--shairport-classic', files['shairport-sync'], '--checksums', sums]
 
 

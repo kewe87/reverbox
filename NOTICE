@@ -53,8 +53,8 @@ lineageos-echo-show-camera, https://github.com/jxlarrea/lineageos-echo-show-came
   Echo cancellation and microphone array measurements on the Echo Show family.
 
 bluez-alsa, https://github.com/arkq/bluez-alsa
-  Copyright (c) arkq, MIT License. tools/linux/bluealsa-patches carries upstream commit 6ccf455;
-  the release root filesystem includes bluealsa 4.3.1 built from source with it.
+  Copyright (c) arkq, MIT License. The release root filesystem includes Alpine's package of bluez-alsa 5.0.0
+  (bluealsad and bluealsactl).
 
 Linux kernel, https://git.kernel.org (GPL-2.0)
   Boot images, which wrap a kernel with a unit's own ramdisk, are built per unit and not
@@ -438,28 +438,28 @@ Go modules
   license is in their directories under licenses/go.
 
 Alpine Linux, https://alpinelinux.org
-  The release root filesystems are assembled from Alpine 3.24 packages (armv7), unmodified except
-  bluealsa and wpa_supplicant, whose programs are built here; each package keeps its own license (several GPL,
+  The release root filesystems are assembled from Alpine 3.25 packages (armv7), unmodified except
+  wpa_supplicant, whose programs are built here; each package keeps its own license (several GPL,
   among them e2fsprogs and iptables), and its source is published by Alpine. The image has no package
   database; these are the packages, each as name-version (tools/linux/build-rootfs.py checks the list):
 
-    alpine-baselayout-3.7.2-r1 alpine-baselayout-data-3.7.2-r1 alpine-keys-2.6-r0 alpine-release-3.24.4-r0
-    alsa-lib-1.2.15.3-r0 apk-tools-3.0.15-r0 avahi-0.9_rc4-r0 avahi-libs-0.9_rc4-r0 bluez-5.86-r2
-    bluez-alsa-4.3.1-r0 bluez-btmgmt-5.86-r2 bluez-btmon-5.86-r2 bluez-libs-5.86-r2 busybox-1.37.0-r35
-    busybox-binsh-1.37.0-r35 ca-certificates-bundle-20261020-r0 dbus-1.16.6-r0 dbus-libs-1.16.6-r0
-    dnsmasq-2.92_p2-r0 dropbear-2026.95-r0 e2fsprogs-1.47.4-r0 e2fsprogs-libs-1.47.4-r0 eudev-libs-3.2.14-r6
-    fdk-aac-2.0.2-r4 glib-2.88.4-r1 iptables-1.8.13-r0 iptables-legacy-1.8.13-r0 json-c-0.18-r1 libapk-3.0.15-r0
-    libblkid-2.42.3-r1 libcap2-2.78-r0 libcom_err-1.47.4-r0 libconfig-1.8.2-r0 libcrypto3-3.5.10-r0
-    libdaemon-0.14-r6 libeconf-0.8.3-r0 libevent-2.1.13-r0 libexpat-2.11.0-r0 libffi-3.8.3-r0
-    libfreeaptx-0.2.2-r0 libgcc-15.2.0-r5 libgcrypt-1.12.2-r0 libgomp-15.2.0-r5 libgpg-error-1.61-r0
-    libintl-1.0-r0 libip4tc-1.8.13-r0 libip6tc-1.8.13-r0 libjpeg-turbo-3.1.3-r0 liblc3-1.0.4-r0
-    libldac-2.0.2.3-r1 libmnl-1.0.5-r2 libmount-2.42.3-r1 libncursesw-6.6_p20260516-r0 libnftnl-1.3.1-r0
-    libnl3-3.11.0-r0 libplist-2.7.0-r1 libsharpyuv-1.6.0-r0 libsodium-1.0.22-r0 libssl3-3.5.10-r0
-    libuuid-2.42.3-r1 libwebp-1.6.0-r0 libxtables-1.8.13-r0 mpg123-libs-1.33.5-r0 musl-1.2.6-r5
-    musl-utils-1.2.6-r5 ncurses-terminfo-base-6.6_p20260516-r0 opus-1.6.1-r0 pcre2-10.49-r0
-    pcsc-lite-libs-2.4.0-r4 popt-1.19-r4 readline-8.3.3-r1 sbc-2.1-r0 scanelf-1.3.9-r1 skalibs-libs-2.15.0.0-r0
-    soxr-0.1.3-r7 spandsp-0.0.6-r5 ssl_client-1.37.0-r35 tiff-4.7.2-r0 tzdata-2026f-r0 utmps-libs-0.1.3.3-r0
-    wpa_supplicant-2.11-r4 zlib-1.4-r0 zstd-libs-1.6.0-r1
+    alpine-baselayout-3.8.0-r0 alpine-baselayout-data-3.8.0-r0 alpine-keys-2.6-r0 alpine-release-3.25.1-r0
+    alsa-lib-1.2.16.1-r0 apk-tools-3.0.15-r0 avahi-0.9_rc5-r1 avahi-libs-0.9_rc5-r1 bluez-5.88-r0
+    bluez-alsa-5.0.0-r0 bluez-alsa-utils-5.0.0-r0 bluez-btmgmt-5.88-r0 bluez-btmon-5.88-r0 bluez-libs-5.88-r0
+    busybox-1.38.0-r13 busybox-binsh-1.38.0-r13 ca-certificates-bundle-20261020-r0 dbus-1.16.6-r0
+    dbus-libs-1.16.6-r0 dnsmasq-2.93-r0 dropbear-2026.95-r0 e2fsprogs-1.47.4-r0 e2fsprogs-libs-1.47.4-r0
+    eudev-libs-3.2.15-r1 fdk-aac-2.0.2-r4 glib-2.90.2-r0 iptables-1.8.13-r0 iptables-legacy-1.8.13-r0
+    json-c-0.19-r1 libapk-3.0.15-r0 libblkid-2.42.4-r3 libcap2-2.78-r1 libcom_err-1.47.4-r0 libconfig-1.8.3-r0
+    libcrypto3-3.5.10-r0 libdaemon-0.14-r6 libeconf-0.8.8-r0 libevent-2.1.13-r0 libexpat-2.11.0-r0
+    libffi-3.8.3-r0 libfreeaptx-0.2.2-r0 libgcc-15.2.0-r9 libgcrypt-1.12.4-r0 libgomp-15.2.0-r9
+    libgpg-error-1.61-r0 libintl-1.0-r0 libip4tc-1.8.13-r0 libip6tc-1.8.13-r0 libjpeg-turbo-3.1.3-r0
+    liblc3-1.0.4-r0 libldac-2.0.2.3-r1 libmnl-1.0.5-r2 libmount-2.42.4-r3 libncursesw-6.6_p20261114-r0
+    libnftnl-1.3.2-r0 libnl3-3.12.0-r0 libplist-2.7.0-r1 libsharpyuv-1.6.0-r0 libsodium-1.0.22-r0
+    libssl3-3.5.10-r0 libuuid-2.42.4-r3 libwebp-1.6.0-r0 libxtables-1.8.13-r0 mpg123-libs-1.33.7-r0
+    musl-1.2.6-r9 musl-utils-1.2.6-r9 ncurses-terminfo-base-6.6_p20261114-r0 opus-1.6.1-r0 pcre2-10.49-r0
+    pcsc-lite-libs-2.5.2-r0 popt-1.19-r4 readline-8.3.3-r1 sbc-2.1-r0 scanelf-1.3.11-r0
+    skalibs-libs-2.16.0.0-r0 soxr-0.1.3-r7 spandsp-0.0.6-r5 ssl_client-1.38.0-r13 tiff-4.7.2-r0 tzdata-2026f-r0
+    utmps-libs-0.1.3.4-r1 wpa_supplicant-2.12.2-r0 zlib-1.4-r0 zstd-libs-1.6.0-r1
 
   Reverbox's releases also carry their source, in
   reverbox-third-party-sources.tar.gz, for every Alpine package under the GPL, LGPL, AGPL or MPL in the root

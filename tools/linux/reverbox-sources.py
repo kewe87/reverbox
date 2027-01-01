@@ -7,7 +7,7 @@
         --out build/reverbox-show-third-party-sources.tar.gz
 
 It holds the sources of the programs built from others' sources (FFmpeg, Shairport Sync, nqptp, with their
-versions and checksums read from the build scripts in tools/linux, and bluez-alsa from build-bluealsa.sh), and, for
+versions and checksums read from the build scripts in tools/linux), and, for
 every Alpine package under the GPL, LGPL, AGPL or MPL in the Echo 2nd gen's root filesystem or the rescue
 packages, the package's directory in Alpine's aports at the commit it was built from, plus the source
 archives its APKBUILD names, checked against the sha512sums there.
@@ -44,10 +44,10 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 APORTS = 'https://gitlab.alpinelinux.org/alpine/aports.git'
 APORTS_MIRROR = 'https://github.com/alpinelinux/aports.git'  # Alpine's own; GitLab turns some build runners away
 APORTS_REMOTES = (('mirror', APORTS_MIRROR), ('origin', APORTS))  # tried in this order
-DISTFILES = ('https://distfiles.alpinelinux.org/distfiles/v3.24/', 'https://distfiles.alpinelinux.org/distfiles/edge/')
+DISTFILES = ('https://distfiles.alpinelinux.org/distfiles/v3.25/', 'https://distfiles.alpinelinux.org/distfiles/edge/')
 COPYLEFT = re.compile(r'(?<![A-Za-z])(?:AGPL|LGPL|GPL|MPL)(?![A-Za-z])')
 LIMIT = 2 * 1024 ** 3  # GitHub's largest release asset
-ALPINE_MAIN = 'https://dl-cdn.alpinelinux.org/alpine/v3.24/main/armv7/'
+ALPINE_MAIN = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/main/armv7/'
 
 
 class Problem(Exception):
@@ -169,11 +169,9 @@ def built_sources(techo5):
     """[(file name, url, hash name, sum)] of the programs built here from others' sources."""
     sps = os.path.join(techo5, 'tools', 'linux', 'build-shairport-sync.sh')
     ff = os.path.join(techo5, 'tools', 'linux', 'build-ffmpeg.sh')
-    blue = os.path.join(HERE, 'build-bluealsa.sh')
     ffv, sv, nq = script_value(ff, 'FFVER'), script_value(sps, 'SPS_VERSION'), script_value(sps, 'NQPTP_VERSION')
     if ffv != script_value(sps, 'FF_VERSION'):
         raise Problem('build-ffmpeg.sh and build-shairport-sync.sh name different FFmpegs')
-    bv = script_value(blue, 'PKGVER')
     classic = os.path.join(HERE, 'build-shairport-classic.sh')
 
     def ffmpeg(version, sha256):
@@ -188,8 +186,6 @@ def built_sources(techo5):
         shairport(sv, script_value(sps, 'SPS_SHA256')),
         ('nqptp-%s.tar.gz' % nq, 'https://github.com/mikebrady/nqptp/archive/refs/tags/%s.tar.gz' % nq,
          'sha256', script_value(sps, 'NQPTP_SHA256')),
-        ('bluez-alsa-%s.tar.gz' % bv, script_value(blue, 'SRC_URL').replace('$PKGVER', bv),
-         'sha512', script_value(blue, 'SRC_SHA512')),
     ]
     # The classic receiver: where its versions are not the AirPlay 2 build's, their sources are carried too.
     for source in (ffmpeg(script_value(classic, 'FF_VERSION'), script_value(classic, 'FF_SHA256')),
@@ -310,7 +306,7 @@ README = """Third-party sources of the Reverbox %(version)s images (Echo 2nd gen
 
 The root filesystem carries programs built from the sources in sources/ by the scripts in build-scripts/,
 with the patches in patches/ applied. Each source archive is the one the build script names and checks.
-Their licenses are in licenses/ (bluez-alsa's, MIT, is in its archive).
+Their licenses are in licenses/.
 
 - techo5-shairport-sync (/usr/local/bin): Shairport Sync, the AirPlay 2 receiver. MIT; see
   licenses/shairport-sync (its files name their own licenses). Built with FFmpeg's libraries. Changed by the
@@ -321,7 +317,6 @@ Their licenses are in licenses/ (bluez-alsa's, MIT, is in its archive).
   patches/nqptp-run-as-user.patch (adds -u <user>), which is GPL-2.0 too.
 - FFmpeg's libraries in both receivers: built without its GPL or nonfree parts, so under the LGPL
   2.1 or later; see licenses/ffmpeg.
-- /usr/bin/bluealsa: bluez-alsa (MIT), with patches/bluealsa applied.
 
 The root filesystem and reverbox-rescue-apks.tar also carry unmodified Alpine Linux packages. For each one
 under the GPL, LGPL, AGPL or MPL, alpine/<origin>-<commit>/ holds its build files and patches from Alpine's
@@ -442,13 +437,8 @@ def build_archive(out, techo5, packages, cache, version):
         raise Problem('no shairport-sync patches in %s' % linux)
     for p in patches + [os.path.join(linux, 'nqptp-run-as-user.patch')]:
         members['patches/' + os.path.basename(p)] = text_of(p)
-    blue = sorted(glob.glob(os.path.join(HERE, 'bluealsa-patches', '*.patch')))
-    if not blue:
-        raise Problem('no patches in bluealsa-patches')
-    for p in blue:
-        members['patches/bluealsa/' + os.path.basename(p)] = text_of(p)
     for script in (os.path.join(linux, 'build-ffmpeg.sh'), os.path.join(linux, 'build-shairport-sync.sh'),
-                   os.path.join(HERE, 'build-bluealsa.sh'), os.path.join(HERE, 'netfetch.py'),
+                   os.path.join(HERE, 'netfetch.py'),
                    os.path.join(HERE, 'build-shairport-classic.sh'), os.path.join(HERE, 'alpine-root.sh')):
         members['build-scripts/' + os.path.basename(script)] = text_of(script)
     for name in ('ffmpeg', 'shairport-sync', 'nqptp'):

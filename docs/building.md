@@ -148,15 +148,9 @@ partition appeared.
 
 ## 5. bluez-alsa (Linux)
 
-Alpine's `bluealsa` crashes at start-up on the Echo. [tools/linux/build-bluealsa.sh](../tools/linux/build-bluealsa.sh)
-builds 4.3.1 the way Alpine does, plus the upstream fix, from checksummed downloads:
+Nothing to build: bluez-alsa comes as Alpine's package (`tools/linux/packages-bt.txt`).
 
-```
-bash tools/linux/build-bluealsa.sh        # -> build/bluealsa/bluealsa
-```
-
-Skipping steps 4 and 5? Take the release's kernel (the installer's default), and its bluez-alsa out of
-the release's root filesystem (`usr/bin/bluealsa` in `reverbox-rootfs-<version>.tar.gz`).
+Skipping step 4? Take the release's kernel (the installer's default).
 
 ## 6. The root filesystem
 
@@ -357,5 +351,4 @@ needs the loader in the Show's boot system, which the release's images do not br
 
 Everything goes into git-ignored folders in this checkout, and each can be moved with an environment
 variable: `inputs/` (`REVERBOX_INPUTS`), `build/` (`REVERBOX_WORK`), `backups/` (`REVERBOX_BACKUPS`). The
-release script also reads `REVERBOX_KERNEL` and `REVERBOX_BLUEALSA`. A variable set under its earlier `TECHO5_`
-name is still read.
+release script also reads `REVERBOX_KERNEL`. A variable set under its earlier `TECHO5_` name is still read.

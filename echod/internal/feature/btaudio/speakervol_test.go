@@ -22,7 +22,7 @@ const speakerPath = "/org/bluealsa/hci0/dev_Y/a2dpsrc/sink"
 
 // speakerPCM is the stream to a speaker at level on both channels, scaled by bluez-alsa or not (soft).
 func speakerPCM(level int, soft bool) bluealsa.PCM {
-	return bluealsa.PCM{Path: speakerPath, Volume: uint16(level)<<8 | uint16(level), SoftVolume: soft}
+	return bluealsa.PCM{Path: speakerPath, Volume: []byte{byte(level), byte(level)}, SoftVolume: soft}
 }
 
 // handed is what the speaker package was told about the sink's own volume: set for each hand, nil for

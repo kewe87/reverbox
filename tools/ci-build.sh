@@ -35,10 +35,6 @@ K61_SHA256=b7c424d768438c527b20f3982f71d45d901accf06355fa8f3f3830aedb8930e9
 ZIG=zig-x86_64-linux-0.17.1
 ZIG_URL=https://ziglang.org/download/0.17.1/$ZIG.tar.xz
 ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-# bluez-alsa as the official TECHO5 Dot release carries it.
-DOT_RELEASE=dot-v1.0.115
-DOT_ROOTFS=techo5-dot-rootfs-v1.0.115.tar.gz
-DOT_ROOTFS_SHA256=a61edfb4e50a26d4853b0d7df404234c9ad2b28858aa68a82a363741f18f0b75
 
 die() { echo "ci-build.sh: $*" >&2; exit 1; }
 
@@ -127,12 +123,7 @@ package() {
 	# For the builds below that compile against Alpine's libraries.
 	export REVERBOX_INPUTS="$inputs" TECHO5_INPUTS="$inputs" APK="$inputs/apk.static"
 
-	# The one program the release takes ready-built.
-	fetch "https://github.com/HuskerMinion/techo5-dot/releases/download/$DOT_RELEASE/$DOT_ROOTFS" \
-		"$CI_WORK/dl/$DOT_ROOTFS" sha256 "$DOT_ROOTFS_SHA256"
-	mkdir -p "$CI_WORK/prebuilt" "$ROOT/bin" "$ROOT/build/bluealsa"
-	tar -xzf "$CI_WORK/dl/$DOT_ROOTFS" -C "$CI_WORK/prebuilt" usr/bin/bluealsa
-	install -m 755 "$CI_WORK/prebuilt/usr/bin/bluealsa" "$ROOT/build/bluealsa/bluealsa"
+	mkdir -p "$ROOT/bin"
 
 	# AirPlay 2's receiver and its clock, the classic receiver and wpa_supplicant, each from its project's
 	# release.

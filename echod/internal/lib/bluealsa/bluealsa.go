@@ -5,6 +5,7 @@
 package bluealsa
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -39,33 +40,36 @@ type PCM struct {
 	Rate      int
 	Codec     string
 	Running   bool
-	// Volume is bluez-alsa's level for the stream, the left channel in the high byte and the right in
-	// the low, 0..127 each (bit 7 is mute). For a phone playing to the device it is the phone's volume
-	// slider, which the phone sends over AVRCP rather than scaling its audio; SoftVolume is whether
-	// bluez-alsa scales the audio by it.
-	Volume     uint16
+	// Volume is bluez-alsa's level for the stream, one byte a channel in the order of its ChannelMap,
+	// 0..127 each (bit 7 is mute). For a phone playing to the device it is the phone's volume slider,
+	// which the phone sends over AVRCP rather than scaling its audio; SoftVolume is whether bluez-alsa
+	// scales the audio by it.
+	Volume     []byte
 	SoftVolume bool
 }
 
 // VolumeMax is the top of one channel's level in Volume.
 const VolumeMax = 127
 
-// Level is the stream's level, 0..VolumeMax: the louder channel's, with mute as 0.
+// Level is the stream's level, 0..VolumeMax: the loudest channel's, with mute as 0.
 func (p PCM) Level() int {
-	l, r := int(p.Volume>>8), int(p.Volume&0xff)
-	if l&0x80 != 0 {
-		l = 0
+	level := 0
+	for _, v := range p.Volume {
+		if v&0x80 == 0 {
+			level = max(level, int(v))
+		}
 	}
-	if r&0x80 != 0 {
-		r = 0
-	}
-	return max(l, r)
+	return level
 }
 
-// volumeOf is the Volume for level on both channels.
-func volumeOf(level int) uint16 {
-	level = max(0, min(level, VolumeMax))
-	return uint16(level)<<8 | uint16(level)
+// volumeOf is the Volume for level on every channel of the stream. bluez-alsa refuses an array whose
+// length is not the stream's channel count.
+func (p PCM) volumeOf(level int) []byte {
+	n := p.Channels
+	if n <= 0 {
+		n = len(p.Volume)
+	}
+	return bytes.Repeat([]byte{byte(max(0, min(level, VolumeMax)))}, n)
 }
 
 // Playable reports whether this is an A2DP stream the daemon can write into.
@@ -82,6 +86,8 @@ func (p PCM) Receivable() bool {
 // Client watches bluez-alsa.
 type Client struct {
 	conn *dbus.Conn
+	// put writes a PCM's property; nil writes it over conn. Tests take its place.
+	put func(path dbus.ObjectPath, name string, value dbus.Variant) error
 
 	// Changed fires when a PCM comes or goes; listeners must not block.
 	Changed hook.Hook[struct{}]
@@ -162,7 +168,7 @@ func (p *PCM) update(props map[string]dbus.Variant) {
 		case "Running":
 			p.Running, _ = v.Value().(bool)
 		case "Volume":
-			p.Volume, _ = v.Value().(uint16)
+			p.Volume, _ = v.Value().([]byte)
 		case "SoftVolume":
 			p.SoftVolume, _ = v.Value().(bool)
 		}
@@ -256,16 +262,21 @@ func (c *Client) SetSoftVolume(p PCM, on bool) error {
 	return c.set(p, "SoftVolume", on)
 }
 
-// SetLevel sets the stream's level on both channels, 0..VolumeMax. For a phone playing to the device,
+// SetLevel sets the stream's level on every channel, 0..VolumeMax. For a phone playing to the device,
 // bluez-alsa passes it on to the phone over AVRCP, and the phone's volume slider moves to it.
 func (c *Client) SetLevel(p PCM, level int) error {
-	return c.set(p, "Volume", volumeOf(level))
+	return c.set(p, "Volume", p.volumeOf(level))
 }
 
 func (c *Client) set(p PCM, name string, value any) error {
-	call := c.conn.Object(service, p.Path).Call(propsIfc+".Set", 0, pcmIfc, name, dbus.MakeVariant(value))
-	if call.Err != nil {
-		return fmt.Errorf("bluealsa: set %s: %w", name, call.Err)
+	put := c.put
+	if put == nil {
+		put = func(path dbus.ObjectPath, name string, value dbus.Variant) error {
+			return c.conn.Object(service, path).Call(propsIfc+".Set", 0, pcmIfc, name, value).Err
+		}
+	}
+	if err := put(p.Path, name, dbus.MakeVariant(value)); err != nil {
+		return fmt.Errorf("bluealsa: set %s: %w", name, err)
 	}
 	return nil
 }

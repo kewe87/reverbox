@@ -67,8 +67,6 @@ param(
     [string]$KernelRadar618Config = $(if ($env:REVERBOX_KERNEL_618_CONFIG) { $env:REVERBOX_KERNEL_618_CONFIG } else { Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'build') 'kernel-618') 'reverbox-kernel-618.config' }),
     # wpa_supplicant with upstream's updates (tools/linux/build-wpa-supplicant.sh): $env:REVERBOX_WPA_SUPPLICANT.
     [string]$WpaSupplicant = $(if ($env:REVERBOX_WPA_SUPPLICANT) { $env:REVERBOX_WPA_SUPPLICANT } else { Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'build') 'wpa_supplicant-radar') 'wpa_supplicant' }),
-    # bluez-alsa with its crash fix (tools/linux/build-bluealsa.sh -o build/bluealsa): $env:REVERBOX_BLUEALSA.
-    [string]$Bluealsa = $(if ($env:REVERBOX_BLUEALSA) { $env:REVERBOX_BLUEALSA } elseif ($env:TECHO5_BLUEALSA) { $env:TECHO5_BLUEALSA } else { Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'build') 'bluealsa') 'bluealsa' }),
     # The build inputs (docs/building.md): $env:REVERBOX_INPUTS, else inputs/ in this repository.
     [string]$Inputs = $(if ($env:REVERBOX_INPUTS) { $env:REVERBOX_INPUTS } elseif ($env:TECHO5_INPUTS) { $env:TECHO5_INPUTS } else { Join-Path (Join-Path $PSScriptRoot '..') 'inputs' }),
     [string]$Go = 'go',
@@ -221,7 +219,7 @@ try {
 
 Write-Host "== root filesystem"
 $rootfs = Join-Path $out "reverbox-rootfs-$Version.tar.gz"
-& $py (Join-Path (Join-Path (Join-Path $root 'tools') 'linux') 'build-rootfs.py') --daemon (Join-Path $out 'reverbox-echod-arm') --release $Version --inputs $Inputs --bluealsa $Bluealsa --wpa-supplicant $WpaSupplicant --out $rootfs
+& $py (Join-Path (Join-Path (Join-Path $root 'tools') 'linux') 'build-rootfs.py') --daemon (Join-Path $out 'reverbox-echod-arm') --release $Version --inputs $Inputs --wpa-supplicant $WpaSupplicant --out $rootfs
 if ($LASTEXITCODE -ne 0) { throw 'building the root filesystem failed' }
 # The root filesystem records which release it is, and that is what a unit reports as running once it
 # boots. Home Assistant compares it against what the manifest offers and shows an update whenever the

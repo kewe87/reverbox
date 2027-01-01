@@ -24,8 +24,8 @@ IS_WINDOWS = os.name == 'nt'
 IS_MACOS = sys.platform == 'darwin'
 
 # Alpine's base image, pinned: boot images' initramfs is built on it.
-ALPINE_URL = 'https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.2-armv7.tar.gz'
-ALPINE_SHA256 = '5552f1ef2398cee46ef2cf733f8f1258f39a77ad065dfd47282fc0df9fe1976c'
+ALPINE_URL = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.1-armv7.tar.gz'
+ALPINE_SHA256 = '8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469'
 
 # The public half of the key releases are signed with, the same one the daemon's updater trusts
 # (echod/internal/update/trust.go, releaseKey). An installer writes a root filesystem to a unit, so a

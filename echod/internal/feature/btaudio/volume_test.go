@@ -72,7 +72,7 @@ const phonePath = "/org/bluealsa/hci0/dev_X/a2dpsrc/source"
 
 // phonePCM is a phone's stream at level on both channels, scaled by bluez-alsa or not (soft).
 func phonePCM(level int, soft bool) bluealsa.PCM {
-	return bluealsa.PCM{Path: phonePath, Volume: uint16(level)<<8 | uint16(level), SoftVolume: soft}
+	return bluealsa.PCM{Path: phonePath, Volume: []byte{byte(level), byte(level)}, SoftVolume: soft}
 }
 
 // Bluetooth sets the volume is on by default, so nothing changes on an update, and off with its switch,

@@ -162,7 +162,7 @@ Reverbox is our own project. It stands on the work of others and adds the follow
 | Origin of the voice software | [EchoLocal](https://github.com/ygelfand/echolocal), by way of TECHO5 | MIT | Changed as part of the voice software. |
 | Kernel, Echo 2nd gen | [LibreEcho-Linux](https://github.com/aslater3/LibreEcho-Linux) on [Linux](https://git.kernel.org) | GPL-2.0 | Linux 6.18.71 and 6.1 with later stable updates and our own changes. |
 | Kernels, Echo Shows | [Linux](https://git.kernel.org) 6.18.71 with [TECHO5](https://github.com/HuskerMinion/techo5)'s patches | GPL-2.0 | Updated to 6.18.71; two patches adapted on the Show 5. |
-| Base system | [Alpine Linux](https://alpinelinux.org) 3.24.4 | Per package | Packages are unchanged, except those built from source. |
+| Base system | [Alpine Linux](https://alpinelinux.org) 3.25.1 | Per package | Packages are unchanged, except those built from source. |
 | Wi-Fi | [wpa_supplicant](https://w1.fi/wpa_supplicant/) 2.12.2 | BSD-3-Clause | Updated to 2.12.2, built from source. |
 | AirPlay 2 | [Shairport Sync](https://github.com/mikebrady/shairport-sync) 5.9 and [nqptp](https://github.com/mikebrady/nqptp) | MIT, GPL-2.0 | Updated to Shairport Sync 5.9. TECHO5's patches are kept where still needed. |
 | Bluetooth | [BlueZ](https://www.bluez.org) 5.86 | GPL-2.0 | Unchanged. |

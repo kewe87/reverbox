@@ -7,7 +7,7 @@ Nothing of any one unit goes in: no firmware (each unit adopts its own into the 
 no Home Assistant identity, so it can be published. The boot image is not in it: the installer builds that
 per unit. Inputs (docs/building.md): the Alpine base, busybox.static, apks-dot/, apks-bt-dot/,
 apks-rootfs-dot/ and apks-hotspot-dot/ in REVERBOX_INPUTS (default inputs/), and bin/wmtup,
-build/bluealsa/bluealsa, wpa_supplicant, wpa_cli and wpa_passphrase in build/wpa_supplicant-radar
+wpa_supplicant, wpa_cli and wpa_passphrase in build/wpa_supplicant-radar
 (build-wpa-supplicant.sh; they take the place of the package's) and build/shairport-classic/shairport-sync
 (build-shairport-classic.sh); bin/techo5-shairport-sync and bin/techo5-nqptp (AirPlay 2, from
 build-shairport-sync.sh) when both are. packages.sha256 names the sha256 of every package and of
@@ -81,6 +81,11 @@ DROP_UNUSED = (
     ('sbin/eapol_test', ()),
     # BlueZ's HCI tracer (packages-bt.txt, for the rescue Bluetooth payload); nothing on the unit runs it.
     ('usr/bin/btmon', ()),
+    # bluez-alsa-utils is there for bluealsactl (looking at a unit's streams); its other programs are not used.
+    ('usr/bin/a2dpconf', ()),
+    ('usr/bin/bluealsa-aplay', ()),
+    ('usr/bin/bluealsa-rfcomm', ()),
+    ('usr/bin/hcitop', ()),
     # BlueZ's Bluetooth mesh daemon and its tools, and json-c, which only they need: the unit does no mesh.
     ('usr/lib/bluetooth/bluetooth-meshd', ()),
     ('usr/bin/mesh-cfg*', ()),
@@ -292,8 +297,6 @@ def main(argv=None):
                     help="the classic AirPlay receiver, build-shairport-classic.sh's")
     ap.add_argument('--checksums', default=j(HERE, 'packages.sha256'),
                     help='the sha256 every package and busybox.static must have')
-    ap.add_argument('--bluealsa', default=os.environ.get('REVERBOX_BLUEALSA') or os.environ.get('TECHO5_BLUEALSA')
-                    or j(REPO, 'build', 'bluealsa', 'bluealsa'))
     ap.add_argument('--wpa-supplicant', default=None,
                     help="build-wpa-supplicant.sh's (default: $REVERBOX_WPA_SUPPLICANT, else "
                          "build/wpa_supplicant-radar/wpa_supplicant), in place of the package's")
@@ -307,7 +310,7 @@ def main(argv=None):
         or j(REPO, 'build', 'wpa_supplicant-radar', 'wpa_supplicant')
     # wpa_cli and wpa_passphrase come out of the same build, beside it.
     wpa_tools = [(j(os.path.dirname(wpa), n), '/sbin/' + n) for n in ('wpa_cli', 'wpa_passphrase')]
-    for f in [a.daemon, busybox, a.bluealsa, a.wmtup, wpa, a.shairport_classic] + [f for f, _ in wpa_tools]:
+    for f in [a.daemon, busybox, a.wmtup, wpa, a.shairport_classic] + [f for f, _ in wpa_tools]:
         if not os.path.exists(f):
             sys.exit('missing %s (docs/building.md says how to fetch or build it)' % f)
     if not wpa_fixed(wpa):
@@ -361,7 +364,7 @@ def main(argv=None):
             '--drop', 'etc/avahi/services/ssh.service', '--drop', 'etc/avahi/services/sftp-ssh.service',
             ] + drop_unused_args() + [
             '--release', '%s %s (%s)' % ('reverbox', a.release, commit), '-o', a.out,
-            '--add', a.bluealsa + '=/usr/bin/bluealsa', '--add', a.wmtup + '=/usr/local/bin/wmtup',
+            '--add', a.wmtup + '=/usr/local/bin/wmtup',
             # Added after the packages, so it takes the place of the package's.
             '--add', wpa + '=/sbin/wpa_supplicant',
             '--add', a.shairport_classic + '=/usr/bin/shairport-sync']

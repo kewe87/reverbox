@@ -274,18 +274,14 @@ while [ $n -lt 10 ] && ! dbus-send --system --print-reply --dest=org.freedesktop
 	n=$((n + 1))
 done
 #
-# This bluealsa is built from source with upstream's fix for its AAC capability read
-# (tools/linux/build-bluealsa.sh), which in Alpine's 4.3.1 ran past a 16-entry array and crashed at
-# start for some environment sizes.
-#
-# It runs as its own user rather than root: it parses what paired devices send. dbus lets that user
+# The daemon is Alpine's bluealsad (bluez-alsa 5). It runs as its own user rather than root: it parses what paired devices send. dbus lets that user
 # own org.bluealsa (etc/dbus-1/system.d/techo5-bluealsa.conf); bluetoothd hands it the transports.
 chown -R 120:18 $STATE/bluealsa
 rm -f $STATE/bluealsa.pad
 ( while true; do
 	echo "techo5-bt: starting bluealsa at $(date)" >> $LOG/bluealsa.log
 	# a2dp-source plays to speakers and headphones; a2dp-sink is the device as a speaker for a phone.
-	su -s /bin/sh bluealsa -c 'exec bluealsa -p a2dp-source -p a2dp-sink' >> $LOG/bluealsa.log 2>&1
+	su -s /bin/sh bluealsa -c 'exec bluealsad -p a2dp-source -p a2dp-sink' >> $LOG/bluealsa.log 2>&1
 	sleep 3
 done ) &
 # The daemon looks for org.bluealsa once when it starts: wait for it to be on the bus.
