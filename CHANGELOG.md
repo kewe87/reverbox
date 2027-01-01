@@ -23,6 +23,8 @@ in this repository. Compared with 2026.12.4:
   TECHO5 appears for a few minutes as an intermediate step.
 - At start, the Shows show the logo on a black background.
 - The installers' messages name Reverbox.
+- With the home view *Browser*, one swipe down from the top opens the settings, and the dashboard is back as soon as
+  you close them.
 - Graphics are newer: Mesa 26.3.3.
 - The boot images of the Shows contain the Rescue Mode loader. Rescue Mode's own files come with the release. For now
   they are only for experienced users: [how it works](docs/building.md#rescue-mode-package-of-a-show).

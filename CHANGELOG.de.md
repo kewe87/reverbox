@@ -25,6 +25,8 @@ Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
   getestet. Beim Show 5 erscheint für einige Minuten TECHO5 als Zwischenschritt.
 - Beim Start zeigen die Shows das Logo auf schwarzem Grund.
 - Die Meldungen der Installationsprogramme nennen Reverbox.
+- Mit der Startansicht *Browser* öffnet ein Wisch von oben direkt die Einstellungen; schließt du sie, ist das
+  Dashboard sofort wieder da.
 - Die Grafik ist neuer: Mesa 26.3.3.
 - Die Startabbilder der Shows enthalten den Lader für den Rettungsmodus. Die Dateien des Rettungsmodus selbst
   liegen beim Release. Vorerst sind sie nur für Fortgeschrittene:
