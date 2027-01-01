@@ -21,6 +21,8 @@ A program with its own window uses it as a module:
 
 ui has: lang ('de' or 'en'), say(text), progress(step, steps, text), confirm(question) -> bool,
 ask(question, default='') -> str, secret(question) -> str. Texts and questions may hold line breaks.
+While a partition is copied from the unit: copying(done_mb, total_mb) every second or so, checking() when all of
+it has arrived, copied(name, mb, seconds) when it is found to be right.
 
 work is where the backups go; without it, Reverbox-Backup in the user's home folder. It has to be a folder
 that stays: the backup is the only way back.
@@ -181,6 +183,13 @@ TEXTS = {
                 'This Show already has Reverbox, and the backup of the original is not on this computer. Use the '
                 'computer the first install ran on. Nothing was changed.'),
     'comparing': ('Vergleiche %s mit der Sicherung …', 'Comparing %s with the backup …'),
+    'copy_slow': ('Der größte Bereich kann mehrere Minuten dauern.', 'The largest area can take several minutes.'),
+    'copy_mb': ('%d von %d MB', '%d of %d MB'),
+    'copy_check': ('wird geprüft', 'being checked'),
+    'read_stalled': ('Das Kopieren von %s steht: Seit über %d Sekunden kommt nichts mehr an. Prüfe das USB-Kabel, '
+                     'nimm möglichst eine andere USB-Buchse und starte das Programm erneut.',
+                     'Copying %s has stopped: nothing has arrived for over %d seconds. Check the USB cable, use '
+                     'another USB port if you can, and start the program again.'),
     'evaluate': ('Werte die Sicherung aus …', 'Looking through the backup …'),
     'microloader': ('Dieser Show wurde mit einem alten Entsperr-Werkzeug entsperrt. Bring ihn zuerst auf den '
                     'aktuellen Stand (amonet v2).',
@@ -329,10 +338,42 @@ class Adb(techo5lib.Adb):
         super().__init__(serial, exe)
         self.stdin = subprocess.DEVNULL     # run(), so sh, push, state and reboot
 
-    def exec_out_to_file(self, command, path):
+    WATCH_EVERY = 1.0
+
+    def exec_out_to_file(self, command, path, watch=None, stall=None):
+        """adb writes the file itself; meanwhile it is only looked at: watch is told its size every WATCH_EVERY
+        seconds. With stall, an adb whose file has not grown for that many seconds is stopped, and None is
+        returned instead of its exit code."""
         with open(path, 'wb') as f:
-            return subprocess.run(self.cmd + ['exec-out', command], stdin=subprocess.DEVNULL, stdout=f,
-                                  stderr=subprocess.DEVNULL).returncode
+            p = subprocess.Popen(self.cmd + ['exec-out', command], stdin=subprocess.DEVNULL, stdout=f,
+                                 stderr=subprocess.DEVNULL)
+            try:
+                size, since = 0, time.monotonic()
+                while True:
+                    try:
+                        return p.wait(self.WATCH_EVERY)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    now = os.fstat(f.fileno()).st_size
+                    if now > size:
+                        size, since = now, time.monotonic()
+                    elif stall is not None and time.monotonic() - since >= stall:
+                        return None
+                    if watch:
+                        watch(now)
+            finally:
+                if p.poll() is None:    # only the adb started here
+                    p.kill()
+                    p.wait()
+
+    def sh_within(self, command, seconds):
+        """As sh, but '' when the unit has not answered after that many seconds."""
+        try:
+            r = subprocess.run(self.cmd + ['shell', command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=seconds, **self.spawn)
+        except subprocess.TimeoutExpired:
+            return ''
+        return r.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').strip()
 
 
 def adb_devices(exe):
@@ -396,6 +437,15 @@ class ConsoleUI:
 
     def progress(self, step, steps, text):
         print('[%d/%d] %s' % (step, steps, text), flush=True)
+
+    def copying(self, done, total):
+        print('\r  ' + TEXTS['copy_mb'][self.lang != 'de'] % (done, total), end='', flush=True)
+
+    def checking(self):
+        print('\r  %-30s' % TEXTS['copy_check'][self.lang != 'de'], end='', flush=True)
+
+    def copied(self, name, mb, seconds):
+        print('\r  %-30s' % ('%s: %d MB, %d s' % (name, mb, seconds)), flush=True)
 
     def confirm(self, question):
         if self.yes:
@@ -749,6 +799,8 @@ def _public(method):
 class Show5:
     CHUNK_MB = 32          # a restore goes through TWRP's RAM disk in pieces of this size
     STORE_SPARE = 64 * MIB  # left free in the system partition beside what goes into it
+    STALL_SECONDS = 60     # a copy from the unit that does not grow for this long has stopped
+    CHECK_SECONDS, CHECK_RATE = 120, 5  # the unit's own check: this, and one second for every 5 MB
     BOOT_SECONDS = 300
     BOOT_EVERY = 5
     TWRP_SECONDS = 240
@@ -837,8 +889,13 @@ class Show5:
     def dev(self, name):
         return '/dev/block/mmcblk0p%d' % self.parts[name]
 
-    def unit_sha(self, path):
-        return (self.sh('sha256sum %s' % path).split() or [''])[0]
+    def unit_sha(self, path, size=None):
+        """The sum as the unit reads it. With the size of what is read, the wait for it has an end: generous, as
+        for a unit that reads 5 MB a second, and two minutes more."""
+        command = 'sha256sum %s' % path
+        said = self.sh(command) if size is None else self.adb.sh_within(command, self.CHECK_SECONDS
+                                                                        + size // (self.CHECK_RATE * MIB))
+        return (said.split() or [''])[0]
 
     def push(self, local, remote, step):
         try:
@@ -1054,15 +1111,18 @@ class Show5:
             self._say_kept()
             return
         need = sum(size for name, _, size in wanted if not self._saved(name, size, sums)) + 1024 * MIB
+        to_copy = need > 1024 * MIB
         self._claim_folder()
         free = self.free_bytes(self.folder())
         if free < need:
             raise Fail(self.t('space') % (need // MIB, free // MIB, self.folder()))
+        if to_copy:
+            self.ui.say(self.t('copy_slow'))
         for i, (name, device, size) in enumerate(wanted):
             path = os.path.join(self.folder(), name)
             if self._saved(name, size, sums):
                 self.ui.progress(i + 1, len(wanted), self.t('comparing') % name[:-4])
-                if self.unit_sha(device) == sums[name]:
+                if self.unit_sha(device, size) == sums[name]:
                     continue
             self.ui.progress(i + 1, len(wanted), self.t('reading') % (name[:-4], size // MIB))
             self._fetch(name, device, size, sums)
@@ -1077,10 +1137,21 @@ class Show5:
         """One partition from the unit into its folder, checked against the unit, and its sum noted."""
         path = os.path.join(self.folder(), name)
         for attempt in (1, 2):
-            self.adb.exec_out_to_file('dd if=%s bs=1048576 2>/dev/null' % device, path + '.partial')
+            started = time.monotonic()
+            self.ui.copying(0, size // MIB)
+            code = self.adb.exec_out_to_file('dd if=%s bs=1048576 2>/dev/null' % device, path + '.partial',
+                                             watch=lambda done: self.ui.copying(done // MIB, size // MIB),
+                                             stall=self.STALL_SECONDS)
+            if code is None:
+                os.remove(path + '.partial')
+                if attempt == 2:
+                    raise Fail(self._untouched(self.t('read_stalled') % (name[:-4], self.STALL_SECONDS)))
+                continue
+            self.ui.checking()
             got = hash_file(path + '.partial')
             length = os.path.getsize(path + '.partial')
-            if length == size and got == self.unit_sha(device):
+            if length == size and got == self.unit_sha(device, size):
+                self.ui.copied(name[:-4], size // MIB, time.monotonic() - started)
                 break
             if length < size and self.free_bytes(self.folder()) < size - length + MIB:
                 os.remove(path + '.partial')    # not the cable: adb could not write the rest

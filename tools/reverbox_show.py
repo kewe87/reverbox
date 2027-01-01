@@ -501,6 +501,7 @@ class Screen:
         self.consented = self.declined = False
         self.texts, self.boards = getattr(module, 'TEXTS', {}), getattr(module, 'BOARDS', {})
         self.parts, self.logo = {}, False
+        self.counting, self.width = None, 0  # (step, steps) of the line that counts, and how wide it was written
         self.running = self.untried = self.lacking = False
 
     def __enter__(self):
@@ -520,7 +521,29 @@ class Screen:
         if self.running:
             self.out.write('\n')
             self.out.flush()
-            self.running = False
+            self.running, self.counting, self.width = False, None, 0
+
+    def count(self, more=''):
+        """The line that counts the areas of the Show being saved, written over in place."""
+        step, steps = self.counting
+        text = self.ctx.ui.t('s_saving', step=step, steps=steps) + (', ' + more if more else '')
+        wipe = '\r' + ' ' * (self.width + 2) if len(text) < self.width else ''
+        self.out.write(wipe + '\r  ' + text)
+        self.out.flush()
+        self.running, self.width = True, len(text)
+
+    def copying(self, done, total):
+        if self.counting:
+            self.count(self.theirs('copy_mb') % (done, total))
+
+    def checking(self):
+        if self.counting:
+            self.count(self.theirs('copy_check'))
+
+    def copied(self, name, mb, seconds):
+        self.ctx.log.write('installer: saved %s, %d MB in %d s' % (name, mb, seconds))
+        if self.counting:
+            self.count()
 
     def listed(self, line):
         """Whether this is a line of install-show5.py's list of parts. It is noted for a short account, which is said
@@ -602,11 +625,8 @@ class Screen:
     def progress(self, step, steps, text):
         if not self.consented and self.action != 'restore':  # the copy is being made: one line that counts
             self.ctx.log.write('installer: [%d/%d] %s' % (step, steps, text))
-            self.out.write('\r  ' + self.ctx.ui.t('s_saving', step=step, steps=steps))
-            self.out.flush()
-            self.running = True
-            if step == steps:
-                self.end_line()
+            self.counting = (step, steps)
+            self.count()
             return
         if self.consented:
             self.writing()

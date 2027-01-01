@@ -27,6 +27,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import types
 import unittest
 
 sys.dont_write_bytecode = True
@@ -44,6 +45,32 @@ def load(name, file):
 
 m = load('install_show5', 'install-show5.py')
 techo5lib = m.techo5lib
+REAL_ADB = m.Adb        # the tests put a made-up unit in its place
+
+# An adb that hands over a file's bytes as exec-out would: slowly, cut off, or not at all any more.
+STREAMING_ADB = r'''
+import os, sys, time
+mode, source = sys.argv[1:3]
+with open(source, 'rb') as f:
+    data = f.read()
+if mode.endswith('-once'):
+    seen = source + '.seen'
+    mode = 'slow' if os.path.exists(seen) else mode[:-5]
+    open(seen, 'w').close()
+out = sys.stdout.buffer
+if mode == 'slow':
+    piece = len(data) // 8 + 1
+    for at in range(0, len(data), piece):
+        out.write(data[at:at + piece])
+        out.flush()
+        time.sleep(0.4)
+else:
+    out.write(data[:len(data) // 2])
+    out.flush()
+    if mode == 'stall':
+        time.sleep(600)
+    sys.exit(1)
+'''
 
 SERIAL = 'G090FAKE00000001'
 MAC = '02:00:00:12:34:56'
@@ -315,6 +342,8 @@ class Unit:
         self.dead_on = None             # a command or push containing this cuts the cable
         self.interrupt_on = None        # a command or push containing this is where Ctrl+C is pressed
         self.dead = False
+        self.streams = {}               # a device: how its copy arrives, through STREAMING_ADB
+        self.copies = []                # the devices copied off the unit, each time
         self.booted = False
         self.truncate = None            # a device whose dump arrives short
         self.damage_boot = 0            # this many writes of boot arrive wrong
@@ -358,7 +387,10 @@ class Unit:
         self.writes.append('push ' + remote)
         self.put(remote, data)
 
-    def exec_out_to_file(self, command, path):
+    def sh_within(self, command, seconds):
+        return self.sh(command)
+
+    def exec_out_to_file(self, command, path, watch=None, stall=None):
         args = shlex.split(command.replace('2>/dev/null', ''))
         assert args[0] == 'dd', command
         opts = dict(a.split('=', 1) for a in args[1:])
@@ -369,9 +401,25 @@ class Unit:
             data = data[:int(opts['count']) * bs]
         if self.truncate == self.device(opts['if']):
             data = data[:len(data) // 2]
+        if 'count' not in opts:
+            self.copies.append(self.device(opts['if']))
+        mode = self.streams.get(self.device(opts['if']))
+        if mode and 'count' not in opts:
+            return self.stream(mode, data, command, path, watch, stall)
         with open(path, 'wb') as f:
             f.write(data if not self.dead else b'')
         return 0
+
+    def stream(self, mode, data, command, path, watch, stall):
+        """The installer's own copying, from an adb that is a real process."""
+        source, script = os.path.join(self.folder, 'source'), os.path.join(self.folder, 'adb.py')
+        with open(source, 'wb') as f:
+            f.write(data)
+        with open(script, 'w', encoding='utf-8') as f:
+            f.write(STREAMING_ADB)
+        adb = REAL_ADB(SERIAL)
+        adb.cmd, adb.WATCH_EVERY = [sys.executable, '-B', script, mode, source], 0.05
+        return adb.exec_out_to_file(command, path, watch, stall)
 
     def sh(self, command):
         if self.dead:
@@ -614,12 +662,22 @@ class Unit:
 class UI:
     def __init__(self, lang='de', ssid=SSID, confirm=True):
         self.lang, self.ssid, self.yes, self.said, self.asked = lang, ssid, confirm, [], []
+        self.copy = []          # what was said about a partition being copied
 
     def say(self, text):
         self.said.append(text)
 
     def progress(self, step, steps, text):
         self.said.append(text)
+
+    def copying(self, done, total):
+        self.copy.append((done, total))
+
+    def checking(self):
+        self.copy.append('check')
+
+    def copied(self, name, mb, seconds):
+        self.copy.append((name, mb))
 
     def confirm(self, question):
         self.asked.append(question)
@@ -952,6 +1010,95 @@ rm -rf "$T"
     for needle in ('marker', 'slot=618', 'firmware-rc=0', 'fpga=ok', 'fpga-bytes', m.WIFI_RAM_CODE,
                    'RegP2pIfAtProbe 0', 'Other 1'):
         test.assertIn(needle, out)
+
+
+class CopyTest(Base):
+    """A partition copied from the unit: what is shown meanwhile, and what happens when it stops."""
+
+    def setUp(self):
+        super().setUp()
+        self.unit.folder = self.td
+
+    def streamed(self, mode):
+        self.unit.streams['mmcblk0p12'] = mode
+        app = self.app()
+        app.STALL_SECONDS = 2
+        return app
+
+    def kept(self):
+        with open(os.path.join(self.backups(), 'SHA256SUMS'), encoding='utf-8') as f:
+            return f.read()
+
+    def whole_system(self):
+        with open(os.path.join(self.backups(), 'p12-system.img'), 'rb') as f:
+            self.assertEqual(f.read(), self.unit.parts['mmcblk0p12'])
+        self.assertNotIn('p12-system.img.partial', os.listdir(self.backups()))
+
+    def test_a_slow_copy_counts_up_and_is_not_stopped(self):
+        started = time.monotonic()
+        self.streamed('slow').backup()
+        self.assertGreater(time.monotonic() - started, 2)     # longer than a stop is waited for
+        self.whole_system()
+        end = self.ui.copy.index(('p12-system', 48))
+        start = max(i for i in range(end) if self.ui.copy[i] == (0, 48))
+        seen = [done for done, _ in self.ui.copy[start:end - 1]]
+        self.assertEqual(seen, sorted(seen))
+        self.assertTrue([done for done in seen if 0 < done < 48], seen)
+        self.assertEqual(self.ui.copy[end - 1], 'check')
+        self.assertEqual([t for t in self.ui.said if 'mehrere Minuten' in t],
+                         ['Der größte Bereich kann mehrere Minuten dauern.'])
+
+    def test_a_copy_that_stops_once_is_taken_again(self):
+        self.streamed('stall-once').backup()
+        self.whole_system()
+        self.assertEqual(self.unit.copies.count('mmcblk0p12'), 2)
+
+    def test_a_copy_that_stops_ends_and_leaves_the_unit_alone(self):
+        app = self.streamed('stall')
+        started = time.monotonic()
+        self.refused('Das Kopieren von p12-system steht', app.install)
+        self.assertLess(time.monotonic() - started, 60)
+        self.assertEqual(self.unit.copies.count('mmcblk0p12'), 2)
+        left = os.listdir(self.backups())
+        self.assertEqual([n for n in left if 'p12' in n], [])
+        self.assertIn('p9-boot.img', left)
+        self.assertNotIn('p12', self.kept())
+        # what was saved stays: the next start reads the system only
+        del self.unit.streams['mmcblk0p12']
+        del self.unit.copies[:]
+        self.app().backup()
+        self.assertNotIn('mmcblk0p9', self.unit.copies)
+        self.assertIn('mmcblk0p12', self.unit.copies)
+        self.whole_system()
+
+    def test_the_words_for_a_stop_in_english(self):
+        self.ui.lang = 'en'
+        self.refused('Copying p12-system has stopped: nothing has arrived for over 2 seconds. Check the USB cable',
+                     self.streamed('stall').backup)
+
+    def test_a_copy_that_breaks_off_once_is_taken_again(self):
+        self.streamed('cut-once').backup()
+        self.whole_system()
+
+    def test_a_copy_that_always_breaks_off_is_not_kept(self):
+        app = self.streamed('cut')
+        self.refused('unvollständig oder fehlerhaft', app.install)
+        self.assertEqual([n for n in os.listdir(self.backups()) if 'p12' in n], [])
+
+    def test_a_unit_that_does_not_answer_the_check_is_waited_for_only_so_long(self):
+        adb = REAL_ADB(SERIAL)
+        adb.cmd = [sys.executable, '-B', '-c', 'import time; time.sleep(600)']
+        started = time.monotonic()
+        self.assertEqual(adb.sh_within('sha256sum x', 1), '')
+        self.assertLess(time.monotonic() - started, 60)
+
+    def test_the_time_for_the_check_grows_with_the_size(self):
+        app, waited = self.app(), []
+        app.adb = self.unit
+        self.unit.sh_within = lambda command, seconds: waited.append(seconds) or 'ab  x'
+        self.assertEqual(app.unit_sha('x', 2048 * MIB), 'ab')
+        app.unit_sha('x', MIB)
+        self.assertEqual(waited, [120 + 409, 120])
 
 
 class InstallTest(Base):
@@ -1346,17 +1493,22 @@ class ProgramTest(Base):
             def run(argv, **kw):
                 calls.append((argv, kw.get('stdin')))
                 return subprocess.CompletedProcess(argv, 0, b'List of devices attached\nA recovery x\n', b'')
+            def popen(argv, **kw):
+                run(argv, **kw)
+                return types.SimpleNamespace(wait=lambda timeout=None: 0, poll=lambda: 0)
             self.patch_attr(subprocess, 'run', run)
+            self.patch_attr(subprocess, 'Popen', popen)
             adb = m.Adb('A', 'adb')
             adb.sh('true')
             adb.state()
             adb.push('a', 'b')
             adb.reboot()
             adb.exec_out_to_file('true', os.path.join(td, 'out'))
+            adb.sh_within('true', 5)
             self.assertEqual(m.adb_devices('adb'), [('A', 'recovery')])
             m.Show5(UI(), work=td)._fastboot_serials()
             m.fastboot_getvar('fastboot', 'A', 'unlock_status')
-        self.assertEqual(len(calls), 8)
+        self.assertEqual(len(calls), 9)
         self.assertEqual([argv for argv, stdin in calls if stdin != subprocess.DEVNULL], [])
 
     def test_the_german_texts_say_du(self):

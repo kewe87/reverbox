@@ -7,7 +7,9 @@ tests (show/tools/test_install_show5.py).
 """
 import base64
 import hashlib
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -24,6 +26,7 @@ import test_reverbox_programm as programm  # noqa: E402  (the made-up household)
 import reverbox_show as shows  # noqa: E402
 import reverbox_usb as usb  # noqa: E402
 import reverboxlib  # noqa: E402
+import reverbox_ui  # noqa: E402
 
 SHOW_TOOLS = os.path.join(os.path.dirname(HERE), 'show', 'tools')
 SERIAL = 'G090FAKE00000001'
@@ -782,6 +785,31 @@ class Words(unittest.TestCase):
                 said = shows.plain(text)
                 for word in ('partition', 'Partition', 'boot zurück', 'system zurück'):
                     self.assertNotIn(word, said, (key, language))
+
+
+class Counting(unittest.TestCase):
+    """The one line while the Show is saved."""
+
+    def test_megabytes_in_the_line_that_counts(self):
+        theirs = {'copy_mb': ('%d von %d MB', '%d of %d MB'), 'copy_check': ('wird geprüft', 'being checked')}
+        for language, during, check, done in (
+                ('de', 'Sichere den Show: 12 von 16, 340 von 2048 MB', 'Sichere den Show: 12 von 16, wird geprüft',
+                 'Sichere den Show: 12 von 16'),
+                ('en', 'Saving the Show: 12 of 16, 340 of 2048 MB', 'Saving the Show: 12 of 16, being checked',
+                 'Saving the Show: 12 of 16')):
+            screen = io.StringIO()
+            with contextlib.redirect_stdout(screen):
+                log = mock.Mock()
+                ctx = mock.Mock(ui=reverbox_ui.UI(log, language), log=log)
+                count = shows.Screen(ctx, 'install', types.SimpleNamespace(TEXTS=theirs))
+                count.progress(12, 16, 'x')
+                for said, wanted in ((lambda: count.copying(340, 2048), during), (count.checking, check),
+                                     (lambda: count.copied('p12-system', 2048, 300), done)):
+                    said()
+                    self.assertEqual(as_a_terminal_shows(screen.getvalue()), '  ' + wanted)
+                count.end_line()
+            self.assertEqual(as_a_terminal_shows(screen.getvalue()), '  %s\n' % done)
+            log.write.assert_any_call('installer: saved p12-system, 2048 MB in 300 s')
 
 
 class Zip(unittest.TestCase):
