@@ -1,11 +1,11 @@
-# Every push to main and every pull request: the installer and its helpers compile and the installer's
+# Every push to main or ci-bau and every pull request: the installer and its helpers compile and the installer's
 # tests pass, from a clean checkout, so a file left out of a commit shows here at once (techo5 lost one,
 # mgmt.go, and main did not build for hours while tests on the working copy passed).
 name: check
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci-bau] # ci-bau: a test build (build.yml) is checked as well
   pull_request:
   workflow_call: # release.yml runs these before it signs
 
