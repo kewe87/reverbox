@@ -55,7 +55,7 @@ func ownWakeSamples(t *testing.T, samples []int16) {
 	}
 }
 
-func level(d time.Duration, v int16) []int16 { return slices.Repeat([]int16{v}, samplesIn(d)) }
+func constantFor(d time.Duration, v int16) []int16 { return slices.Repeat([]int16{v}, samplesIn(d)) }
 
 // kept is a backend that keeps the samples it is sent.
 type kept struct {
@@ -140,7 +140,7 @@ func (r ownRun) send(t *testing.T) ([]int16, bool) {
 // leaves of the sound, its tail, and then what follows.
 func soundIn(after ...[]int16) []int16 {
 	lead := speaker.Get().Latency() + captureLag
-	s := slices.Concat(level(lead, roomQuiet), level(ownLength, heardTone), level(speaker.HardwareTail+100*time.Millisecond, roomQuiet))
+	s := slices.Concat(constantFor(lead, roomQuiet), constantFor(ownLength, heardTone), constantFor(speaker.HardwareTail+100*time.Millisecond, roomQuiet))
 	return slices.Concat(append([][]int16{s}, after...)...)
 }
 
@@ -167,12 +167,12 @@ func checkKeptOut(t *testing.T, sent []int16, request []int16) {
 
 func TestARecordedWakeSoundIsNotSent(t *testing.T) {
 	ownWakeSound(t)
-	word := level(time.Second, saidWord)
-	request := level(time.Second, saidRequest)
+	word := constantFor(time.Second, saidWord)
+	request := constantFor(time.Second, saidRequest)
 
 	t.Run("held until Home Assistant accepts", func(t *testing.T) {
-		pre := slices.Concat(word, level(300*time.Millisecond, roomQuiet))
-		before := level(200*time.Millisecond, roomQuiet)
+		pre := slices.Concat(word, constantFor(300*time.Millisecond, roomQuiet))
+		before := constantFor(200*time.Millisecond, roomQuiet)
 		sent, _ := ownRun{chimed: -1, heard: 300 * time.Millisecond, wake: len(pre), held: true,
 			pre: pre, before: before, live: soundIn(request)}.send(t)
 		checkKeptOut(t, sent, request)
@@ -181,7 +181,7 @@ func TestARecordedWakeSoundIsNotSent(t *testing.T) {
 		}
 	})
 	t.Run("played as the turn opens", func(t *testing.T) {
-		pre := slices.Concat(word, level(50*time.Millisecond, saidOn))
+		pre := slices.Concat(word, constantFor(50*time.Millisecond, saidOn))
 		sent, _ := ownRun{chimed: -1, heard: 50 * time.Millisecond, pre: pre, live: soundIn(request)}.send(t)
 		checkKeptOut(t, sent, request)
 		if len(sent) < len(pre) || !slices.Equal(sent[:len(pre)], pre) {
@@ -189,11 +189,11 @@ func TestARecordedWakeSoundIsNotSent(t *testing.T) {
 		}
 	})
 	t.Run("played at the word", func(t *testing.T) {
-		ahead := slices.Concat(word, level(100*time.Millisecond, roomQuiet))
-		after := slices.Concat(level(250*time.Millisecond, roomQuiet), request)
-		pre := slices.Concat(ahead, level(ownLength, heardTone), after)
+		ahead := slices.Concat(word, constantFor(100*time.Millisecond, roomQuiet))
+		after := slices.Concat(constantFor(250*time.Millisecond, roomQuiet), request)
+		pre := slices.Concat(ahead, constantFor(ownLength, heardTone), after)
 		ago := durationOf(len(pre) - len(ahead))
-		sent, _ := ownRun{chimed: ago, heard: ago, pre: pre, live: level(200*time.Millisecond, roomQuiet)}.send(t)
+		sent, _ := ownRun{chimed: ago, heard: ago, pre: pre, live: constantFor(200*time.Millisecond, roomQuiet)}.send(t)
 		checkKeptOut(t, sent, request)
 		early := len(ahead) - samplesIn(ownMargin)
 		if len(sent) < early || !slices.Equal(sent[:early], pre[:early]) {
@@ -201,7 +201,7 @@ func TestARecordedWakeSoundIsNotSent(t *testing.T) {
 		}
 	})
 	t.Run("a follow-up's", func(t *testing.T) {
-		pre := level(200*time.Millisecond, roomQuiet)
+		pre := constantFor(200*time.Millisecond, roomQuiet)
 		sent, _ := ownRun{followUp: true, chimed: -1, heard: -1, pre: pre, live: soundIn(request)}.send(t)
 		checkKeptOut(t, sent, request)
 	})
@@ -211,9 +211,9 @@ func TestARecordedWakeSoundIsNotSent(t *testing.T) {
 // nothing is left out, or the request would be cut in two.
 func TestTalkingThroughARecordedWakeSoundSendsItAll(t *testing.T) {
 	ownWakeSound(t)
-	pre := slices.Concat(level(time.Second, saidWord), level(300*time.Millisecond, saidOn))
-	before := level(200*time.Millisecond, saidOn)
-	live := level(1500*time.Millisecond, saidOn)
+	pre := slices.Concat(constantFor(time.Second, saidWord), constantFor(300*time.Millisecond, saidOn))
+	before := constantFor(200*time.Millisecond, saidOn)
+	live := constantFor(1500*time.Millisecond, saidOn)
 	sent, _ := ownRun{chimed: -1, heard: 300 * time.Millisecond, wake: len(pre), held: true,
 		pre: pre, before: before, live: live}.send(t)
 	if want := slices.Concat(pre, before, live); !slices.Equal(sent, want) {
@@ -223,15 +223,15 @@ func TestTalkingThroughARecordedWakeSoundSendsItAll(t *testing.T) {
 
 // The device's own sounds, and a turn with the canceller off, are as they were.
 func TestOtherWakeSoundsAreSentAsBefore(t *testing.T) {
-	word := level(time.Second, saidWord)
-	request := level(time.Second, saidRequest)
+	word := constantFor(time.Second, saidWord)
+	request := constantFor(time.Second, saidRequest)
 	run := func(tone config.Tone, noCancel bool) []int16 {
-		pre := slices.Concat(word, level(300*time.Millisecond, roomQuiet))
+		pre := slices.Concat(word, constantFor(300*time.Millisecond, roomQuiet))
 		sent, _ := ownRun{tone: tone, noCancel: noCancel, chimed: -1, heard: 300 * time.Millisecond,
 			wake: len(pre), held: true, pre: pre, live: soundIn(request)}.send(t)
 		return sent
 	}
-	all := slices.Concat(word, level(300*time.Millisecond, roomQuiet), soundIn(request))
+	all := slices.Concat(word, constantFor(300*time.Millisecond, roomQuiet), soundIn(request))
 
 	t.Run("the stock sound", func(t *testing.T) {
 		if sent := run(config.ToneHA, false); !slices.Equal(sent, all) {
@@ -257,19 +257,19 @@ func TestOtherWakeSoundsAreSentAsBefore(t *testing.T) {
 // request that follows it.
 func TestEndOfSpeechAroundARecordedWakeSound(t *testing.T) {
 	ownWakeSound(t)
-	pre := slices.Concat(level(time.Second, saidWord), level(300*time.Millisecond, roomQuiet))
+	pre := slices.Concat(constantFor(time.Second, saidWord), constantFor(300*time.Millisecond, roomQuiet))
 	run := func(live []int16) bool {
 		_, ended := ownRun{chimed: -1, heard: 300 * time.Millisecond, wake: len(pre), held: true,
-			pre: pre, before: level(200*time.Millisecond, roomQuiet), live: live}.send(t)
+			pre: pre, before: constantFor(200*time.Millisecond, roomQuiet), live: live}.send(t)
 		return ended
 	}
-	if run(soundIn(level(2*time.Second, roomQuiet))) {
+	if run(soundIn(constantFor(2*time.Second, roomQuiet))) {
 		t.Error("the quiet around the sound ended the turn before the request")
 	}
-	if run(soundIn(level(time.Second, saidRequest))) {
+	if run(soundIn(constantFor(time.Second, saidRequest))) {
 		t.Error("the turn ended while the request was being said")
 	}
-	if !run(soundIn(level(time.Second, saidRequest), level(2*time.Second, roomQuiet))) {
+	if !run(soundIn(constantFor(time.Second, saidRequest), constantFor(2*time.Second, roomQuiet))) {
 		t.Error("the quiet after the request did not end the turn")
 	}
 }
@@ -295,7 +295,7 @@ func TestTheFirstAudioAfterARecordedSoundArrives(t *testing.T) {
 
 func TestStillTalking(t *testing.T) {
 	const ms = time.Millisecond
-	word := level(time.Second, saidWord)
+	word := constantFor(time.Second, saidWord)
 	at := len(word)
 	for _, l := range []struct {
 		name  string
@@ -303,13 +303,13 @@ func TestStillTalking(t *testing.T) {
 		word  int
 		want  bool
 	}{
-		{"carrying on", level(400*ms, saidOn), at, true},
-		{"quiet after the word", level(400*ms, roomQuiet), at, false},
-		{"the word's own end", slices.Concat(level(120*ms, saidWord), level(280*ms, roomQuiet)), at, false},
-		{"only half the window loud", slices.Concat(level(320*ms, roomQuiet), level(80*ms, saidOn)), at, false},
-		{"too little after the word to tell", level(250*ms, saidOn), at, false},
-		{"the word not in the audio", level(400*ms, saidOn), samplesIn(100 * ms), false},
-		{"no word", level(400*ms, saidOn), -1, false},
+		{"carrying on", constantFor(400*ms, saidOn), at, true},
+		{"quiet after the word", constantFor(400*ms, roomQuiet), at, false},
+		{"the word's own end", slices.Concat(constantFor(120*ms, saidWord), constantFor(280*ms, roomQuiet)), at, false},
+		{"only half the window loud", slices.Concat(constantFor(320*ms, roomQuiet), constantFor(80*ms, saidOn)), at, false},
+		{"too little after the word to tell", constantFor(250*ms, saidOn), at, false},
+		{"the word not in the audio", constantFor(400*ms, saidOn), samplesIn(100 * ms), false},
+		{"no word", constantFor(400*ms, saidOn), -1, false},
 	} {
 		if got := stillTalking(slices.Concat(word, l.after), l.word); got != l.want {
 			t.Errorf("%s: %v, want %v", l.name, got, l.want)
@@ -334,7 +334,7 @@ func TestARecordedWakeSoundHeldForHomeAssistant(t *testing.T) {
 			if talking {
 				on = saidOn
 			}
-			r.ring = slices.Concat(level(2*time.Second, saidWord), level(delay, on))
+			r.ring = slices.Concat(constantFor(2*time.Second, saidWord), constantFor(delay, on))
 			live := make(chan []int16)
 			r.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
 				r.mu.Lock()
@@ -356,7 +356,7 @@ func TestARecordedWakeSoundHeldForHomeAssistant(t *testing.T) {
 					}
 				}
 			}
-			send(level(200*time.Millisecond, on))
+			send(constantFor(200*time.Millisecond, on))
 			live <- nil
 			r.handle(event{kind: evSTTStart})
 			tone := int16(heardTone)
@@ -364,8 +364,8 @@ func TestARecordedWakeSoundHeldForHomeAssistant(t *testing.T) {
 				tone = saidOn
 			}
 			lead := speaker.Get().Latency() + captureLag
-			send(slices.Concat(level(lead, on), level(ownLength, tone),
-				level(speaker.HardwareTail+100*time.Millisecond, roomQuiet), level(500*time.Millisecond, saidRequest)))
+			send(slices.Concat(constantFor(lead, on), constantFor(ownLength, tone),
+				constantFor(speaker.HardwareTail+100*time.Millisecond, roomQuiet), constantFor(500*time.Millisecond, saidRequest)))
 			close(live)
 			r.drain()
 
