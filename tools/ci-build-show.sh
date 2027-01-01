@@ -89,11 +89,13 @@ kernel_key() {
 	board "$1"
 	local dir=show/tools/linux/athena/kernel
 	[ "$1" = athena ] || dir=show/tools/linux/mt8163/kernel
-	# A Show 5's boot image carries the rescue loader and its check program.
+	# A Show 5's boot image carries the rescue loader and its check program, and busybox, whose pinned version is
+	# named in fetch-inputs.py.
 	local loader=()
 	[ "$1" = athena ] || loader=(show/tools/linux/rescue-show/loader.sh show/echod/cmd/t5-sigverify show/echod/go.mod)
 	(cd "$ROOT" && { echo "$1"
 		find "$dir" show/tools/linux/mainline "${loader[@]}" -type f | LC_ALL=C sort | xargs -d '\n' sha256sum
+		[ "$1" = athena ] || grep -o "busybox-static-[^']*\.apk" show/tools/fetch-inputs.py
 		sha256sum tools/ci-build-show.sh; }) | sha256sum | cut -d' ' -f1
 }
 
