@@ -48,7 +48,8 @@ Andere Echo-Geräte werden nicht unterstützt. Reverbox ist für alle, die Home 
 
 ## Voraussetzungen
 
-Sie gelten für den Echo der 2. Generation.
+Die Tabelle gilt für den Echo der 2. Generation. Was du für einen **Echo Show 5 oder 8** brauchst, steht in der
+[Anleitung für die Echo Shows](docs/install-show.de.md); dort musst du nichts löten.
 
 | | |
 |---|---|
@@ -140,10 +141,10 @@ Wenn etwas nicht klappt, beginne mit der [Fehlersuche](https://github.com/kewe87
 
 Reverbox ist unser eigenes Projekt. Es baut auf der Arbeit anderer auf und ergänzt Folgendes.
 
-- **Kernel:** Linux 6.18 für den Echo der 2. Generation. Die Kernel aller drei Geräte halten wir auf dem aktuellen
+- **Kernel:** Linux 6.18 für den Echo der 2. Generation. Die Kernel aller Geräte halten wir auf dem aktuellen
   Stand von 6.18.
 - **Ein Programm**, das einen Echo der 2. Generation einrichtet, aktualisiert und rettet, auch beim Wechsel von TECHO5
-  Dot über WLAN.
+  Dot über WLAN. Einen Echo Show 5 der 1. Generation richtet es ebenfalls ein.
 - **Rettungsmodus:** Reparatur über WLAN beim Echo der 2. Generation und bei den Echo Shows mit eigener Anzeige.
 - **Updates:** GitHub baut und signiert die Releases. Updates können sich installieren, während das Gerät ruht.
 - **Add-ons:** Ein Add-on kann die Startansicht stellen und zeigen, worum es in einer Antwort geht. Es meldet seine

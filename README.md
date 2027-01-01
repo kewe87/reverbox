@@ -47,7 +47,8 @@ Other Echo devices are not supported. Reverbox is for people who run Home Assist
 
 ## Requirements
 
-These apply to the Echo 2nd gen.
+The table is for the Echo 2nd gen. What you need for an **Echo Show 5 or 8** is in the
+[guide for the Echo Shows](docs/install-show.md); those need no soldering.
 
 | | |
 |---|---|
@@ -139,8 +140,9 @@ Report **security problems** privately, as described in [SECURITY.md](SECURITY.m
 
 Reverbox is our own project. It stands on the work of others and adds the following.
 
-- **Kernels:** Linux 6.18 for the Echo 2nd gen. The kernels of all three devices are kept at the current 6.18 release.
+- **Kernels:** Linux 6.18 for the Echo 2nd gen. The kernels of all devices are kept at the current 6.18 release.
 - **One program** to set up, update and repair an Echo 2nd gen, including the change from TECHO5 Dot over Wi-Fi.
+  It also sets up an Echo Show 5 1st gen.
 - **Rescue Mode:** repairs over Wi-Fi on the Echo 2nd gen, and on the Echo Shows with a screen of its own.
 - **Updates:** releases are built and signed by GitHub. Updates can install themselves while the device is idle.
 - **Add-ons:** an add-on can provide the home screen and show what an answer is about. It declares its network access,
