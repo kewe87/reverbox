@@ -755,6 +755,45 @@ class ShowBuildScript(unittest.TestCase):
         self.assertIn("checkers618, not 'crown618'", r.stderr)
 
 
+class SameEverywhere(Temp):
+    """What a build must not take from the machine: git's length of a short commit and a Rust compiler."""
+
+    def test_both_scripts_give_nine_characters_also_to_what_they_call(self):
+        repo = os.path.join(self.tmp, 'repo')
+        put(os.path.join(repo, 'file'), 'x')
+        for args in (['init', '-q'], ['add', 'file'],
+                     ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 't']):
+            subprocess.run(['git', '-C', repo] + args, check=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_CONFIG')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+        ask = 'git -C "$repo" rev-parse --short HEAD'
+
+        def short(command, script):
+            return subprocess.run(['bash', '-c', command, script], env=dict(env, repo=repo), check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        self.assertEqual(len(short(ask, 'bash')), 7)  # what git says of a small clone on its own
+        for name, key in (('ci-build-show.sh', 'athena'), ('ci-build.sh', '61')):
+            command = '. "$0" kernel-key %s >/dev/null; %s' % (key, ask)
+            self.assertEqual(len(short(command, os.path.join(HERE, name))), 9, name)
+        self.assertIn('rev-parse --short=9 HEAD)', ci.read_text(os.path.join(HERE, 'ci-build-show.sh')))
+
+    def test_the_shows_kernel_recipes_are_told_to_look_for_no_rust_compiler(self):
+        root = os.path.join(self.tmp, 'tree')
+        script = put(os.path.join(root, 'tools', 'ci-build-show.sh'),
+                     ci.read_text(os.path.join(HERE, 'ci-build-show.sh')).replace('\r\n', '\n'))
+        for name in ('go.mod', 'cmd/echod/main.go'):
+            put(os.path.join(root, 'show', 'echod', name), '')
+        # A stand-in for the Show 8's recipe: what its make would be handed becomes its kernel.config.
+        put(os.path.join(root, 'show', 'tools', 'linux', 'athena', 'kernel', 'build.sh'),
+            'mkdir -p "$OUT"; cd "$OUT"; printf %s "${MAKEFLAGS-}" > kernel.config\n'
+            'touch boot-athena.img linux-0-techo5-athena-source.tar.xz\n')
+        subprocess.run(['bash', script, 'kernel', 'athena'], check=True, capture_output=True,
+                       env=dict(os.environ, CI_WORK=os.path.join(root, 'work'), MAKEFLAGS=''))
+        got = ci.read_text(os.path.join(root, 'build', 'kernel-athena', 'reverbox-kernel-athena-618.config'))
+        self.assertEqual(got.split(), ['RUSTC=no-rustc', 'BINDGEN=no-bindgen'])
+
+
 class Workflows(unittest.TestCase):
     def test_the_show_5_kernels_are_built_with_clang(self):
         with open(os.path.join(HERE, 'ci-build-show.sh'), encoding='utf-8') as f:

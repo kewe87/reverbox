@@ -24,6 +24,10 @@ SHOW=$ROOT/show
 CI_WORK=${CI_WORK:-$ROOT/build/ci}
 LLVM_BIN=${LLVM_BIN:-/usr/lib/llvm-21/bin}
 export PYTHONDONTWRITEBYTECODE=1
+# The commit the programs name, also in the scripts called from here: nine characters, on a shallow clone as on a
+# full one.
+n=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$n=core.abbrev" "GIT_CONFIG_VALUE_$n=9" GIT_CONFIG_COUNT=$((n + 1))
 
 # Everything fetched is pinned here by its checksum.
 # The TECHO5 release the Shows' source is based on; tools/release.env has to name the same.
@@ -135,6 +139,9 @@ kernel() {
 	show_software
 	local out=$ROOT/build/kernel-$1 work=$CI_WORK/kernel-$1
 	mkdir -p "$out" "$work"
+	# The configuration must not depend on whether the machine has a Rust compiler: the kernel uses none, so none is
+	# looked for. The recipes in show/ are the snapshot's, so this reaches their make through the environment.
+	export MAKEFLAGS='RUSTC=no-rustc BINDGEN=no-bindgen'
 	if [ "$1" = athena ]; then
 		WORK=$work OUT=$work/out bash "$SHOW/tools/linux/athena/kernel/build.sh"
 		cp "$work/out/boot-athena.img" "$out/boot-athena.img"
@@ -220,7 +227,7 @@ PY
 # The Go programs, with the flags tools/release.ps1 gives the Echo 2nd gen's.
 daemons() {
 	local out=$1 pkg=github.com/HuskerMinion/techo5/echod/internal/layout commit date product
-	commit=$(git -C "$ROOT" rev-parse --short HEAD)
+	commit=$(git -C "$ROOT" rev-parse --short=9 HEAD)
 	date=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
 	grep -Eq '^\s*Product\s*=' "$SHOW/echod/internal/layout/build.go" || die "show/echod has no layout.Product"
 	grep -Eq '^\s*TECHO5Base\s*=' "$SHOW/echod/internal/layout/build.go" || die "show/echod has no layout.TECHO5Base"

@@ -16,6 +16,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 CI_WORK=${CI_WORK:-$ROOT/build/ci}
 export PYTHONDONTWRITEBYTECODE=1
+# The commit the programs name, also in the scripts called from here: nine characters, on a shallow clone as on a
+# full one.
+n=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$n=core.abbrev" "GIT_CONFIG_VALUE_$n=9" GIT_CONFIG_COUNT=$((n + 1))
 
 # Everything fetched is pinned here by its checksum.
 ARM_TC=arm-gnu-toolchain-13.3.rel1-x86_64-arm-none-linux-gnueabihf
