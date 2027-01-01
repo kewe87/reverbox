@@ -335,7 +335,7 @@ Ubuntu 26.04); the workflow builds that one kernel on Ubuntu 26.04.
 bash tools/ci-build-show.sh kernel athena
 bash tools/ci-build-show.sh kernel cronos618
 bash tools/ci-build-show.sh helpers
-VERSION=v2026.12.5 TECHO5_BASE=v1.6.91 bash tools/ci-build-show.sh package
+VERSION=v2027.1.1 TECHO5_BASE=v1.6.91 bash tools/ci-build-show.sh package
 ```
 
 `helpers` builds the GPU helper with its Mesa and the JPEG decoder (libjpeg-turbo) from `show/`, with Docker and

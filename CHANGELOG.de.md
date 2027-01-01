@@ -6,9 +6,9 @@ Alle wichtigen Änderungen an Reverbox. Eine Version besteht aus Jahr, Monat und
 `2026.12.2` ist die zweite Veröffentlichung im Dezember 2026. Jeder Abschnitt nennt die TECHO5-Version, auf der er
 aufbaut.
 
-## 2026.12.5
+## 2027.1.1
 
-Veröffentlicht am 1. Januar 2027 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
+Veröffentlicht am 2. Januar 2027 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2027.1.1)
 
 Diese Version baut auf TECHO5 v1.6.91 mit eigenen Änderungen von Reverbox auf. Die Sprachsoftware gehört jetzt zu
 Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:

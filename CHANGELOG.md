@@ -5,9 +5,9 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
-## 2026.12.5
+## 2027.1.1
 
-Released 1 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
+Released 2 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2027.1.1)
 
 This version is based on TECHO5 v1.6.91 with Reverbox's own changes. The voice software is now part of Reverbox and
 in this repository. Compared with 2026.12.4:
