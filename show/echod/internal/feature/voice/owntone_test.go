@@ -108,7 +108,7 @@ func (r ownRun) send(t *testing.T) ([]int16, bool) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.pumpHeard(context.Background(), be, 0, r.followUp, false, holdsForTone(0, r.followUp), "turn", r.chimed, r.late, r.heard,
+		c.pumpHeard(context.Background(), be, 0, r.followUp, r.followUp, false, holdsForTone(0, r.followUp), "turn", r.chimed, r.late, r.heard,
 			0, 0, r.pre, r.wake, nil, false, played, r.wait, in)
 	}()
 	feed := func(s []int16) {
