@@ -24,6 +24,8 @@ Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
   [Reverbox auf einem Echo Show installieren](docs/install-show.de.md). Sie sind noch nicht an einem echten Gerät
   getestet. Beim Show 5 erscheint für einige Minuten TECHO5 als Zwischenschritt.
 - Beim Start zeigen die Shows das Logo auf schwarzem Grund.
+- Die Meldungen der Installationsprogramme nennen Reverbox.
+- Die Grafik ist neuer: Mesa 26.3.3.
 - Die Startabbilder der Shows enthalten den Lader für den Rettungsmodus. Die Dateien des Rettungsmodus selbst
   liegen beim Release. Vorerst sind sie nur für Fortgeschrittene:
   [so geht es](docs/building.md#rescue-mode-package-of-a-show) (englisch).
@@ -64,6 +66,9 @@ Das gehört nicht mehr zu Reverbox, und die zugehörigen Einträge in Home Assis
 
 ### 🔧 Geändert
 
+- ⬆️ **Grundsystem:** Alpine Linux 3.25.1 mit neueren Paketen.
+- 🎧 **Bluetooth** ist neuer: BlueZ 5.88 und bluez-alsa 5.
+- 🎞️ **FFmpeg** ist neuer: 9.1.
 - 🎵 **AirPlay** ist neuer: Shairport Sync 5.9.
 - 📶 Die **WLAN-Anmeldung** ist neuer: wpa_supplicant 2.12.2.
 - 🔒 **Das System ist im Betrieb schreibgeschützt.** Deine Einstellungen und Daten bleiben wie bisher.

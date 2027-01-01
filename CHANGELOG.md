@@ -22,6 +22,8 @@ in this repository. Compared with 2026.12.4:
   [Putting Reverbox on an Echo Show](docs/install-show.md). They are not yet tested on a real device. On a Show 5,
   TECHO5 appears for a few minutes as an intermediate step.
 - At start, the Shows show the logo on a black background.
+- The installers' messages name Reverbox.
+- Graphics are newer: Mesa 26.3.3.
 - The boot images of the Shows contain the Rescue Mode loader. Rescue Mode's own files come with the release. For now
   they are only for experienced users: [how it works](docs/building.md#rescue-mode-package-of-a-show).
 - The 1st gen Show 8 is not supported; the installers refuse it without writing anything.
@@ -61,6 +63,9 @@ These are no longer part of Reverbox, and their entries in Home Assistant disapp
 
 ### 🔧 Changed
 
+- ⬆️ **Base system:** Alpine Linux 3.25.1, with newer packages.
+- 🎧 **Bluetooth** is newer: BlueZ 5.88 and bluez-alsa 5.
+- 🎞️ **FFmpeg** is newer: 9.1.
 - 🎵 **AirPlay** is newer: Shairport Sync 5.9.
 - 📶 **Wi-Fi** sign-in is newer: wpa_supplicant 2.12.2.
 - 🔒 **The system is read-only while it runs.** Your settings and data are kept as before.

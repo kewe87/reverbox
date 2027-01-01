@@ -165,8 +165,8 @@ Reverbox is our own project. It stands on the work of others and adds the follow
 | Base system | [Alpine Linux](https://alpinelinux.org) 3.25.1 | Per package | Packages are unchanged, except those built from source. |
 | Wi-Fi | [wpa_supplicant](https://w1.fi/wpa_supplicant/) 2.12.2 | BSD-3-Clause | Updated to 2.12.2, built from source. |
 | AirPlay 2 | [Shairport Sync](https://github.com/mikebrady/shairport-sync) 5.9 and [nqptp](https://github.com/mikebrady/nqptp) | MIT, GPL-2.0 | Updated to Shairport Sync 5.9. TECHO5's patches are kept where still needed. |
-| Bluetooth | [BlueZ](https://www.bluez.org) 5.86 | GPL-2.0 | Unchanged. |
-| Bluetooth audio | [bluez-alsa](https://github.com/arkq/bluez-alsa) 4.3.1 | MIT | Unchanged by us; carries one fix from its own project. |
+| Bluetooth | [BlueZ](https://www.bluez.org) 5.88 | GPL-2.0 | Unchanged. |
+| Bluetooth audio | [bluez-alsa](https://github.com/arkq/bluez-alsa) 5.0.0 | MIT | Unchanged. |
 | Browser, Echo Shows | [WebKitGTK](https://webkitgtk.org) 2.54 | LGPL-2.1, BSD | Unchanged. It runs isolated. |
 | Home Assistant connection | [ESPHome](https://esphome.io) native API, through [go-esphome-device](https://github.com/ygelfand/go-esphome-device) | MIT | Unchanged. |
 | Wake words | [microWakeWord](https://github.com/kahrendt/microWakeWord), Go engine by [zserge](https://github.com/zserge/microwakeword) | Apache-2.0, MIT | Unchanged by us. |
