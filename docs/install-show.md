@@ -177,7 +177,8 @@ The installer keeps the Show's backup and keys in `show/backups`. Keep that fold
 
 ## Known limitations
 
-- Installing a Show with these installers has not been tested from start to end on a real device yet. That includes
-  `Reverbox.cmd` with the Show 5 (1st gen).
+- Show 5 (1st gen): the setup with `Reverbox.cmd` has been tested on one device, from a Windows computer. The way
+  back to Fire OS has not been tested on a device yet.
+- 2nd gen Shows: installing with these installers has not been tested from start to end on a real device yet.
 - Rescue Mode on the Shows, installed from a release, has not been tested on a device yet.
 - On the Show 5, `--for-someone-else` and `--let-home-assistant-add` are not available.

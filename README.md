@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/kewe87/reverbox/releases"><img alt="Release" src="https://img.shields.io/github/v/release/kewe87/reverbox?include_prereleases&label=release&color=DE8F3C&labelColor=0F2A2C"></a>
   <img alt="Status: stable" src="https://img.shields.io/badge/status-stable-DE8F3C?labelColor=0F2A2C">
-  <img alt="Devices: Echo 2nd gen, Echo Show 5 and 8 2nd gen" src="https://img.shields.io/badge/devices-Echo%202nd%20gen%20%7C%20Show%205%20%26%208%202nd%20gen-DE8F3C?labelColor=0F2A2C">
+  <img alt="Devices: Echo 2nd gen, Echo Show 5 1st and 2nd gen, Echo Show 8 2nd gen" src="https://img.shields.io/badge/devices-Echo%202nd%20gen%20%7C%20Show%205%201st%20%26%202nd%20gen%20%7C%20Show%208%202nd%20gen-DE8F3C?labelColor=0F2A2C">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-DE8F3C?labelColor=0F2A2C"></a>
 </p>
 
@@ -35,6 +35,7 @@ Echo Show also shows your dashboard.
 | Echo 2nd gen (2017, model **XC56PY**) | Released |
 | Echo Show 8 2nd gen | Released; [installer](docs/install-show.md) not yet tested on a device |
 | Echo Show 5 2nd gen | Released; [installer](docs/install-show.md) not yet tested on a device |
+| Echo Show 5 1st gen | Released; [set up with the program](docs/install-show.md#install-on-a-show-5-1st-gen), tested on one device |
 
 Other Echo devices are not supported. Reverbox is for people who run Home Assistant.
 
@@ -103,11 +104,13 @@ What changed in each version is in the changelog:
 - Echo 2nd gen: Linux 6.18 runs on two units in daily use, including one 24-hour test without errors.
 - Echo 2nd gen: the change to 6.18 over Wi-Fi, with setup and test of Rescue Mode, worked on two units.
 - Echo Show 8 and Show 5 2nd gen: they run on our units.
+- Echo Show 5 1st gen: the setup with the program worked on one device, from a Windows computer.
 
 **Known limitations**
 
-- Echo Shows: installing with the Show installers, updating from a release and Rescue Mode from a release are not
-  tested on a device yet. The 1st gen models are not supported.
+- Echo Shows: installing a 2nd gen Show with the Show installers, updating from a release and Rescue Mode from a
+  release are not tested on a device yet. The 1st gen Show 8 is not supported.
+- Echo Show 5 1st gen: the way back to Fire OS and Rescue Mode are not tested on a device yet.
 - A new installation with the current installer has not been tested on a device yet.
 - Setting up a new Echo 2nd gen with the program, over the USB cable, has not been tested on a real device yet.
 - Rescue Mode's own Wi-Fi network has not been tested on a device yet.

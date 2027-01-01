@@ -179,7 +179,9 @@ weiter.
 
 ## Bekannte Einschränkungen
 
-- Die Installation eines Shows mit diesen Programmen ist noch nicht vollständig an einem echten Gerät getestet.
-  Das gilt auch für `Reverbox.cmd` mit dem Show 5 der 1. Generation.
+- Show 5 der 1. Generation: Die Einrichtung mit `Reverbox.cmd` ist an einem Gerät getestet, von einem Windows-Rechner
+  aus. Der Rückweg zu Fire OS ist noch nicht an einem Gerät getestet.
+- Shows der 2. Generation: Die Installation mit diesen Programmen ist noch nicht vollständig an einem echten Gerät
+  getestet.
 - Der Rettungsmodus der Shows ist, aus einem Release installiert, noch nicht an einem Gerät getestet.
 - Beim Show 5 gibt es `--for-someone-else` und `--let-home-assistant-add` nicht.

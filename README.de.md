@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/kewe87/reverbox/releases"><img alt="Release" src="https://img.shields.io/github/v/release/kewe87/reverbox?include_prereleases&label=release&color=DE8F3C&labelColor=0F2A2C"></a>
   <img alt="Status: stabil" src="https://img.shields.io/badge/status-stabil-DE8F3C?labelColor=0F2A2C">
-  <img alt="Geräte: Echo 2. Generation, Echo Show 5 und 8 der 2. Generation" src="https://img.shields.io/badge/Ger%C3%A4te-Echo%202.%20Gen.%20%7C%20Show%205%20%26%208%202.%20Gen.-DE8F3C?labelColor=0F2A2C">
+  <img alt="Geräte: Echo 2. Generation, Echo Show 5 der 1. und 2. Generation, Echo Show 8 der 2. Generation" src="https://img.shields.io/badge/Ger%C3%A4te-Echo%202.%20Gen.%20%7C%20Show%205%201.%20%26%202.%20Gen.%20%7C%20Show%208%202.%20Gen.-DE8F3C?labelColor=0F2A2C">
   <a href="LICENSE"><img alt="Lizenz: MIT" src="https://img.shields.io/badge/lizenz-MIT-DE8F3C?labelColor=0F2A2C"></a>
 </p>
 
@@ -35,6 +35,7 @@ Echo Show zeigt außerdem dein Dashboard.
 | Echo 2. Generation (2017, Modell **XC56PY**) | Veröffentlicht |
 | Echo Show 8 2. Generation | Veröffentlicht; [Installationsprogramm](docs/install-show.de.md) noch nicht an einem Gerät getestet |
 | Echo Show 5 2. Generation | Veröffentlicht; [Installationsprogramm](docs/install-show.de.md) noch nicht an einem Gerät getestet |
+| Echo Show 5 1. Generation | Veröffentlicht; [Einrichtung mit dem Programm](docs/install-show.de.md#auf-einem-show-5-der-1-generation-installieren), an einem Gerät getestet |
 
 Andere Echo-Geräte werden nicht unterstützt. Reverbox ist für alle, die Home Assistant betreiben.
 
@@ -103,11 +104,14 @@ Was sich in jeder Version geändert hat, steht im Änderungsprotokoll:
 - Echo 2. Generation: Linux 6.18 läuft auf zwei Geräten im Alltag, darunter ein Test über 24 Stunden ohne Fehler.
 - Echo 2. Generation: Der Wechsel auf 6.18 über WLAN samt Einrichtung und Test des Rettungsmodus gelang auf zwei Geräten.
 - Echo Show 8 und Show 5 der 2. Generation: Sie laufen auf unseren Geräten.
+- Echo Show 5 der 1. Generation: Die Einrichtung mit dem Programm gelang an einem Gerät, von einem Windows-Rechner aus.
 
 **Bekannte Einschränkungen**
 
-- Echo Shows: Die Installation mit den Show-Programmen, das Update aus einem Release und der Rettungsmodus aus einem
-  Release sind noch nicht an einem Gerät getestet. Die 1. Generation wird nicht unterstützt.
+- Echo Shows: Die Installation eines Shows der 2. Generation mit den Show-Programmen, das Update aus einem Release und
+  der Rettungsmodus aus einem Release sind noch nicht an einem Gerät getestet. Der Show 8 der 1. Generation wird nicht
+  unterstützt.
+- Echo Show 5 der 1. Generation: Der Rückweg zu Fire OS und der Rettungsmodus sind noch nicht an einem Gerät getestet.
 - Eine Neuinstallation mit dem aktuellen Installationsprogramm ist noch nicht an einem Gerät getestet.
 - Die Ersteinrichtung eines Echo der 2. Generation über das USB-Kabel ist noch nicht an einem echten Gerät getestet.
 - Das eigene WLAN des Rettungsmodus ist noch nicht an einem Gerät getestet.

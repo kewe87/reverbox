@@ -8,22 +8,26 @@ aufbaut.
 
 ## 2026.12.5
 
-Veröffentlicht am 31. Dezember 2026 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
+Veröffentlicht am 1. Januar 2027 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
 
 Diese Version baut auf TECHO5 v1.6.91 mit eigenen Änderungen von Reverbox auf. Die Sprachsoftware gehört jetzt zu
 Reverbox und liegt in diesem Repository. Neu gegenüber 2026.12.4:
 
-### 📺 Echo Show 5 und Echo Show 8 (2. Generation)
+### 📺 Echo Show 5 (1. und 2. Generation) und Echo Show 8 (2. Generation)
 
 - Zum ersten Mal bringt ein Release auch sie: System, Kernel (Linux 6.18.71) und Sprachdienst, signiert wie beim Echo.
 - Ein Show, auf dem schon Reverbox läuft, aktualisiert sich in Home Assistant.
-- Einen Show ohne Reverbox richtest du mit den Installationsprogrammen aus der ZIP-Datei ein:
+- Einen Show 5 der 1. Generation richtest du mit dem Programm ein: `Reverbox.cmd` starten und den Show per USB
+  anschließen. Das gelang an einem Gerät, von einem Windows-Rechner aus. Der Rückweg zu Fire OS und der Rettungsmodus
+  sind an diesem Modell noch nicht getestet.
+- Einen Show der 2. Generation ohne Reverbox richtest du mit den Installationsprogrammen aus der ZIP-Datei ein:
   [Reverbox auf einem Echo Show installieren](docs/install-show.de.md). Sie sind noch nicht an einem echten Gerät
   getestet. Beim Show 5 erscheint für einige Minuten TECHO5 als Zwischenschritt.
-- Die Startabbilder beider Shows enthalten den Lader für den Rettungsmodus. Die Dateien des Rettungsmodus selbst
+- Beim Start zeigen die Shows das Logo auf schwarzem Grund.
+- Die Startabbilder der Shows enthalten den Lader für den Rettungsmodus. Die Dateien des Rettungsmodus selbst
   liegen beim Release. Vorerst sind sie nur für Fortgeschrittene:
   [so geht es](docs/building.md#rescue-mode-package-of-a-show) (englisch).
-- Die Shows der 1. Generation werden nicht unterstützt. Das Programm lehnt sie ab, ohne etwas zu schreiben.
+- Der Show 8 der 1. Generation wird nicht unterstützt. Die Programme lehnen ihn ab, ohne etwas zu schreiben.
 - Ihr Quellcode liegt in [show/](show/), aus einem Stand übernommen mit `tools/import-show.py`.
 
 ### ⚠️ Vor dem Update wichtig

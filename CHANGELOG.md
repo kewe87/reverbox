@@ -7,21 +7,24 @@ second release of December 2026. Each version's section names the TECHO5 version
 
 ## 2026.12.5
 
-Released 31 December 2026 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
+Released 1 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2026.12.5)
 
 This version is based on TECHO5 v1.6.91 with Reverbox's own changes. The voice software is now part of Reverbox and
 in this repository. Compared with 2026.12.4:
 
-### 📺 Echo Show 5 and Echo Show 8 (2nd gen)
+### 📺 Echo Show 5 (1st and 2nd gen) and Echo Show 8 (2nd gen)
 
 - For the first time, a release brings them too: system, kernel (Linux 6.18.71) and daemon, signed like the Echo's.
 - A Show that already runs Reverbox updates in Home Assistant.
-- A Show without Reverbox is set up with the installers in the program's ZIP:
+- A Show 5 of the 1st gen is set up with the program: start `Reverbox.cmd` and connect the Show by USB. This worked on
+  one device, from a Windows computer. The way back to Fire OS and Rescue Mode are not tested on this model yet.
+- A 2nd gen Show without Reverbox is set up with the installers in the program's ZIP:
   [Putting Reverbox on an Echo Show](docs/install-show.md). They are not yet tested on a real device. On a Show 5,
   TECHO5 appears for a few minutes as an intermediate step.
-- The boot images of both Shows contain the Rescue Mode loader. Rescue Mode's own files come with the release. For now
+- At start, the Shows show the logo on a black background.
+- The boot images of the Shows contain the Rescue Mode loader. Rescue Mode's own files come with the release. For now
   they are only for experienced users: [how it works](docs/building.md#rescue-mode-package-of-a-show).
-- The 1st gen Shows are not supported; the installer refuses them without writing anything.
+- The 1st gen Show 8 is not supported; the installers refuse it without writing anything.
 - Their source is in [show/](show/), taken from one commit by `tools/import-show.py`.
 
 ### ⚠️ Good to know before you update

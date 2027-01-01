@@ -15,8 +15,8 @@ to do next. All data on the Show is erased, and the program asks before that. It
 
 Keep this folder. The program saves your Echo's backup and keys in "backups" here. Keep that folder private.
 
-Not tested yet on a real device: setting up a new Echo over the USB cable, and setting up an Echo Show 5
-(1st generation).
+Not tested yet on a real device: setting up a new Echo over the USB cable, and restoring the old system on an Echo
+Show 5 (1st generation).
 
 Guide: https://github.com/kewe87/reverbox/wiki/Installation
 Echo Show: https://github.com/kewe87/reverbox/blob/main/docs/install-show.md
@@ -41,8 +41,8 @@ sich nicht ersetzen. Gib ihn nicht weiter.
 Bewahre diesen Ordner auf. Das Programm speichert darin unter "backups" die Sicherung und die Schlüssel deines Echos.
 Gib diesen Ordner nicht weiter.
 
-Noch nicht an einem echten Gerät getestet: einen neuen Echo per USB-Kabel einrichten und einen Echo Show 5
-(1. Generation) einrichten.
+Noch nicht an einem echten Gerät getestet: einen neuen Echo per USB-Kabel einrichten und das alte System auf einem
+Echo Show 5 (1. Generation) zurückspielen.
 
 Anleitung: https://github.com/kewe87/reverbox/wiki/Installation-Deutsch
 Echo Show: https://github.com/kewe87/reverbox/blob/main/docs/install-show.de.md
