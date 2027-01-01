@@ -8,17 +8,20 @@
 #   tools/ci-build-show.sh kernel BOARD        # -> build/kernel-BOARD
 #   tools/ci-build-show.sh helpers-key         # what cached helpers are valid for
 #   tools/ci-build-show.sh helpers             # -> build/show-helpers: GPU helper, its Mesa, JPEG decoder
-#   tools/ci-build-show.sh package             # -> $CI_OUT (default build/dist-show), with SHA256SUMS
+#   tools/ci-build-show.sh programs            # -> build/show-programs.tar: what every board takes
+#   tools/ci-build-show.sh board BOARD         # -> build/show-board-BOARD: one board's files
+#   tools/ci-build-show.sh package             # the three boards' -> $CI_OUT (default build/dist-show), with SHA256SUMS
 #
 # BOARD is athena, cronos618 or checkers618.
 #
-# Their source is in show/ (tools/import-show.py). package takes VERSION and TECHO5_BASE (tools/release.env),
-# the three kernels and the helpers from the folders above, Go on PATH, and SOURCE_DATE_EPOCH for the times
-# (default: the commit's). helpers needs Docker, and QEMU's binfmt for armv7.
+# Their source is in show/ (tools/import-show.py). programs, board and package take VERSION and TECHO5_BASE
+# (tools/release.env) and SOURCE_DATE_EPOCH for the times (default: the commit's). board also takes its kernel,
+# the helpers and the programs from the folders above; package only what board made of all three. programs and
+# board need Go on PATH, helpers needs Docker, and QEMU's binfmt for armv7.
 # CI_WORK (default build/ci) holds downloads and everything in between; its path has to be without spaces.
 # The kernels need an aarch64 cross gcc, bc, bison, flex, libssl-dev, libelf-dev and cpio, and the Show 5's Go on
-# PATH too (its boot image carries the rescue loader's check); package needs qemu-user with binfmt, user namespaces
-# (uidmap), autotools, xxd, plistutil and e2fsprogs.
+# PATH too (its boot image carries the rescue loader's check); programs and board need qemu-user with binfmt,
+# user namespaces (uidmap), autotools, xxd, plistutil and e2fsprogs.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
@@ -34,6 +37,8 @@ export "GIT_CONFIG_KEY_$n=core.abbrev" "GIT_CONFIG_VALUE_$n=$COMMIT_ABBREV" GIT_
 # The helpers built here (build_helpers), which the root filesystems take.
 HELPERS=$ROOT/build/show-helpers
 HELPER_FILES=(techo5-gpu-arm techo5-jpeg-arm techo5-mesa-arm.tar.gz)
+# The programs and daemons every board takes (common), as one archive, which keeps their modes.
+PROGRAMS=$ROOT/build/show-programs.tar
 
 # Everything fetched is pinned here by its checksum.
 # The TECHO5 release the Shows' source is based on; tools/release.env has to name the same.
@@ -183,8 +188,8 @@ kernel() {
 # The programs built from others' sources, the same for every board, into $1.
 programs() {
 	local out=$1
-	mkdir -p "$HOME/apk" "$out"
-	[ -x "$HOME/apk/apk.static" ] || install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
+	mkdir -p "$out"
+	apk_static
 	fetch "$ZIG_URL" "$CI_WORK/dl/$ZIG.tar.xz" "$ZIG_SHA256"
 	[ -d "$CI_WORK/$ZIG" ] || tar -xJf "$CI_WORK/dl/$ZIG.tar.xz" -C "$CI_WORK"
 	PATH="$CI_WORK/$ZIG:$PATH" WORK="$CI_WORK/show-shairport" APK="$HOME/apk/apk.static" \
@@ -414,8 +419,9 @@ PY
 	tar -czf "$work/store-db.tar.gz" -C "$CI_WORK/athena-store/root" lib/apk/db/installed
 }
 
-package() {
-	local v b
+# What a release is built with, and the time its files carry.
+release_settings() {
+	local v
 	show_software
 	for v in VERSION TECHO5_BASE; do
 		[ -n "${!v:-}" ] || die "$v is not set"
@@ -423,51 +429,95 @@ package() {
 	[ "$TECHO5_BASE" = "$BASE_RELEASE" ] ||
 		die "release.env names TECHO5 $TECHO5_BASE, the Shows' source here is based on $BASE_RELEASE"
 	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
-	for b in athena cronos618 checkers618; do
-		[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||
-			die "no kernel in build/kernel-$b"
-	done
-	# There is no other place to take them from.
-	helpers_ready ||
-		die "no helpers built from this source in build/show-helpers (run tools/ci-build-show.sh helpers)"
-	# A release's Show 5 boot images carry the rescue loader, also one that came from the cache.
-	local c
-	for c in cronos checkers; do
-		python3 "$SHOW/tools/linux/mt8163/kernel/check-boot.py" --board "$c" --system --require-loader \
-			--baseline "$SHOW/tools/linux/mt8163/kernel/hardening-baseline-$c-llvm.json" "$ROOT/build/kernel-${c}618/boot-$c.img"
-	done
-	local out=${CI_OUT:-$ROOT/build/dist-show} work=$CI_WORK/show
-	rm -rf "$work" "$out"
-	mkdir -p "$work" "$out"
+}
+
+apk_static() {
+	mkdir -p "$HOME/apk"
+	[ -x "$HOME/apk/apk.static" ] || install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
+}
+
+# The programs and daemons every board takes, built once, into $PROGRAMS.
+common() {
+	release_settings
+	local work=$CI_WORK/show-common
+	rm -rf "${work:?}" "${PROGRAMS:?}"
+	mkdir -p "$work" "$(dirname "$PROGRAMS")"
 	inputs
 	programs "$work/programs"
 	daemons "$work"
+	tar -cf "$PROGRAMS" -C "$work" programs echod-arm techo5-rescue
+}
 
+# one_board BOARD: its files of a release into build/show-board-BOARD/release, and next to that folder what
+# package needs besides.
+one_board() {
+	board "$1"
+	release_settings
+	local b=$1 out=$ROOT/build/show-board-$1 work=$CI_WORK/show
+	[ -f "$ROOT/build/kernel-$b/reverbox-kernel-$b$([ "$b" = athena ] && echo -618).config" ] ||
+		die "no kernel in build/kernel-$b"
+	# There is no other place to take them from.
+	helpers_ready ||
+		die "no helpers built from this source in build/show-helpers (run tools/ci-build-show.sh helpers)"
+	[ -f "$PROGRAMS" ] || die "no programs in build/show-programs.tar (run tools/ci-build-show.sh programs)"
+	# A release's Show 5 boot images carry the rescue loader, also one that came from the cache.
+	if [ "$b" != athena ]; then
+		local c
+		c=$(codename "$b")
+		python3 "$SHOW/tools/linux/mt8163/kernel/check-boot.py" --board "$c" --system --require-loader \
+			--baseline "$SHOW/tools/linux/mt8163/kernel/hardening-baseline-$c-llvm.json" "$ROOT/build/kernel-$b/boot-$c.img"
+	fi
+	rm -rf "${work:?}" "${out:?}"
+	mkdir -p "$work" "$out/release"
+	tar -xf "$PROGRAMS" -C "$work"
+	inputs
+	apk_static
+
+	prebuilt "$b" "$work/prebuilt-$b"
+	rootfs "$b" "$out/release/reverbox-rootfs-$b-$VERSION.tar.gz" "$work"
+	python3 "$SHOW/tools/build-rescue-show.py" --rootfs "$out/release/reverbox-rootfs-$b-$VERSION.tar.gz" \
+		--program "$work/techo5-rescue" -o "$out/release/reverbox-show-rescue-$b.tar.gz"
+	tar -xzOf "$out/release/reverbox-rootfs-$b-$VERSION.tar.gz" ./usr/share/licenses/techo5/NOTICE > "$out/NOTICE"
+	[ -s "$out/NOTICE" ] || die "the $b root filesystem has no NOTICE"
+	if [ "$b" = athena ]; then
+		store "$out/release" "$work"
+		cp "$work/store-db.tar.gz" "$out/"
+	fi
+	cp "$ROOT/build/kernel-$b"/reverbox-* "$out/release/"
+}
+
+# The release's files of all three boards, and what they have together, into $CI_OUT.
+package() {
+	release_settings
+	local b f from out=${CI_OUT:-$ROOT/build/dist-show} work=$CI_WORK/show
 	for b in athena cronos618 checkers618; do
-		prebuilt "$b" "$work/prebuilt-$b"
-		rootfs "$b" "$out/reverbox-rootfs-$b-$VERSION.tar.gz" "$work"
-		python3 "$SHOW/tools/build-rescue-show.py" --rootfs "$out/reverbox-rootfs-$b-$VERSION.tar.gz" \
-			--program "$work/techo5-rescue" -o "$out/reverbox-show-rescue-$b.tar.gz"
-		tar -xzOf "$out/reverbox-rootfs-$b-$VERSION.tar.gz" ./usr/share/licenses/techo5/NOTICE > "$work/NOTICE-$b"
-		[ -s "$work/NOTICE-$b" ] || die "the $b root filesystem has no NOTICE"
+		from=$ROOT/build/show-board-$b
+		[ -s "$from/NOTICE" ] && [ -f "$from/release/reverbox-rootfs-$b-$VERSION.tar.gz" ] ||
+			die "nothing of the $b in build/show-board-$b (run tools/ci-build-show.sh board $b)"
+	done
+	[ -f "$ROOT/build/show-board-athena/store-db.tar.gz" ] || die "build/show-board-athena has no store-db.tar.gz"
+	rm -rf "${work:?}" "${out:?}"
+	mkdir -p "$work" "$out"
+	for b in athena cronos618 checkers618; do
+		for f in "$ROOT/build/show-board-$b/release"/*; do
+			[ ! -e "$out/${f##*/}" ] || die "two boards made ${f##*/}"
+			cp "$f" "$out/"
+		done
 	done
 	for b in cronos618 checkers618; do
-		cmp "$work/NOTICE-athena" "$work/NOTICE-$b" || die "the root filesystems carry different NOTICEs"
+		cmp "$ROOT/build/show-board-athena/NOTICE" "$ROOT/build/show-board-$b/NOTICE" ||
+			die "the root filesystems carry different NOTICEs"
 	done
-	cp "$work/NOTICE-athena" "$out/NOTICE-show"
-	store "$out" "$work"
+	cp "$ROOT/build/show-board-athena/NOTICE" "$out/NOTICE-show"
 
 	fetch "$FIRMWARE_URL/mediatek/mt7668pr2h.bin" "$CI_WORK/dl/mt7668pr2h.bin" "$PR2H_SHA256"
 	fetch "$FIRMWARE_URL/LICENCE.mediatek" "$CI_WORK/dl/LICENCE.mediatek" "$PR2H_LICENCE_SHA256"
 	cp "$CI_WORK/dl/mt7668pr2h.bin" "$CI_WORK/dl/LICENCE.mediatek" "$out/"
 
-	cp "$ROOT"/build/kernel-athena/reverbox-* "$ROOT"/build/kernel-cronos618/reverbox-* \
-		"$ROOT"/build/kernel-checkers618/reverbox-* "$out/"
 	python3 "$HERE/linux/reverbox-sources.py" --version "$VERSION" --cache "$CI_WORK/sources-cache" \
 		--show "$out/reverbox-rootfs-athena-$VERSION.tar.gz" "$out/reverbox-rootfs-cronos618-$VERSION.tar.gz" \
-		"$out/reverbox-rootfs-checkers618-$VERSION.tar.gz" "$work/store-db.tar.gz" \
+		"$out/reverbox-rootfs-checkers618-$VERSION.tar.gz" "$ROOT/build/show-board-athena/store-db.tar.gz" \
 		--out "$out/reverbox-show-third-party-sources.tar.gz"
-	rm -rf "$SHOW/bin"
 	(cd "$out" && sha256sum -- * > "$work/SHA256SUMS")
 	cp "$work/SHA256SUMS" "$out/SHA256SUMS"
 }
@@ -479,6 +529,8 @@ kernel-key) kernel_key "${1:-}" ;;
 kernel) kernel "${1:-}" ;;
 helpers-key) helpers_key ;;
 helpers) helpers ;;
+programs) common ;;
+board) one_board "${1:-}" ;;
 package) package ;;
-*) die "usage: ci-build-show.sh kernel-key|kernel athena|cronos618|checkers618, helpers-key, helpers or package" ;;
+*) die "usage: ci-build-show.sh kernel-key|kernel|board athena|cronos618|checkers618, helpers-key, helpers, programs or package" ;;
 esac

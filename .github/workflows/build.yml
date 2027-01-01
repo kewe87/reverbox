@@ -125,28 +125,16 @@ jobs:
           retention-days: 1
 
   # The Echo Shows' kernels (tools/ci-build-show.sh), cached the same way. A Show 5's is built a second time from
-  # its source archive alone, which has to give the same bytes.
-  show-kernel:
-    runs-on: ${{ matrix.os }}
+  # its source archive alone, which has to give the same bytes. Each board has its own two jobs, kernel here and
+  # packaging further down, so that none waits for another's kernel; the steps are written once (YAML anchors).
+  show-kernel-athena:
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
-    strategy:
-      matrix:
-        # The Show 5s' kernels are Clang 21 builds, which Ubuntu 26.04 has.
-        include:
-          - board: athena
-            os: ubuntu-24.04
-            compiler: gcc-aarch64-linux-gnu
-          - board: cronos618
-            os: ubuntu-26.04
-            compiler: gcc-aarch64-linux-gnu clang-21 lld-21 llvm-21
-          - board: checkers618
-            os: ubuntu-26.04
-            compiler: gcc-aarch64-linux-gnu clang-21 lld-21 llvm-21
     env:
-      BOARD: ${{ matrix.board }}
-      COMPILER: ${{ matrix.compiler }}
+      BOARD: athena
+      COMPILER: gcc-aarch64-linux-gnu
       GOTOOLCHAIN: local
-    steps:
+    steps: &show-kernel-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -163,7 +151,7 @@ jobs:
         if: ${{ inputs.no_cache != true }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/kernel-${{ matrix.board }}
+          path: build/kernel-${{ env.BOARD }}
           key: ${{ steps.key.outputs.key }}
       - name: Build the kernel and its source archives
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
@@ -174,11 +162,30 @@ jobs:
           bash tools/ci-build-show.sh kernel "$BOARD"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: show-kernel-${{ matrix.board }}
-          path: build/kernel-${{ matrix.board }}
+          name: show-kernel-${{ env.BOARD }}
+          path: build/kernel-${{ env.BOARD }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+  # The Show 5s' kernels are Clang 21 builds, which Ubuntu 26.04 has.
+  show-kernel-cronos618:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    env:
+      BOARD: cronos618
+      COMPILER: gcc-aarch64-linux-gnu clang-21 lld-21 llvm-21
+      GOTOOLCHAIN: local
+    steps: *show-kernel-steps
+
+  show-kernel-checkers618:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    env:
+      BOARD: checkers618
+      COMPILER: gcc-aarch64-linux-gnu clang-21 lld-21 llvm-21
+      GOTOOLCHAIN: local
+    steps: *show-kernel-steps
 
   # The Echo Shows' GPU helper with its Mesa and their JPEG decoder (tools/ci-build-show.sh helpers), cached by
   # what they are built from; they are checked also when they came from the cache.
@@ -210,10 +217,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  show:
-    needs: [settings, show-kernel, show-helpers]
+  # The programs and the daemon every Echo Show takes, built once (tools/ci-build-show.sh programs).
+  show-programs:
+    needs: settings
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 120
     env:
       VERSION: ${{ needs.settings.outputs.version }}
       TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
@@ -226,27 +234,112 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: show-kernel-athena
-          path: build/kernel-athena
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: show-kernel-cronos618
-          path: build/kernel-cronos618
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: show-kernel-checkers618
-          path: build/kernel-checkers618
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: show-helpers
-          path: build/show-helpers
-      - name: Build the Echo Shows' daemon, root filesystems, Rescue Mode and sources
+      - name: Build the programs and the daemon
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q qemu-user-static binfmt-support uidmap autoconf automake libtool pkgconf xxd libplist-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bash tools/ci-build-show.sh programs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: show-programs
+          path: build/show-programs.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # One board's root filesystem, Rescue Mode and, for the Show 8, system and boot image.
+  show-athena:
+    needs: [settings, show-kernel-athena, show-programs, show-helpers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.settings.outputs.version }}
+      TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+      BOARD: athena
+      GOTOOLCHAIN: local
+    steps: &show-board-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-kernel-${{ env.BOARD }}
+          path: build/kernel-${{ env.BOARD }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-programs
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-helpers
+          path: build/show-helpers
+      - name: Build the board's files
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-user-static binfmt-support uidmap autoconf automake libtool pkgconf xxd libplist-utils
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bash tools/ci-build-show.sh board "$BOARD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: show-board-${{ env.BOARD }}
+          path: build/show-board-${{ env.BOARD }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  show-cronos618:
+    needs: [settings, show-kernel-cronos618, show-programs, show-helpers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.settings.outputs.version }}
+      TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+      BOARD: cronos618
+      GOTOOLCHAIN: local
+    steps: *show-board-steps
+
+  show-checkers618:
+    needs: [settings, show-kernel-checkers618, show-programs, show-helpers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.settings.outputs.version }}
+      TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+      BOARD: checkers618
+      GOTOOLCHAIN: local
+    steps: *show-board-steps
+
+  # The Echo Shows' files together, with what they have in common: NOTICE, firmware and the source archive.
+  show:
+    needs: [settings, show-athena, show-cronos618, show-checkers618]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.settings.outputs.version }}
+      TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-board-athena
+          path: build/show-board-athena
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-board-cronos618
+          path: build/show-board-cronos618
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-board-checkers618
+          path: build/show-board-checkers618
+      - name: Put the boards' files together
+        run: |
           export CI_OUT="$RUNNER_TEMP/dist-show"
           bash tools/ci-build-show.sh package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

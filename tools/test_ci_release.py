@@ -253,8 +253,10 @@ class LikeReleaseScript(unittest.TestCase):
         self.assertIn('-tags reverbox -trimpath -buildvcs=false', build)
         self.assertRegex(build, r'T5R_SIGVERIFY=\$work/t5-sigverify bash "\$SHOW/tools/linux/mt8163/kernel/build.sh"')
         self.assertRegex(build, r'T5R_SIGVERIFY=\$work/t5-sigverify APK=.* bash "\$SHOW/tools/linux/athena/mkstore.sh"')
-        self.assertIn('for c in cronos checkers; do', build)
-        self.assertIn('--board "$c" --system --require-loader', build)
+        # Every board but the Show 8, by name of the board, so that a new Show 5 is not left out.
+        self.assertRegex(build, r'if \[ "\$b" != athena \]; then\n\t\tlocal c\n\t\tc=\$\(codename "\$b"\)\n'
+                         r'\t\tpython3 "\$SHOW/tools/linux/mt8163/kernel/check-boot\.py" --board "\$c" '
+                         r'--system --require-loader')
         self.assertIn('inst.check_rescue_loader(', build)
 
     def test_the_shows_build_pins_what_the_other_does(self):
@@ -288,7 +290,12 @@ class LikeReleaseScript(unittest.TestCase):
             self.assertNotIn(name, taken)
         self.assertIn('\thelpers_ready ||\n\t\tdie "no helpers', build)
         workflow = ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'build.yml'))
-        self.assertIn('needs: [settings, show-kernel, show-helpers]', workflow)
+        for board in ci.SHOWS:
+            self.assertIn('needs: [settings, show-kernel-%s, show-programs, show-helpers]' % board, workflow)
+        # Nothing goes on without every board's files.
+        self.assertIn('needs: [settings, %s]' % ', '.join('show-' + b for b in ('athena', 'cronos618', 'checkers618')),
+                      workflow)
+        self.assertIn('needs: [settings, package, show]', workflow)
 
     def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
         self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
@@ -809,6 +816,27 @@ class ShowBuildScript(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("checkers618, not 'crown618'", r.stderr)
 
+    def test_the_shows_files_are_not_put_together_without_every_board(self):
+        with tempfile.TemporaryDirectory() as root:
+            script = put(os.path.join(root, 'tools', 'ci-build-show.sh'),
+                         ci.read_text(os.path.join(HERE, 'ci-build-show.sh')).replace('\r\n', '\n'))
+            for name in ('go.mod', 'cmd/echod/main.go'):
+                put(os.path.join(root, 'show', 'echod', name), '')
+            base = ci.settings(os.path.join(HERE, 'release.env'))['TECHO5_BASE']
+            env = dict(os.environ, VERSION=VERSION, TECHO5_BASE=base, SOURCE_DATE_EPOCH='1',
+                       CI_WORK=os.path.join(root, 'work'), CI_OUT=os.path.join(root, 'out'))
+            for missing in ci.SHOWS:
+                shutil.rmtree(os.path.join(root, 'build'), ignore_errors=True)
+                for board in ci.SHOWS:
+                    if board != missing:
+                        put(os.path.join(root, 'build', 'show-board-' + board, 'NOTICE'), 'n')
+                        put(os.path.join(root, 'build', 'show-board-' + board, 'release',
+                                         ci.show_rootfs(board, VERSION)), 'r')
+                r = subprocess.run(['bash', script, 'package'], capture_output=True, text=True, env=env)
+                self.assertNotEqual(r.returncode, 0, missing)
+                self.assertIn('nothing of the %s in' % missing, r.stderr)
+                self.assertFalse(os.path.exists(os.path.join(root, 'out')), missing)
+
 
 class SameEverywhere(Temp):
     """What a build must not take from the machine: git's length of a short commit and a Rust compiler."""
@@ -855,9 +883,12 @@ class Workflows(unittest.TestCase):
             self.assertIn('BOARD=$c LLVM=1 ', f.read())
         build = self.read('build.yml')
         for board in ('cronos618', 'checkers618'):
-            self.assertRegex(build, r'- board: %s\s+os: ubuntu-26\.04\s+compiler: [^\n]*clang-21 lld-21 llvm-21\b'
-                             % board)
-            self.assertIn('path: build/kernel-' + board, build)
+            job = build.split('\n  show-kernel-%s:\n' % board)[1].split('\n\n')[0]
+            self.assertIn('runs-on: ubuntu-26.04\n', job)
+            self.assertIn('BOARD: %s\n' % board, job)
+            self.assertRegex(job, r'COMPILER: [^\n]*clang-21 lld-21 llvm-21\b')
+            self.assertIn('steps: *show-kernel-steps', job)
+        self.assertIn('path: build/kernel-${{ env.BOARD }}', build)
 
     def read(self, name):
         return ci.read_text(os.path.join(ROOT, '.github', 'workflows', name))
