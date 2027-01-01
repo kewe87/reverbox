@@ -25,8 +25,8 @@ IS_WINDOWS = os.name == 'nt'
 IS_MACOS = sys.platform == 'darwin'
 
 # Alpine's base image, pinned: boot images' initramfs is built on it.
-ALPINE_URL = 'https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/armv7/alpine-minirootfs-3.24.2-armv7.tar.gz'
-ALPINE_SHA256 = '5552f1ef2398cee46ef2cf733f8f1258f39a77ad065dfd47282fc0df9fe1976c'
+ALPINE_URL = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/armv7/alpine-minirootfs-3.25.1-armv7.tar.gz'
+ALPINE_SHA256 = '8613f913a130001b88e2477f6c032da5c170eb7854aff9a5f3e25c6225235469'
 
 # The public halves of the keys releases are signed with, one per project, the same ones the daemon's updater
 # trusts (echod/internal/update/trust.go, releaseKey). An installer writes a root filesystem to a unit, so a
@@ -94,7 +94,7 @@ def check_folder(folder=None, windows=None):
                'changed nothing. ' % windows)
         if not name.lower().startswith('techo5'):
             # Unpacked loose among Windows' own files: never a command that moves one of its folders.
-            fail(why + "Make a new folder %s\\techo5, copy only TECHO5's own files and the backups folder there, and run "
+            fail(why + "Make a new folder %s\\techo5, copy only Reverbox's own files and the backups folder there, and run "
                        'this again from there. Leave everything else in %s where it is' % (drive, folder))
         to = drive + '\\' + name
         fail(why + 'Move the whole folder, with any backups in it, and run this again from there. In a Command Prompt '
@@ -656,8 +656,8 @@ def console_hint(ids_list):
     ports = [p for ids in ids_list for p, _ in list_consoles(ids)]
     if not ports:
         return ''
-    return ('\n   A TECHO5 console is on USB (%s): a unit already running TECHO5, or one left in the rescue\n'
-            '   environment by an install that stopped partway. adb cannot see a unit in that state. On that\n'
+    return ('\n   A Reverbox or TECHO5 console is on USB (%s): a unit already running Reverbox or TECHO5, or one\n'
+            '   left in the rescue environment by an install that stopped partway. adb cannot see a unit in that state. On that\n'
             '   console, `STORE=/store slotctl status` says how far it got; the install guide (docs/install.md)\n'
             '   has the rest of the steps by hand.' % ', '.join(ports))
 

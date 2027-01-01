@@ -65,8 +65,8 @@ SPS_VERSION=5.9
 SPS_SHA256=4f64fa88742f980be8fb376938f8a5d5eab535bfb042da3184074d5ec7d0909e
 NQPTP_VERSION=1.2.9
 NQPTP_SHA256=6aa1d73b8ee760bf19378c319db0d0537a867ff961764b150e19f87d96a02210
-FF_VERSION=8.1.4
-FF_SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+FF_VERSION=9.1
+FF_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 # What shairport-sync is linked against, from Alpine.
 DEV_PACKAGES="musl-dev libplist-dev libsodium-dev libgcrypt-dev util-linux-dev libconfig-dev popt-dev openssl-dev avahi-dev soxr-dev"
 ALPINE=armv7

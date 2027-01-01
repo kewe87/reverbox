@@ -25,12 +25,12 @@ once before anything is erased. Every question has a switch, for running it from
 
 Windows, Linux and macOS alike; needs Python 3, adb, fastboot and OpenSSH (ssh, ssh-keygen). Nothing is built.
 
-  1. checks    adb sees a Show 5 2nd gen, on the LineageOS kernel TECHO5's is built from
+  1. checks    adb sees a Show 5 2nd gen, on the LineageOS kernel TECHO5 4.9 is built from
   2. backup    with Rooted debugging on, LineageOS's boot image into backups/<serial>/ (the way back)
   3. releases  Reverbox's root filesystem and the boot image it carries, checked against Reverbox's signed
-               manifest; TECHO5's two files, held against their pinned size and SHA-256
-  4. push      TECHO5's root filesystem onto the unit's storage, checked by md5
-  5. flash     TECHO5's boot image, from the bootloader's fastboot
+               manifest; TECHO5 4.9's two files, held against their pinned size and SHA-256
+  4. push      TECHO5 4.9's root filesystem onto the unit's storage, checked by md5
+  5. flash     TECHO5 4.9's boot image, from the bootloader's fastboot
   6. store     over the USB serial console: this unit's own vendor tree (Wi-Fi and Bluetooth drivers,
                firmware) is kept, LineageOS's system partition becomes the slot store (THIS ERASES
                LINEAGEOS), the root filesystem goes into slot a, and the name, the Home Assistant key, an
@@ -39,7 +39,7 @@ Windows, Linux and macOS alike; needs Python 3, adb, fastboot and OpenSSH (ssh, 
 
 From TWRP the steps before the flash differ: the unit's small partitions are saved into
 backups/<serial>/partitions/ first, and after the one question userdata is formatted, LineageOS's zip is
-installed and its Wi-Fi driver checked against the kernel TECHO5's is built from. The Reverbox logo replaces
+installed and its Wi-Fi driver checked against the kernel TECHO5 4.9 is built from. The Reverbox logo replaces
 Amazon's at boot (--logo techo5 puts TECHO5's, --amazon-logo keeps Amazon's); see put_logo.
 
 The Home Assistant key is kept in backups/<serial>/home-assistant.key (api.psk on a unit installed
@@ -581,8 +581,8 @@ def install_lineage(adb, zip_path):
 def lineage_hint(board):
     """Which LineageOS build TECHO5 needs on this board, and where to get it."""
     tag = LINEAGE_RELEASE[board]
-    return ('TECHO5 needs LineageOS %s (%s), whose kernel its own is built from; a newer LineageOS is not '
-            'supported yet. Get it from https://github.com/amazon-oss/releases/releases/tag/%s and run '
+    return ('The intermediate step, TECHO5 4.9, needs LineageOS %s (%s), whose kernel its own is built '
+            'from; a newer LineageOS is not supported yet. Get it from https://github.com/amazon-oss/releases/releases/tag/%s and run '
             'this again from TWRP with --lineage-zip %s, or install it in TWRP and start it once'
             % (tag.rsplit('-', 1)[1], LINEAGE_ZIP % board, tag, LINEAGE_ZIP % board))
 
@@ -636,7 +636,7 @@ def resolve_lineage_zip(zip_arg, search_dirs=None):
         zdate = lineage_zip_date(c) or 'another'
         m = re.search(r'-UNOFFICIAL-([A-Za-z0-9_]+)\.zip$', os.path.basename(c))
         b = m.group(1) if m and m.group(1) in BOARDS else 'cronos'
-        lines.append('   Found %s, which is the %s build (too new for TECHO5\'s kernel).' % (c, zdate))
+        lines.append('   Found %s, which is the %s build (too new for TECHO5 4.9\'s kernel).' % (c, zdate))
         lines.append('   ' + lineage_hint(b))
     if not found_good and not found_other:
         m = re.search(r'-UNOFFICIAL-([A-Za-z0-9_]+)\.zip$', os.path.basename(path))
@@ -890,7 +890,7 @@ def unlock_help(serial, refused=False):
     turned the boot image away, rather than this script stopping before the flash."""
     written = ('The bootloader refused the image, so the boot partition should be as it was'
                if refused else 'Nothing has been written to the boot partition')
-    return ('   An unlock other than amonet-cronos v2.0.1 can refuse TECHO5\'s boot image ("image is not a boot\n'
+    return ('   An unlock other than amonet-cronos v2.0.1 can refuse TECHO5 4.9\'s boot image ("image is not a boot\n'
             '   image", after "[amonet] Injecting microloader..."). Flash amonet-cronos-v2.0.1.zip in the unit\'s\n'
             '   TWRP (docs/install.md, "Unlocked before v2.0.0?"), then run this again.\n'
             '   %s. `fastboot -s %s continue`\n'
@@ -1021,7 +1021,7 @@ def first_boot(console, fastboot, nudged, seconds=300, every=5):
         # Only when the console has gone quiet: one still answering slot a without the daemon at
         # the end is a daemon that did not start.
         if seen['slot'] and not seen['rescue'] and 'slot=' not in seen['last']:
-            note('the unit started slot a, and its console is gone since: it is most likely running TECHO5')
+            note('the unit started slot a, and its console is gone since: it is most likely running TECHO5 4.9')
             return True
         raise
     return False
@@ -1057,10 +1057,10 @@ def unit_whereabouts(adb, fastboot, ids):
     no serial port. '' when none of them sees it."""
     state = adb.state()
     if state == 'recovery':
-        return ("adb sees the unit in TWRP (recovery): it did not start TECHO5's boot image. The install can be\n"
+        return ("adb sees the unit in TWRP (recovery): it did not start TECHO5 4.9's boot image. The install can be\n"
                 '   run again from TWRP, with --lineage-zip.')
     if state == 'device':
-        return ("adb sees the unit running Android (LineageOS): it did not start TECHO5's boot image. Running\n"
+        return ("adb sees the unit running Android (LineageOS): it did not start TECHO5 4.9's boot image. Running\n"
                 '   this installer again from there flashes it again.')
     if fastboot.present():
         return ('the unit is in fastboot (the bootloader), not starting. `fastboot -s %s continue` starts it;\n'
@@ -1269,14 +1269,14 @@ def main():
                 save_expdb(adb, parts)
             saved = adb.sh('grep -c SSID /data/misc/apexdata/com.android.wifi/WifiConfigStore.xml 2>/dev/null')
             if saved in ('', '0') and not wifi and not gift:
-                fail('LineageOS has no saved Wi-Fi network: join one first (TECHO5 uses it), or give one with --wifi')
+                fail('LineageOS has no saved Wi-Fi network: join one first (TECHO5 4.9 uses it), or give one with --wifi')
             note('a saved Wi-Fi network' if saved not in ('', '0') else 'no saved Wi-Fi network; --wifi is used')
         else:
             if os.path.exists(los_boot):
                 note('LineageOS boot image already kept: %s' % los_boot)
             else:
                 note('adb is not root (Rooted debugging off): no boot image backup; the LineageOS zip has one')
-            note('make sure LineageOS is on your Wi-Fi: TECHO5 joins the network it saved')
+            note('make sure LineageOS is on your Wi-Fi: TECHO5 4.9 joins the network it saved')
 
     # ------------------------------------------------------------------------------------ 3. release
     # Both steps' files are downloaded and checked here, before anything is written: nobody is left on the
@@ -1301,7 +1301,7 @@ def main():
         confirm(a.force, [
             "About to install Reverbox %s on %s (%s) %s, from TWRP." % (version, a.serial, BOARDS[dev], as_name),
             "This formats userdata (Fire OS's data), installs LineageOS for its drivers without starting it,",
-            "flashes TECHO5's boot image, then erases the system partition (mmcblk0p12) to make the slot store.",
+            "flashes TECHO5 4.9's boot image, then erases the system partition (mmcblk0p12) to make the slot store.",
             STAGE_NOTICE,
             "It then goes on to Reverbox (Linux 6.18): that keeps the 4.9 boot image here and on the Show,",
             "and writes the boot partition once more.",
@@ -1366,7 +1366,7 @@ def main():
             warn_boot_logo()
         confirm(a.force, [
             "About to install Reverbox %s on %s (%s) %s." % (version, a.serial, BOARDS[dev], as_name),
-            "This flashes TECHO5's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
+            "This flashes TECHO5 4.9's boot image, then erases LineageOS's system partition (mmcblk0p12) to",
             'make the slot store. The way back is in docs/install.md.',
             STAGE_NOTICE,
             "It then goes on to Reverbox (Linux 6.18): that keeps the 4.9 boot image here and on the Show,",
@@ -1387,7 +1387,7 @@ def main():
         unlocked = fastboot_getvar(fastboot, 'unlock_status')
         why = unlock_problem(dev, kaeru, unlocked)
         if why and not a.any_unlock:
-            fail("this unit's unlock is not the one TECHO5 is tested on: %s.\n%s\n"
+            fail("this unit's unlock is not the one TECHO5 4.9 is tested on: %s.\n%s\n"
                  '   To flash anyway, run this again with --any-unlock.' % (why, unlock_help(a.serial)))
         if why:
             note('--any-unlock: flashing although %s' % why)
@@ -1492,7 +1492,7 @@ def main():
             stage['host'] = line.strip()
             save_stage(backup, stage)
     if probably_up:
-        note('the console is gone, as it does once TECHO5 is up; if the screen says RESCUE instead, see "If the')
+        note('the console is gone, as it does once TECHO5 4.9 is up; if the screen says RESCUE instead, see "If the')
         note('install stops at the slot store": ' + BY_HAND)
     if twrp and not wifi:
         note('the Show has no Wi-Fi yet: on it, swipe down for Settings, then Connections, then Wi-Fi')

@@ -24,14 +24,14 @@
 # are static; only musl, libssl.so.3, libcrypto.so.3 and libz.so.1 (all in the rootfs) are shared.
 #
 # The source is ffmpeg's release tarball, checked against the SHA-256 below (taken from the tarball
-# ffmpeg.org served for 8.1.4; ffmpeg publishes a GPG signature rather than a checksum, checked when the
+# ffmpeg.org served for 9.1; ffmpeg publishes a GPG signature rather than a checksum, checked when the
 # sum was taken).
 set -euo pipefail
 ROOT=${TECHO5_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}
 export TECHO5_ROOT=$ROOT
 INPUTS=${TECHO5_INPUTS:-$ROOT/inputs}
-FFVER=8.1.4
-SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+FFVER=9.1
+SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 SDK=${CAST_SDK:-$HOME/alpine-armv7-cast}
 APK=$HOME/apk/apk.static
 OUT=$ROOT/bin/techo5-ffmpeg-arm

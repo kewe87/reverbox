@@ -68,6 +68,27 @@ func volumeOf(level int) uint16 {
 	return uint16(level)<<8 | uint16(level)
 }
 
+// volumeFrom is the Volume for bluez-alsa's D-Bus property: one byte per channel, left first. A mono
+// stream's byte counts for both.
+func volumeFrom(b []byte) uint16 {
+	switch len(b) {
+	case 0:
+		return 0
+	case 1:
+		return uint16(b[0])<<8 | uint16(b[0])
+	}
+	return uint16(b[0])<<8 | uint16(b[1])
+}
+
+// volumeBytes is the D-Bus property for level on every one of the stream's channels.
+func volumeBytes(level, channels int) []byte {
+	b := make([]byte, max(1, channels))
+	for i := range b {
+		b[i] = byte(volumeOf(level))
+	}
+	return b
+}
+
 // Playable reports whether this is an A2DP stream the daemon can write into.
 func (p PCM) Playable() bool {
 	return strings.HasPrefix(p.Transport, "A2DP") && p.Mode == "sink" && p.Channels > 0 && p.Rate > 0
@@ -162,7 +183,9 @@ func (p *PCM) update(props map[string]dbus.Variant) {
 		case "Running":
 			p.Running, _ = v.Value().(bool)
 		case "Volume":
-			p.Volume, _ = v.Value().(uint16)
+			if b, ok := v.Value().([]byte); ok {
+				p.Volume = volumeFrom(b)
+			}
 		case "SoftVolume":
 			p.SoftVolume, _ = v.Value().(bool)
 		}
@@ -259,7 +282,7 @@ func (c *Client) SetSoftVolume(p PCM, on bool) error {
 // SetLevel sets the stream's level on both channels, 0..VolumeMax. For a phone playing to the device,
 // bluez-alsa passes it on to the phone over AVRCP, and the phone's volume slider moves to it.
 func (c *Client) SetLevel(p PCM, level int) error {
-	return c.set(p, "Volume", volumeOf(level))
+	return c.set(p, "Volume", volumeBytes(level, p.Channels))
 }
 
 func (c *Client) set(p PCM, name string, value any) error {

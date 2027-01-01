@@ -1491,7 +1491,7 @@ t5_bt_stack() {
 	# Shows went out as miscellaneous devices. The Spot's Broadcom took a phone the same way, without
 	# the Shows' -p192-keys (a Pixel played to it on a unit 2026-10-14). bluetoothd's main.conf says
 	# loudspeaker too (mkrootfs.sh), so each new hci0 comes up as one before anything here runs.
-	command -v bluealsa >/dev/null && bluealsa -p a2dp-source -p a2dp-sink >> "$logdir/bluealsa.log" 2>&1 &
+	command -v bluealsad >/dev/null && bluealsad -p a2dp-source -p a2dp-sink >> "$logdir/bluealsa.log" 2>&1 &
 	# Tried until it takes: written once, it could meet the kernel still adding bluez-alsa's services
 	# (Busy), and a phone that paired then remembers the device as having no type (#105). In the
 	# background, since five tries that time out are half a minute the boot would otherwise wait.
@@ -1501,7 +1501,7 @@ t5_bt_stack() {
 		[ $n -lt 5 ] || { log "bt: the loudspeaker class did not take"; break; }
 		sleep 1; n=$((n+1))
 	done
-	log "bt: hci0 up; bluetoothd and bluealsa started; class $(t5_btmgmt 3 info 2>/dev/null | sed -n 's/.*class \(0x[0-9a-f]*\).*/\1/p' | head -1)") &
+	log "bt: hci0 up; bluetoothd and bluealsad started; class $(t5_btmgmt 3 info 2>/dev/null | sed -n 's/.*class \(0x[0-9a-f]*\).*/\1/p' | head -1)") &
 	return 0
 }
 

@@ -202,7 +202,7 @@ def evaluate(cfg_bytes, baseline=None):
         errors.append("stale symbol in baseline expected_results: %s" % sym)
 
     lines = [
-        "# TECHO5 Kernel Hardening & eMMC Protection Report",
+        "# Reverbox Kernel Hardening & eMMC Protection Report",
         "board: %s" % baseline.get("board", "rook"),
         "soc: %s" % baseline.get("soc", "mt8163"),
         "arch: %s" % baseline.get("arch", "arm64"),
@@ -247,7 +247,7 @@ def evaluate(cfg_bytes, baseline=None):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="Check kernel .config against TECHO5 hardening baseline.")
+    ap = argparse.ArgumentParser(description="Check kernel .config against Reverbox hardening baseline.")
     ap.add_argument(
         "--baseline",
         default=DEFAULT_BASELINE,
