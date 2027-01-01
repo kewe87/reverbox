@@ -3,8 +3,8 @@
 
     python3 tools/import-show.py --source <repository> --commit <commit>
 
-What it takes is named below: what building, installing and documenting the Echo Show 5 2nd gen (cronos, Linux
-6.18) and the Echo Show 8 2nd gen (athena) need. Every file is taken from the commit itself, never from a working
+What it takes is named below: what building, installing and documenting the Echo Show 5 1st gen (checkers) and 2nd
+gen (cronos), both on Linux 6.18, and the Echo Show 8 2nd gen (athena) need. Every file is taken from the commit itself, never from a working
 tree, byte for byte and with its mode; files of an earlier run that the commit no longer has are removed. The
 result is staged, not committed. Running it twice with the same commit changes nothing. Nothing in show/ is
 edited by hand: a change belongs in the source, and then this script runs again.
@@ -48,6 +48,7 @@ tools/gpu/
 tools/install-athena.py
 tools/install-cronos618.py
 tools/install-show.py
+tools/install-show5.py
 tools/jpeg/
 tools/repack_show.py
 tools/rescue_rootfs.py
@@ -71,6 +72,7 @@ tools/linux/build-ffmpeg-arm64.sh
 tools/linux/build-mesa.sh
 tools/linux/build-shairport-sync.sh
 tools/linux/build-wpa-supplicant-show.sh
+tools/linux/checkers618/
 tools/linux/cronos618/
 tools/linux/deploy-rootfs.sh
 tools/linux/licenses/
@@ -94,6 +96,7 @@ tools/linux/wsl-build.sh
 tools/test_install_athena.py
 tools/test_install_cronos618.py
 tools/test_install_show.py
+tools/test_install_show5.py
 tools/test_rescue_now.py
 tools/test_rescue_show.py
 tools/test_reverbox_rootfs.py

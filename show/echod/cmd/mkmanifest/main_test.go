@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,6 +463,35 @@ func TestTheCronos618RootfsIsKeyedApart(t *testing.T) {
 	m = read(map[string]string{"arm": filepath.Join(dir, "techo5-rootfs-0.0.8.tar.gz"), "arm-cronos618": ""})
 	if _, ok := m.Rootfs["arm-cronos618"]; ok {
 		t.Error("a release without a cronos618 rootfs published the key")
+	}
+}
+
+// The Show 5 1st gen on 6.18 ("arm-checkers618") has its own flag too: the installer for it looks for that
+// key and no other.
+func TestTheCheckers618RootfsHasItsFlag(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"echod-arm": "show", "rootfs-checkers618.tar.gz": "k"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args, flags := os.Args, flag.CommandLine
+	defer func() { os.Args, flag.CommandLine = args, flags }()
+	out := filepath.Join(dir, "manifest.json")
+	os.Args = []string{"mkmanifest", "-version", "0.0.8", "-from", "https://example/download/0.0.8",
+		"-arm", filepath.Join(dir, "echod-arm"), "-rootfs-arm-checkers618", filepath.Join(dir, "rootfs-checkers618.tar.gz"), "-out", out}
+	flag.CommandLine = flag.NewFlagSet("mkmanifest", flag.ContinueOnError)
+	main()
+	encoded, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m update.Manifest
+	if err := json.Unmarshal(encoded, &m); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Rootfs["arm-checkers618"].URL; got != "https://example/download/0.0.8/rootfs-checkers618.tar.gz" {
+		t.Errorf("checkers618 rootfs at %q", got)
 	}
 }
 

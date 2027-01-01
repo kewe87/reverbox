@@ -46,12 +46,12 @@ type options struct {
 func run(args []string) error {
 	var o options
 	if len(args) == 0 || args[0] != "serve" {
-		return errors.New("usage: techo5-rescue serve --board athena|cronos [options]")
+		return errors.New("usage: techo5-rescue serve --board athena|cronos|checkers [options]")
 	}
 	f := flag.NewFlagSet("serve", flag.ContinueOnError)
 	f.StringVar(&o.root, "root", "/", "where the device's files are")
 	f.StringVar(&o.listen, "listen", ":80", "where the page listens")
-	f.StringVar(&o.board, "board", "", "athena or cronos")
+	f.StringVar(&o.board, "board", "", "athena, cronos or checkers")
 	f.StringVar(&o.reason, "reason", "", "why the device is here: why_asked, why_no_wifi or why_no_system")
 	f.StringVar(&o.ready, "ready", "", "a file written once the program is up, for the loader that waits")
 	f.StringVar(&o.lang, "lang", "", "the screen's language at first: en or de (default: the device's own)")
@@ -75,7 +75,8 @@ func serve(ctx context.Context, o options) error {
 	if !real {
 		host = rescue.Nowhere{}
 	}
-	if b.RootfsKey == "arm-cronos618" { // its slots only start under the kernel they were made for
+	// The Show 5s' slots only start under the kernel they were made for.
+	if b.RootfsKey == "arm-cronos618" || b.RootfsKey == "arm-checkers618" {
 		b.KernelRelease, b.KernelBuild = release, build
 	}
 	if real {

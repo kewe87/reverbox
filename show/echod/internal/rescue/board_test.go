@@ -26,7 +26,7 @@ func show(t *testing.T, board string) *Guard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board == "cronos" {
+	if board == "cronos" || board == "checkers" {
 		b.KernelRelease, b.KernelBuild = testRelease, testBuild
 	}
 	p := ShowPaths(t.TempDir(), board, b)
@@ -149,7 +149,7 @@ func TestScreenWriteLock(t *testing.T) {
 }
 
 func TestShowBoards(t *testing.T) {
-	for _, board := range []string{"cronos", "athena"} {
+	for _, board := range []string{"cronos", "checkers", "athena"} {
 		if _, err := ShowBoard(board, true); err != nil {
 			t.Error(err)
 		}
@@ -157,7 +157,7 @@ func TestShowBoards(t *testing.T) {
 	for _, c := range []struct {
 		board    string
 		mainline bool
-	}{{"cronos", false}, {"radar", true}, {"", true}} {
+	}{{"cronos", false}, {"checkers", false}, {"crown", true}, {"radar", true}, {"", true}} {
 		if _, err := ShowBoard(c.board, c.mainline); err == nil {
 			t.Errorf("%q, mainline %v: taken", c.board, c.mainline)
 		}
@@ -166,7 +166,7 @@ func TestShowBoards(t *testing.T) {
 
 // The line fits asks for has to be in the root filesystem each Show is built with.
 func TestShowRootfsKeyInDeviceConf(t *testing.T) {
-	for board, overlay := range map[string]string{"athena": "athena", "cronos": "cronos618"} {
+	for board, overlay := range map[string]string{"athena": "athena", "cronos": "cronos618", "checkers": "checkers618"} {
 		s, err := ShowBoard(board, true)
 		if err != nil {
 			t.Fatal(err)
@@ -187,6 +187,7 @@ func TestShowInstall(t *testing.T) {
 	}{
 		{"athena", "arm-athena", "", "", "b", "active"},
 		{"cronos", "arm-cronos618", testRelease, testBuild, "618b", "active618"},
+		{"checkers", "arm-checkers618", testRelease, testBuild, "618b", "active618"},
 	} {
 		t.Run(c.board, func(t *testing.T) {
 			s := testSigner(t)
@@ -269,6 +270,23 @@ func TestShowRefusesFirmware(t *testing.T) {
 	os.Remove(file)
 	os.Remove(filepath.Dir(file))
 	unchanged(t, "after all of them", before, snapshot(t, g.p))
+}
+
+// Neither generation of the Show 5 takes the other's system, though store and kernel release look alike.
+func TestShow5GenerationsStayApart(t *testing.T) {
+	for board, other := range map[string]string{"cronos": "arm-checkers618", "checkers": "arm-cronos618"} {
+		s := testSigner(t)
+		g := show(t, board)
+		tree := showSystem(t, other, testRelease, testBuild)
+		before := snapshot(t, g.p)
+		// Published under this board's key, so that only what is in the system gives it away.
+		key := g.p.Screen.RootfsKey
+		m, sig := s.show(t, key, tree)
+		if _, err := g.Take(m, sig, bytes.NewReader(tree)); !errors.Is(err, errBoard) {
+			t.Errorf("%s took a system of %s: %v", board, other, err)
+		}
+		unchanged(t, board, before, snapshot(t, g.p))
+	}
 }
 
 func testSigner2(t *testing.T) signer {

@@ -22,7 +22,7 @@ import rescue_rootfs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LINUX = os.path.join(HERE, 'linux')
-SCRIPTS = [os.path.join(LINUX, board, 'overlay', 'usr', 'local', 'sbin', 'techo5-rescue-now') for board in ('athena', 'cronos618')]
+SCRIPTS = [os.path.join(LINUX, board, 'overlay', 'usr', 'local', 'sbin', 'techo5-rescue-now') for board in ('athena', 'cronos618', 'checkers618')]
 SLOTCTL = os.path.join(LINUX, 'slotctl')
 
 
@@ -40,7 +40,8 @@ def write(path, data, mode=0o644):
 
 class Same(unittest.TestCase):
     def test_every_show_has_the_same(self):
-        self.assertEqual(text(SCRIPTS[0]), text(SCRIPTS[1]))
+        for script in SCRIPTS[1:]:
+            self.assertEqual(text(SCRIPTS[0]), text(script), script)
 
 
 class Package(unittest.TestCase):
@@ -60,7 +61,7 @@ class Package(unittest.TestCase):
                 t.addfile(m, io.BytesIO(data))
 
     def test_an_older_rootfs_is_reported_and_completed(self):
-        for board in ('athena', 'cronos618'):
+        for board in ('athena', 'cronos618', 'checkers618'):
             with self.subTest(board):
                 self.rootfs(board, {'./usr/local/sbin/slotctl': (b'#!/bin/sh\nold\n', 0o755)})
                 self.assertEqual(rescue_rootfs.check(self.src), [
@@ -83,7 +84,7 @@ class Package(unittest.TestCase):
         self.assertEqual(rescue_rootfs.check(self.src), ['not executable: /usr/local/sbin/techo5-rescue-now'])
 
     def test_another_device_is_refused(self):
-        self.rootfs('checkers618', {})
+        self.rootfs('crown618', {})
         with self.assertRaises(rescue_rootfs.Refused):
             rescue_rootfs.add(self.src, self.out)
         self.assertFalse(os.path.exists(self.out))

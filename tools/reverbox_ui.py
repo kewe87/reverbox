@@ -1,5 +1,5 @@
-"""What the Reverbox program says and asks (tools/reverbox.py): German on a German system, English otherwise,
-and a log that holds the technical output, without passwords, keys or serial numbers.
+"""What the Reverbox program says and asks (tools/reverbox.py): in the language picked at its start, German or
+English, and a log that holds the technical output, without passwords, keys or serial numbers.
 
 On the screen there are no words only a developer knows; the tools' own output goes to the log alone.
 """
@@ -56,6 +56,7 @@ _PATTERNS = (
     (re.compile(r'(?i)\b(password|passphrase|passwort|kennwort)([ \t]*[:=][ \t]*)\S+'), r'\1\2<hidden>'),
     (re.compile(r'\bG[0-9A-Z]{15}\b'), '<serial>'),
     (re.compile(r'(androidboot\.serialno=)\S+'), r'\1<serial>'),
+    (re.compile(r'\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b'), '<mac>'),
 )
 
 
@@ -159,6 +160,26 @@ class UI:
             return getpass.getpass('  ' + prompt)
         except (EOFError, OSError):
             return None
+
+    def ask_language(self):
+        """The first thing on the screen, in both languages: which one? Enter, and no input at all, keep the
+        system's (self.language as it is)."""
+        default = '1' if self.language == 'de' else '2'
+        self.put('Sprache / Language')
+        self.put('')
+        for key, name in (('1', 'Deutsch'), ('2', 'English')):
+            self.put('%s  %s%s' % (key, name, '   <- Enter' if key == default else ''))
+        self.put('')
+        while True:
+            answer = self.read('Auswahl / Choice [%s]: ' % default)
+            if answer is None:
+                return
+            answer = answer or default
+            self.log.write('typed: ' + answer[:20])
+            if answer in ('1', '2'):
+                self.language = 'de' if answer == '1' else 'en'
+                return
+            self.put('Bitte 1 oder 2. / Please type 1 or 2.')
 
     def menu(self, entries, default='0'):
         """entries: [(key to type, text key, values)]. Returns the key typed; Enter gives the default, and no input

@@ -24,7 +24,7 @@ FILES = (
     'LICENSE', 'NOTICE', 'Reverbox.cmd', 'reverbox.sh',
     'tools/backup.py', 'tools/build-rescue.py', 'tools/image.py', 'tools/install-rescue.py', 'tools/install.py',
     'tools/reverbox.py', 'tools/reverbox_net.py', 'tools/reverbox_rescue.py', 'tools/reverbox_switch.py',
-    'tools/reverbox_ui.py',
+    'tools/reverbox_show.py', 'tools/reverbox_ui.py',
     'tools/reverbox_update.py', 'tools/reverbox_usb.py', 'tools/reverbox_wifi.py', 'tools/reverboxlib.py',
     'tools/set-wifi.py', 'tools/update-boot.py',
     'tools/linux/netfetch.py',
@@ -34,10 +34,12 @@ FILES = (
     # Echo's tool of that name.
     'show/LICENSE', 'show/NOTICE',
     'show/tools/cronos49-pins.txt', 'show/tools/install-athena.py', 'show/tools/install-cronos618.py',
-    'show/tools/install-show.py', 'show/tools/sparrow_ext4.py', 'show/tools/techo5lib.py',
+    'show/tools/install-show.py', 'show/tools/install-show5.py', 'show/tools/sparrow_ext4.py',
+    'show/tools/techo5lib.py',
     'show/tools/linux/athena/uboot/pack-uboot.py',
     'show/tools/linux/mt8163/kernel/check-boot.py', 'show/tools/linux/mt8163/kernel/check-hardening.py',
     'show/tools/linux/mt8163/kernel/extract_fpga.py',
+    'show/tools/linux/mt8163/kernel/hardening-baseline-checkers-llvm.json',
     'show/tools/linux/mt8163/kernel/hardening-baseline-cronos-llvm.json',
     'show/tools/linux/mt8163/kernel/install-fpga-fw.sh', 'show/tools/linux/mt8163/kernel/pack.py',
 )

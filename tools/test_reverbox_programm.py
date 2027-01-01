@@ -3058,6 +3058,74 @@ class Dropouts(unittest.TestCase):
             self.assertNotIn('example.invalid', screen.getvalue())
 
 
+ASKED = ('  Sprache / Language\n\n  1  Deutsch%s\n  2  English%s\n\n  Auswahl / Choice [%s]: ')
+ASKED_ON = {'de': ASKED % ('   <- Enter', '', '1'), 'en': ASKED % ('', '   <- Enter', '2')}
+
+
+def german_in(text):
+    """The pieces of German sentences the program knows that are in this text."""
+    english = '\n'.join(pair[1] for pair in reverbox_ui.TEXTS.values())
+    return [piece for de, en in reverbox_ui.TEXTS.values() if de != en
+            for piece in (p.strip() for p in re.split(r'\n|%\(\w+\)\w|%[sd]', de))
+            if len(piece) >= 8 and piece not in english and piece in text]
+
+
+class Language(Home):
+    """The first question, in both languages."""
+
+    def setUp(self):
+        super().setUp()
+        del os.environ['REVERBOX_LANG']
+
+    def start(self, system, typed, *argv):
+        with mock.patch.object(reverbox_ui, 'system_language', lambda: system):
+            code, text = self.run_program(*argv, typed=typed)
+        self.assertEqual(code, 0, text)
+        return text
+
+    def test_enter_takes_the_language_of_the_system(self):
+        for system, word in (('de', 'Deine Wahl'), ('en', 'Your choice')):
+            text = self.start(system, '\n0\n')
+            self.assertTrue(text.startswith(ASKED_ON[system]), text)
+            self.assertIn(word, text)
+            self.assertEqual(os.environ.pop('REVERBOX_LANG'), system)
+
+    def test_1_is_german_and_2_is_english(self):
+        for system, typed, language in (('en', '1', 'de'), ('de', '2', 'en'), ('de', '1', 'de'), ('en', '2', 'en')):
+            text = self.start(system, typed + '\n0\n')
+            after = text[len(ASKED_ON[system]):]
+            self.assertIn({'de': 'Reverbox: einrichten', 'en': 'Reverbox: set up'}[language], after)
+            self.assertEqual(os.environ.pop('REVERBOX_LANG'), language)
+
+    def test_after_2_on_a_german_system_nothing_is_german(self):
+        self.assertTrue(german_in(self.start('de', '1\n0\n')))  # the check itself finds German
+        del os.environ['REVERBOX_LANG']
+        after = self.start('de', '2\n0\n')[len(ASKED_ON['de']):]
+        self.assertIn('Your choice', after)
+        self.assertEqual(german_in(after), [])
+
+    def test_a_wrong_key_is_asked_again(self):
+        text = self.start('de', 'x\n2\n0\n')
+        self.assertIn('Bitte 1 oder 2. / Please type 1 or 2.', text)
+        self.assertEqual(text.count('Auswahl / Choice [1]:'), 2)
+        self.assertIn('Reverbox: set up', text)
+
+    def test_with_nothing_to_type_it_goes_on_in_the_system_language(self):
+        for system, title in (('de', 'Reverbox: einrichten'), ('en', 'Reverbox: set up')):
+            self.assertIn(title, self.start(system, ''))
+            del os.environ['REVERBOX_LANG']
+
+    def test_not_asked_when_already_said(self):
+        for argv, setting, title in ((('--language', 'en'), '', 'set up'), (('--language', 'de'), 'en', 'einrichten'),
+                                     ((), 'en', 'set up'), (('--yes',), '', 'set up')):
+            if setting:
+                os.environ['REVERBOX_LANG'] = setting
+            text = self.start('en', '0\n', *argv)
+            self.assertNotIn('Sprache / Language', text)
+            self.assertIn('Reverbox: ' + title, text)
+            os.environ.pop('REVERBOX_LANG', None)
+
+
 class Words(unittest.TestCase):
     def test_no_developer_words_on_the_screen(self):
         for key, pair in reverbox_ui.TEXTS.items():

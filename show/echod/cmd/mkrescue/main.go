@@ -23,7 +23,7 @@ import (
 func main() {
 	pkg := flag.String("package", "", "the package's tarball")
 	version := flag.String("version", "", "its version")
-	boards := flag.String("boards", "cronos,athena", "the boards it is for")
+	boards := flag.String("boards", "cronos,checkers,athena", "the boards it is for")
 	key := flag.String("key", "", "the file with the signing key's base64 seed")
 	out := flag.String("out", "", "the folder to write")
 	flag.Parse()

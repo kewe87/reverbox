@@ -20,7 +20,7 @@ LEFT_OUT = {
     'test_install_show': {'MdevConfParity.test_builders_clear_dev_after_apk': 'linux/build-image.sh',
                           'MdevConfParity.test_mdev_conf_and_shared_devices': 'linux/skylight/mkstore.sh'},
     'test_rescue_now': {'Package.test_another_device_is_refused':
-                        'linux/checkers618/overlay/etc/techo5/device.conf'},
+                        'linux/crown618/overlay/etc/techo5/device.conf'},
 }
 
 

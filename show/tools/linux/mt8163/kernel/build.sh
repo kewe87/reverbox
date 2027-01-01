@@ -330,9 +330,9 @@ system_release_ramdisk() {
 	sed 's/\r$//' "$HERE/sysinit/sysinit-lib.sh" > "$B/lib/sysinit-lib.sh" && chmod 0644 "$B/lib/sysinit-lib.sh"
 	printf '%s\n' "$BOARD" > "$B/board"
 	chmod 0644 "$B/board"
-	# The 2nd gen Show 5's rescue loader and the check it trusts, where T5R_SIGVERIFY names t5-sigverify built
+	# The Show 5s' rescue loader and the check it trusts, where T5R_SIGVERIFY names t5-sigverify built
 	# for 32-bit ARM with -tags reverbox. Without it the ramdisk is what it was.
-	if [ "$BOARD" = cronos ] && [ -n "${T5R_SIGVERIFY:-}" ]; then
+	if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ -n "${T5R_SIGVERIFY:-}" ]; then
 		mkdir -p "$B/sbin"
 		install -m 755 "$T5R_SIGVERIFY" "$B/sbin/t5-sigverify"
 		sed 's/\r$//' "$HERE/../../rescue-show/loader.sh" > "$B/lib/rescue-loader.sh"

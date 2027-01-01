@@ -2102,11 +2102,12 @@ class ReleasePaths(Base):
         self.no_unit_writes()
 
     def test_boards_without_a_reverbox_package(self):
-        for board in (inst.CHECKERS, inst.CROWN):
+        for board, said in ((inst.CHECKERS, 'tools/install-show5.py'), (inst.CROWN, 'Reverbox has no package')):
             with self.subTest(board.key), unittest.mock.patch.object(inst, 'SshUnit', side_effect=AssertionError('went on')):
                 with self.assertRaises(Fail) as cm:
                     inst.main(['--host', 'nohost.invalid'], board)
-                self.assertIn('Reverbox has no package', str(cm.exception))
+                self.assertIn(said, str(cm.exception))
+                self.assertIn('Nothing was written', str(cm.exception))
 
 
 lib = sys.modules['techo5lib']

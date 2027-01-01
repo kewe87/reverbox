@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """The one program for Reverbox on an Echo 2nd gen: find the Echo, say what is on it, and do what is asked from a
-menu. Started by double click with Reverbox.cmd (Windows) or with reverbox.sh (macOS, Linux), or directly:
+menu. An Echo Show on the USB cable is handled by reverbox_show.py. Started by double click with Reverbox.cmd
+(Windows) or with reverbox.sh (macOS, Linux), or directly:
 
     python3 tools/reverbox.py
     python3 tools/reverbox.py --update --yes --address <address>
     python3 tools/reverbox.py --setup
 
-With nothing given it asks. The switches take the same ways as the menu: --update (everything that is behind),
+It first asks for the language, German or English (not with --language, --yes or REVERBOX_LANG set).
+
+With nothing given it asks what to do. The switches take the same ways as the menu: --update (everything that is behind),
 --reinstall (the software again), --reinstall-rescue (Rescue Mode again), --linux-61 (back to Linux 6.1), --backup.
 --setup sets up the Echo on the USB cable (a new one, or one with another system); --for-someone-else without asking
 for Wi-Fi or name.
@@ -33,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import reverbox_net as net  # noqa: E402
 import reverbox_rescue as rescue  # noqa: E402
+import reverbox_show as shows  # noqa: E402
 import reverbox_switch as switch  # noqa: E402
 import reverbox_update as update  # noqa: E402
 import reverbox_usb as usb  # noqa: E402
@@ -80,11 +84,12 @@ class Run:
                 os.remove(old)
             except OSError:
                 pass
-        self.ui = UI(self.log)
+        self.ui = UI(self.log, args.language)
         self.pending = update.Pending(os.path.join(self.home, 'pending.json'))
         self.ssh = None
         self.writing = False
         self.cable = None  # usb.Cable, once it has been looked at
+        self.show = False  # an Echo Show is what this run is about
         self.running = set()  # the Wi-Fi addresses of the Echos seen running
 
     def backups_of(self, serial):
@@ -159,6 +164,14 @@ def find(ctx):
         if not net.reachable(args.address) and rescue.rescue_page(args.address):
             return rescue.Found('ap' if args.address == rescue.ap_address() else 'home', args.address)
         return net.Device('', '', args.address, net.API_PORT, '', 'radar')
+    if not (wifi_only(args) or args.linux_61):
+        if shows.show_only(ctx):
+            return shows.Show()
+        show = shows.on_the_cable(ctx)
+        if show:
+            return show
+        if shows.left_unfinished(ctx):
+            return shows.Show()
     while True:
         ui.say('looking')
         running, rescued, plugged = look(ctx)
@@ -185,11 +198,14 @@ def find(ctx):
             return rescue.Found('hand')
         if choice == '4':
             return usb.Plugged(None, 'new')
+        if choice == '5':
+            return shows.Show()
 
 
 def nothing_menu(ctx):
     return [('1', 'm_again', {}), ('2', 'm_address', {}), ('3', 'm_rescue_hand', {}),
-            ('4', 'm_setup_again' if usb.backups_for(ctx) else 'm_setup', {}), ('0', 'm_quit', {})]
+            ('4', 'm_setup_again' if usb.backups_for(ctx) else 'm_setup', {}), ('5', 'm_show', {}),
+            ('0', 'm_quit', {})]
 
 
 def pick(ctx, devices):
@@ -409,6 +425,8 @@ def run(ctx):
     if device is None:
         ui.say('bye')
         return 0
+    if isinstance(device, shows.Show):
+        return shows.run(ctx, device)
     if isinstance(device, usb.Plugged):
         if wifi_only(ctx.args):
             raise Stop('needs_running', 'needs_running_todo')
@@ -505,6 +523,7 @@ def arguments(argv):
     ap.add_argument('--serial', help="go on only when the Echo has this serial number")
     ap.add_argument('--release', default='latest', help='a release tag (vX.Y.Z), or latest')
     ap.add_argument('--yes', action='store_true', help='ask nothing: take what Enter would')
+    ap.add_argument('--language', choices=('de', 'en'), help='the language, instead of asking for it')
     ap.add_argument('--dry-run', action='store_true', help='look and say what would be done; write nothing to the Echo')
     args = ap.parse_args(argv)
     for other in ('update', 'reinstall', 'reinstall_rescue', 'backup'):
@@ -521,16 +540,24 @@ def main(argv=None):
     ui = ctx.ui
     ctx.log.write('Reverbox program: python %s on %s, console %s/%s' % (
         sys.version.split()[0], sys.platform, sys.stdin.isatty(), sys.stdout.isatty()))
-    ui.title('title')
     try:
+        if not (args.language or args.yes or os.environ.get('REVERBOX_LANG')):
+            ui.ask_language()
+        # For whatever reads the setting itself, here or in a tool started from here.
+        os.environ['REVERBOX_LANG'] = ui.language
+        ui.title('title')
         return run(ctx)
     except Stop as e:
         ctx.log.write('stopped: %s %s' % (e.what, e.detail))
+        if ctx.show and shows.after_writing(ctx, e):
+            return 1
         ui.say()
         ui.say(e.what, **e.values)
         if e.todo:
             ui.say(e.todo, **e.values)
     except KeyboardInterrupt:
+        if ctx.show and shows.interrupted(ctx):
+            return 130
         ui.say()
         ui.say('cancelled_writing' if ctx.writing else 'cancelled_clean')
         return 130

@@ -143,6 +143,7 @@ class Cable:
         self.ctx = ctx
         self.adb = self.fastboot = None
         self.strangers = set()  # devices already said to be left alone
+        self.seen = None  # what a scan just found, for the next echos() to use
         self.find()
 
     def folder(self):
@@ -161,9 +162,10 @@ class Cable:
                 path = own if os.path.exists(own) else shutil.which(name)
             setattr(self, name, path)
 
-    def fetch(self):
-        """Gets Google's package when adb is missing. Kept only with the checksum written here."""
-        if self.adb:
+    def fetch(self, both=False):
+        """Gets Google's package when adb is missing, or with both when fastboot is. Kept only with the checksum
+        written here."""
+        if self.adb and (self.fastboot or not both):
             return
         ui = self.ctx.ui
         system = 'linux' if sys.platform.startswith('linux') else sys.platform
@@ -232,7 +234,8 @@ class Cable:
     def echos(self):
         """(what may be an Echo 2nd gen on the cable). Another Android device is named once and left alone."""
         out = []
-        for found in self.scan():
+        seen, self.seen = self.seen, None
+        for found in self.scan() if seen is None else seen:
             if found.echo is False:
                 if found.serial not in self.strangers:
                     self.strangers.add(found.serial)

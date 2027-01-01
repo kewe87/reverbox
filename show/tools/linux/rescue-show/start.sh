@@ -7,7 +7,8 @@
 #
 #   start.sh REASON        REASON: why_asked, why_no_wifi or why_no_system
 #
-# Environment from the loader: T5R_BOARD (cronos or athena) and T5R_STORE (where the slot store is mounted).
+# Environment from the loader: T5R_BOARD (cronos, checkers or athena) and T5R_STORE (where the slot store is
+# mounted).
 # It loads what the screen and Wi-Fi need, sets up a root of its own from the package and runs the program in
 # it. The program writes $ROOT/ready once its page is up. Every step goes on when the one before failed: the
 # page over a network somebody set up before is worth more than a tidy stop.
@@ -31,7 +32,7 @@ done
 mkdir -p "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/run" "$ROOT/tmp" "$ROOT/store" "$ROOT/data" "$ROOT/lib/modules" "$ROOT/vendor"
 
 case $BOARD in
-cronos)
+cronos | checkers)
 	# Firmware view and modules as sysinit would have set them up, for the boot where it found no slot.
 	if [ -r /lib/sysinit-lib.sh ] && [ -r /board ]; then
 		log() { say "$*"; }

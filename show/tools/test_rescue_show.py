@@ -181,11 +181,13 @@ class Hooks(Shell):
         self.assertEqual((r.returncode, r.stdout), (0, 'choose\nbooted\n'), r.stderr)
 
     def test_the_show5_goes_to_rescue_without_a_slot(self):
-        self.starting(': > "${0%/*}/ready"; sleep 1')
-        r = self.sysinit('return 1')
-        self.assertEqual(r.returncode, 3)
-        self.assertIn('rescue system up', r.stdout)
-        self.assertIn('fail why', r.stdout, 'once it ends the boot fails as before, which resets')
+        for board in ('cronos', 'checkers'):
+            self.starting('echo "$T5R_BOARD" > %s; : > "${0%%/*}/ready"; sleep 1' % self.path('got'))
+            r = self.sysinit('return 1', board=board)
+            self.assertEqual(r.returncode, 3, board)
+            self.assertIn('rescue system up', r.stdout)
+            self.assertIn('fail why', r.stdout, 'once it ends the boot fails as before, which resets')
+            self.assertEqual(text(self.path('got')), board + '\n', 'the package is asked for another board')
 
     def test_a_good_slot_boots_beside_a_package(self):
         self.starting('exit 9')
@@ -203,7 +205,7 @@ class Hooks(Shell):
 
     def test_other_boards_never_load_it(self):
         self.starting(': > "${0%/*}/ready"')
-        for board in ('checkers', 'crown', 'rook'):
+        for board in ('crown', 'rook'):
             r = self.sysinit('return 1', board=board)
             self.assertEqual(r.stdout, 'choose\nfail why\n', board)
 
@@ -286,7 +288,7 @@ class Ramdisk(unittest.TestCase):
         cls.check = load('t5_check_boot', os.path.join(KERNEL, 'check-boot.py'))
         cls.recipe = load('t5_test_recipe', os.path.join(KERNEL, 'test_recipe.py'))
 
-    def complaints(self, board='cronos', loader=True, change=lambda root: None, **rules):
+    def complaints(self, board='cronos', loader=True, change=lambda root: None, checked_as=None, **rules):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         root = os.path.join(d.name, 'root')
@@ -310,25 +312,44 @@ class Ramdisk(unittest.TestCase):
         pack = self.check.pack
         image = pack.pack(self.recipe.build_synthetic_image_gz(config_bytes=b''), self.recipe.build_synthetic_fdt({}, {}),
                           self.recipe.build_cpio_gz(sorted(entries)), cmdline=pack.CMDLINE, board=board)
-        return [e for e in self.check.check(image, board=board, system=True, **rules)
-                if 'ramdisk' in e or 'may not contain' in e]
+        return [e for e in self.check.check(image, board=checked_as or board, system=True, **rules)
+                if 'ramdisk' in e or 'may not contain' in e or 'release /board' in e]
 
     def test_with_and_without_the_loader(self):
-        self.assertEqual(self.complaints(), [])
-        self.assertEqual(self.complaints(loader=False), [])
+        for board in ('cronos', 'checkers'):
+            self.assertEqual(self.complaints(board=board), [], board)
+            self.assertEqual(self.complaints(board=board, loader=False), [], board)
 
     def test_a_release_image_without_the_loader_is_refused(self):
-        self.assertEqual(self.complaints(require_loader=True), [])
-        out = self.complaints(loader=False, require_loader=True)
-        self.assertTrue(any(e.startswith('release system ramdisk has no rescue loader') for e in out), out)
+        for board in ('cronos', 'checkers'):
+            with self.subTest(board):
+                self.assertEqual(self.complaints(board=board, require_loader=True), [])
+                out = self.complaints(board=board, loader=False, require_loader=True)
+                self.assertEqual(len(out), 1, out)
+                self.assertTrue(out[0].startswith('release system ramdisk has no rescue loader'), out)
+
+    def test_an_image_of_the_other_board_is_refused(self):
+        for board, other in (('cronos', 'checkers'), ('checkers', 'cronos')):
+            with self.subTest(board=board, checked_as=other):
+                out = self.complaints(board=board, checked_as=other, require_loader=True)
+                self.assertIn('release /board is not %s' % other, out)
+
+    def test_the_command_line_takes_the_switch_for_both_boards_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            image = os.path.join(d, 'boot.img')
+            write(image, b'')
+            for board, taken in (('cronos', True), ('checkers', True), ('crown', False), ('rook', False)):
+                with self.subTest(board):
+                    p = subprocess.run([sys.executable, '-B', os.path.join(KERNEL, 'check-boot.py'), '--board', board,
+                                        '--system', '--require-loader', image], capture_output=True, text=True)
+                    self.assertEqual('--require-loader needs' not in p.stderr, taken, p.stderr + p.stdout)
 
     def test_half_of_it_and_the_wrong_board_are_refused(self):
         for gone in ('lib/rescue-loader.sh', 'sbin/t5-sigverify'):
             out = self.complaints(change=lambda root: os.remove(os.path.join(root, gone)))
             self.assertIn('release system ramdisk has half a rescue loader: missing /%s' % gone, out)
-        for name in ('checkers', 'crown'):
-            out = self.complaints(board=name, loader=False, change=lambda root: write(os.path.join(root, 'lib', 'rescue-loader.sh'), ''))
-            self.assertIn('release system ramdisk has unexpected entries: lib/rescue-loader.sh', out)
+        out = self.complaints(board='crown', loader=False, change=lambda root: write(os.path.join(root, 'lib', 'rescue-loader.sh'), ''))
+        self.assertIn('release system ramdisk has unexpected entries: lib/rescue-loader.sh', out)
 
     def test_the_loader_may_not_open_a_way_in(self):
         def spoil(root):
@@ -358,7 +379,7 @@ class Start(Shell):
 
     def test_the_program_gets_board_and_reason(self):
         self.chroot('exit 0')
-        for board in ('athena', 'cronos'):
+        for board in ('athena', 'cronos', 'checkers'):
             r = self.start(board)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('chroot %s /usr/local/bin/techo5-rescue serve --board %s --reason why_asked --ready /ready' % (
@@ -458,6 +479,23 @@ class Signed(Shell):
     def test_signed_and_for_this_board(self):
         self.package()
         self.assertIn('got 0', self.tried())
+
+    def test_the_show5_generations_are_named_apart(self):
+        """mkrescue's own list of boards holds both; a package signed for one is refused by the other."""
+        def check(board, signed_for=()):
+            source = self.path('tree.tar.gz')
+            with tarfile.open(source, 'w:gz') as t:
+                write(self.path('start.sh'), ':', 0o755)
+                t.add(self.path('start.sh'), 'start.sh')
+            subprocess.run([self.mk, '-package', source, '-version', 'v1', *signed_for, '-key', self.seed,
+                            '-out', self.path('store', 'techo5-rescue')], check=True)
+            return subprocess.run([self.verify, 'rescue', 'check', board, self.path('store', 'techo5-rescue')],
+                                  capture_output=True).returncode
+
+        self.assertEqual(check('checkers'), 0)
+        self.assertEqual(check('checkers', ('-boards', 'checkers')), 0)
+        self.assertEqual(check('checkers', ('-boards', 'cronos')), 1)
+        self.assertEqual(check('cronos', ('-boards', 'checkers')), 1)
 
     def test_refused(self):
         def spoil(name):
