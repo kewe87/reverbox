@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Move an Echo Show 5 2nd gen (board "cronos") from TECHO5 on Linux 4.9 to TECHO5 on Linux 6.18.
+"""Move an Echo Show 5 2nd gen (board "cronos") from TECHO5 4.9 to Reverbox on Linux 6.18.
 
     python3 tools/install-cronos618.py --host 198.51.100.7 --ssh-key ~/.ssh/techo5 --dry-run
     python3 tools/install-cronos618.py --host 198.51.100.7 --ssh-key ~/.ssh/techo5
     python3 tools/install-cronos618.py --host 198.51.100.7 --ssh-key ~/.ssh/techo5 --abort
 
-The unit must already run TECHO5 on its 4.9 kernel (installed with install-show.py), with SSH switched on
+The unit must already run TECHO5 4.9 (installed with install-show.py), with SSH switched on
 (install-show.py --ssh-key) so that this computer can reach it as root with that key. Nothing is erased:
 the 4.9 system stays on its slots a and b, and the 6.18 system goes into a third slot, 618.
 
@@ -20,15 +20,15 @@ serials, addresses or names.
 
 What it does, each step checked before the next, and refusing with a plain message on any mismatch:
 
-  1. checks   the unit is a cronos on 4.9, running TECHO5 from slot a or b, nothing on trial, SSH as
+  1. checks   the unit is a cronos on 4.9, running TECHO5 4.9 from slot a or b, nothing on trial, SSH as
               root works, the boot partition is the one by name, /store is read-only, there is room on
               /store and /data; the 6.18 boot image (techo5-boot-cronos618-<version>.img) and root
               filesystem (techo5-rootfs-cronos618-<version>.tar.gz, manifest key arm-cronos618) are the
               release's, checked against its signed manifest, or
               your own with --boot-image/--boot-sha256 and --rootfs/--rootfs-sha256; the boot image
               passes tools/linux/mt8163/kernel/check-boot.py --board cronos --system
-  2. backup   the boot partition is read to backups/<serial>/ on this computer, and must be a 4.9
-              TECHO5 boot image this installer knows by its SHA-256 (any other is refused: it could not
+  2. backup   the boot partition is read to backups/<serial>/ on this computer, and must be a
+              TECHO5 4.9 boot image this installer knows by its SHA-256 (any other is refused: it could not
               be put back by the rollback). The 4.9 image is also kept on the unit as
               /data/techo5-linux/kernel/way-back-4.9.img and read back: the partition, this computer's
               copy and the unit's copy all agree before anything else is written
@@ -38,7 +38,7 @@ What it does, each step checked before the next, and refusing with a plain messa
   4. fpga     the microphone FPGA program is cut out of the unit's own 4.9 boot image on this computer
               (extract_fpga.py) and stored in /data/techo5-linux/fw/ (install-fpga-fw.sh), each time
               checked against its pinned length and SHA-256. It is Amazon's, comes from your own unit
-              and is never part of a TECHO5 release
+              and is never part of a Reverbox release
   5. slot     the 6.18 root filesystem is unpacked into /store/slots/618 and marked good. Slots a and
               b and /store/active are not touched (their records are compared before and after)
   6. seed     the kernel trial state (3 tries) and the 4.9 image to go back to, as the daemon's kernel
@@ -233,8 +233,8 @@ SHAPES = {'panel': r'[a-z0-9]{4,12}_[a-z]{3,6}_dsi_vdo(_[a-z0-9_]{1,30})?', 'rev
 
 # Said with every refusal and failed read of the CPU supply: it is never tried.
 CPU_RULE = 'The CPU supply is never tried: a wrong guess there can damage the Echo.'
-WHY_NOT = {'panel': 'TECHO5 on 6.18 does not support this screen', 'revision': 'TECHO5 does not know this board revision',
-           'cpu': 'only die 1 rev 12 is known to be safe', 'amp': 'TECHO5 cannot play sound through this part'}
+WHY_NOT = {'panel': 'Reverbox on 6.18 does not support this screen', 'revision': 'Reverbox does not know this board revision',
+           'cpu': 'only die 1 rev 12 is known to be safe', 'amp': 'Reverbox cannot play sound through this part'}
 
 
 def issue_url(install):
@@ -265,7 +265,7 @@ def paste_what(where):
     if where:
         return ('The report file is %s (<serial> is the folder named after your serial number).\n'
                 "Send the file's contents, not this window: this window can show your serial number." % where)
-    return ('Paste only the report printed above (it starts with "TECHO5 Linux 6.18 parts report"), not the rest of '
+    return ('Paste only the report printed above (it starts with "Reverbox Linux 6.18 parts report"), not the rest of '
             'the terminal output, which can show your serial number.')
 
 
@@ -1202,11 +1202,11 @@ class Install:
         self.record = self.store_record()
         active, state_a, state_b = self.record
         if active not in ('a', 'b'):
-            fail("/store/active says '%s': TECHO5 is not running from slot a or b. Install it with %s first" % (active, self.board.installer))
+            fail("/store/active says '%s': TECHO5 4.9 is not running from slot a or b. Install it with %s first" % (active, self.board.installer))
         st = state_a if active == 'a' else state_b
         if st != 'good':
             fail("slot %s is '%s', not good: wait until it settles or fix it first" % (active, st or 'unreadable'))
-        note('TECHO5 runs from slot %s (state good); no kernel state in %s, nothing on trial' % (active, KDIR))
+        note('TECHO5 4.9 runs from slot %s (state good); no kernel state in %s, nothing on trial' % (active, KDIR))
         if self.exists(KDIR + '/state'):
             cur = self.text('cat %s/state' % KDIR)
             if cur.startswith('trial'):
@@ -1313,7 +1313,7 @@ class Install:
         if worst == NOT:
             bad = [(p.key, l, v) for p, (l, v, r) in zip(b.hardware, found) if r == NOT]
             lines = ['  %s: %s. %s.' % (l, v, 'It could not be read' if v == 'not found'
-                                        else WHY_NOT.get(k, 'TECHO5 does not know this part')) for k, l, v in bad]
+                                        else WHY_NOT.get(k, 'Reverbox does not know this part')) for k, l, v in bad]
             if any(k == 'cpu' for k, _, _ in bad):
                 lines.append(CPU_RULE)
             fail('this %s has hardware that is not supported on 6.18, so it stays on 4.9:\n%s\nNothing was written. '
@@ -1326,7 +1326,7 @@ class Install:
         """The report: parts, versions and results. Only values that passed the table or its shape are in it: no
         serial, address, name or id of the unit."""
         kernel = kver if re.fullmatch(r'4\.9\.[0-9]+(-g[0-9a-f]+)?', kver) else '4.9'
-        lines = ['TECHO5 Linux 6.18 parts report', 'board: %s (%s)' % (self.board.key, self.board.name),
+        lines = ['Reverbox Linux 6.18 parts report', 'board: %s (%s)' % (self.board.key, self.board.name),
                  'installer: %s' % installer_line(self.board), 'release: %s' % release_word(self.version),
                  '4.9 kernel: %s' % kernel, 'result: %s' % RESULT_TEXT[worst],
                  'cpu supply read from: %s' % facts['die_from'], '']
@@ -1561,7 +1561,7 @@ class Install:
         """On a board whose 4.9 boot image is built per unit: the image in the partition is this unit's own way back
         when it is shaped as TECHO5's 4.9 one (the same rule as techo549 in echod, plus the kernel's banner)."""
         if 'techo5=linux' not in im['cmdline'].split():
-            fail("the boot partition's image has no techo5=linux on its command line: it is not TECHO5's 4.9 boot "
+            fail("the boot partition's image has no techo5=linux on its command line: it is not the TECHO5 4.9 boot "
                  'image. Nothing was written')
         if not image_version(ext).startswith('4.9.'):
             fail("the boot partition's image is kernel '%s', not 4.9. Nothing was written" % (image_version(ext) or 'unknown'))
@@ -1594,18 +1594,18 @@ class Install:
             fail('read %d bytes of the boot partition, expected %d' % (len(b), PART_BYTES))
         if behind_microloader(b):
             fail('the boot partition starts with a microloader, which an older or different unlock puts in front '
-                 'of the boot image. TECHO5 on Linux 6.18 does not start behind it. Nothing was written to the '
+                 'of the boot image. Reverbox on Linux 6.18 does not start behind it. Nothing was written to the '
                  'Show, and it runs as before. To change that:\n'
                  '   1. Flash amonet-cronos-v2.0.1.zip in TWRP.\n'
                  '   2. Put the Show in fastboot and run: fastboot flash boot techo5-boot-<version>.img\n'
-                 '      Take that file from the TECHO5 release this Show runs. Then run: fastboot continue\n'
-                 '   3. When TECHO5 is back, run this installer again.\n'
-                 '   Do not run install-show.py again: it is for a Show without TECHO5. More is in docs/install.md, '
+                 '      Take that file from the TECHO5 4.9 release this Show runs. Then run: fastboot continue\n'
+                 '   3. When TECHO5 4.9 is back, run this installer again.\n'
+                 '   Do not run install-show.py again: it is for a Show without TECHO5 4.9. More is in docs/install.md, '
                  'under "Unlocked before v2.0.0?"')
         try:
             im = parse_image(b)
         except Fail as e:
-            fail('%s. The boot partition does not start the way a TECHO5 boot image does, so this installer '
+            fail('%s. The boot partition does not start the way a TECHO5 4.9 boot image does, so this installer '
                  'could not put it back later. An unlock that changes the start of the partition can cause '
                  'this. Nothing was written to the Show, and it runs as before. Report this on the issue '
                  'tracker, with how the Show was unlocked' % e)
@@ -1617,8 +1617,8 @@ class Install:
             self.know_own_49(im, ext, sha)
         if sha not in self.pins:
             fail("the boot partition holds an image this installer does not know (%s, %d bytes): it is not "
-                 "a 4.9 TECHO5 boot image from a release, so it could not be put back by the rollback. Nothing "
-                 "was written. If you installed TECHO5 with %s from a release, report this hash "
+                 "a TECHO5 4.9 boot image from a release, so it could not be put back by the rollback. Nothing "
+                 "was written. If you installed TECHO5 4.9 with %s from a release, report this hash "
                  "on the issue tracker" % (sha, im['extent'], self.board.installer))
         return b, ext, sha
 
@@ -1741,7 +1741,7 @@ class Install:
         theirs = self.text(cmd % ('/store/slots/%s/vendor' % act))
         if not ours:
             fail('/store/vendor/etc/audio-algorithms is empty or missing: 6.18 would play untuned. Install '
-                 'TECHO5 on this unit again with %s (it keeps the unit\'s own tuning)' % self.board.installer)
+                 'TECHO5 4.9 on this unit again with %s (it keeps the unit\'s own tuning)' % self.board.installer)
         if ours != theirs:
             fail("/store/vendor's speaker tuning differs from slot %s's: look at the unit before going on" % act)
         fw = self.text(self.board.wifi_count)
@@ -2194,7 +2194,7 @@ class Install:
             fail('cannot reach the unit over SSH (host %s)' % (getattr(self.a, 'host618', None) or self.a.host))
         k = out.decode().strip()
         if not self.KERNEL_618.match(k):
-            fail("the unit runs kernel '%s', not TECHO5's 6.18: the earlier 4.9 choice is cleared only once 6.18 runs" % k)
+            fail("the unit runs kernel '%s', not a 6.18 one: the earlier 4.9 choice is cleared only once 6.18 runs" % k)
         slot = self.strict_text('cat /run/techo5/slot')
         if slot not in ('618', '618b'):
             fail("the unit runs slot '%s', not 618 or 618b" % slot)
@@ -2293,7 +2293,7 @@ class Install:
             print('\nDry run: nothing will be written on the unit or in %s. The steps below say what a real run does.' % a.backups)
         else:
             confirm_go(a.yes, [
-                'This unit (%s) goes from TECHO5 on Linux 4.9 to Reverbox on Linux 6.18, with a plain reboot at the end.' % self.serial,
+                'This unit (%s) goes from TECHO5 4.9 to Reverbox on Linux 6.18, with a plain reboot at the end.' % self.serial,
                 'It will keep the 4.9 boot image in %s and on the unit, add the 618 slot, and write the' % os.path.join(a.backups, self.serial),
                 'boot partition. Slots a and b stay. The unit can go back to 4.9 (see --help).'], word='INSTALL')
             # The answer may have taken a while: the slots must still be what the checks saw, before any write.
@@ -2327,7 +2327,7 @@ class Install:
 
 def parse_args(argv=None, board=CRONOS, doc=None):
     ap = argparse.ArgumentParser(description=doc or __doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--host', required=True, help="the unit's address (it must run TECHO5 on 4.9 with SSH on)")
+    ap.add_argument('--host', required=True, help="the unit's address (it must run TECHO5 4.9 with SSH on)")
     ap.add_argument('--ssh-key', help='the private key whose public half the unit accepts (%s --ssh-key)' % board.installer)
     ap.add_argument('--ssh-host-key', help='the unit\'s SSH host key, "<type> <base64>" (read it off the unit), to trust it from the first connection')
     ap.add_argument('--host618', help='where to look for the unit on 6.18 (default: the same address)')

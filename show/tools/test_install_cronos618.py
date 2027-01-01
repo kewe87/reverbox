@@ -1694,7 +1694,7 @@ class FinishChoice(Base):
     def test_not_on_6_18(self):
         self.installed()
         self.unit.rebooted = False
-        self.refused("not TECHO5's 6.18", finish_choice=True)
+        self.refused("not a 6.18 one", finish_choice=True)
         self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
 
     def test_kernel_is_not_this_slots(self):
@@ -1770,7 +1770,7 @@ class FinishChoice(Base):
             self.addCleanup(self.tearDown)
             self.installed()
             self.unit.after_reboot = [k]
-            self.refused("not TECHO5's 6.18", finish_choice=True)
+            self.refused("not a 6.18 one", finish_choice=True)
             self.assertIn(inst.KDIR + '/chose-4.9', self.unit.fs)
         self.setUp()
         self.addCleanup(self.tearDown)

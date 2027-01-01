@@ -191,7 +191,7 @@ echod (dependency)
 
 echod (dependency)
   github.com/tphakala/go-flac v1.5.0 — MIT License, Copyright (c) 2026 Tomi P. Hakala
-  github.com/tphakala/simd v1.16.0 — MIT License, Copyright (c) 2025 Tomi P. Hakala (both under the
+  github.com/tphakala/simd v1.23.0 — MIT License, Copyright (c) 2025 Tomi P. Hakala (both under the
   MIT terms as quoted above)
   FLAC decoding for Sendspin audio (feature/sendspin).
 
@@ -569,18 +569,18 @@ U-Boot, https://u-boot.org (GPL-2.0-or-later), with the boot layer of u-boot-ama
 BusyBox, https://busybox.net (GPL-2.0)
   The Skylight's installer and bench images carry it as bin/busybox, and the Skylight and athena
   stores as /bin/busybox.static (PID 1's interpreter): Alpine Linux's busybox-static package (armv7,
-  busybox-static-1.37.0-r35 from Alpine v3.24), unmodified. Its source is
-  https://busybox.net/downloads/busybox-1.37.0.tar.bz2 with Alpine's build files and patches,
-  https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/main/busybox. The Skylight's
+  busybox-static-1.38.0-r13 from Alpine v3.25), unmodified. Its source is
+  https://busybox.net/downloads/busybox-1.38.0.tar.bz2 with Alpine's build files and patches,
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable/main/busybox. The Skylight's
   installer and bench images say so in a SOURCES file beside it.
 
 FFmpeg, https://ffmpeg.org (LGPL-2.1-or-later)
-  Every root filesystem carries ffmpeg 8.1.4 for the video player and live cameras as
+  Every root filesystem carries ffmpeg 9.1 for the video player and live cameras as
   /usr/local/bin/techo5-ffmpeg (armv7). The Echo Show 8 2nd gen (athena) and Skylight Calendar root
   filesystems and stores also carry it as /usr/local/bin/techo5-ffmpeg64 (aarch64, statically linked),
   with the H.265, VP8 and VP9 decoders added. Both are built under the LGPL only: no --enable-gpl, no
   --enable-nonfree.
-    - Source: ffmpeg's release tarball, https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz (its SHA-256 is
+    - Source: ffmpeg's release tarball, https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz (its SHA-256 is
       in the build scripts).
     - Changes: one, to libavformat/rtsp.c, so an RTSP camera's Basic login is ignored rather than
       answered with the password in the clear. It is a modification of that LGPL source, so it is
@@ -589,12 +589,11 @@ FFmpeg, https://ffmpeg.org (LGPL-2.1-or-later)
       docs/building.md is how to run them. They rebuild the shipped binaries from the source above, and
       the binaries can be relinked or replaced the same way.
   The armv7 build uses the root filesystem's own Alpine OpenSSL and zlib libraries. The aarch64 build
-  has these linked into it, all from Alpine Linux v3.24's aarch64 packages, unmodified: musl (MIT
+  has these linked into it, all from Alpine Linux v3.25's aarch64 packages, unmodified: musl (MIT
   License), OpenSSL 3 (Apache License 2.0), zlib (zlib License) and GCC's libgcc (GPL-3.0 with the GCC
   Runtime Library Exception). Their sources are Alpine's,
-  https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable. The build prints the versions it
-  used; the first release's were musl 1.2.6-r2, openssl-libs-static 3.5.9-r0, zlib-static 1.3.2-r1
-  and libgcc 15.2.0-r5.
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable. The build prints the versions it
+  used.
   Its license files are in every root filesystem, /usr/share/licenses/ffmpeg.
 
 Shairport Sync, https://github.com/mikebrady/shairport-sync (MIT, with parts under BSD and ISC licenses)
@@ -620,8 +619,8 @@ wpa_supplicant, https://w1.fi/wpa_supplicant/ (BSD)
     - Source: https://w1.fi/releases/wpa_supplicant-2.12.2.tar.gz (its SHA-512 is in
       tools/linux/build-wpa-supplicant-show.sh, which builds it).
   Its license files are in tools/linux/licenses/wpa_supplicant and in those root filesystems,
-  /usr/share/licenses/wpa_supplicant. The other Echo Show root filesystems carry Alpine 3.12's
-  wpa_supplicant 2.9 packages, unmodified.
+  /usr/share/licenses/wpa_supplicant. The athena store's rescue system carries the same three
+  programs. Other root filesystems carry Alpine 3.12's wpa_supplicant 2.9 packages, unmodified.
 
 nqptp, https://github.com/mikebrady/nqptp (GPL-2.0)
   Every root filesystem carries nqptp 1.2.9, the clock AirPlay 2 needs, as /usr/local/bin/techo5-nqptp
@@ -723,11 +722,11 @@ tessera_card.go)
   Copyright (c) 2026 StofLE — MIT License. The MIT License's text is as above, under EchoLocal.
 
 Alpine Linux packages
-  The root filesystems and the athena and Skylight stores are built from Alpine Linux v3.24 packages,
+  The root filesystems and the athena and Skylight stores are built from Alpine Linux v3.25 packages,
   unmodified, each under its own license (several GPL, among them e2fsprogs, wireless-tools and
   busybox-extras). The images' package list is tools/linux/packages-rootfs.txt (and each store's
-  mkstore.sh); their sources are Alpine's, https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable,
-  with the source archives at https://dl-cdn.alpinelinux.org/alpine/v3.24/.
+  mkstore.sh); their sources are Alpine's, https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable,
+  with the source archives at https://dl-cdn.alpinelinux.org/alpine/v3.25/.
 
 Mesa, https://mesa3d.org (MIT License)
   Every screen model's root filesystem carries a cut-down Mesa (panfrost, EGL, GLES and GBM) for

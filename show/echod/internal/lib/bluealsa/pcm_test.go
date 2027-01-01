@@ -2,7 +2,41 @@
 
 package bluealsa
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+)
+
+// bluez-alsa 5 gives Volume as one byte per channel and takes it back the same way.
+func TestVolumeBytes(t *testing.T) {
+	for _, c := range []struct {
+		in   []byte
+		want int
+	}{
+		{[]byte{71, 71}, 71},
+		{[]byte{32, 80}, 80},
+		{[]byte{64}, 64},
+		{[]byte{0x80 | 71, 50}, 50}, // the left channel muted
+		{[]byte{}, 0},
+	} {
+		p := PCM{}
+		p.update(map[string]dbus.Variant{"Volume": dbus.MakeVariant(c.in)})
+		if got := p.Level(); got != c.want {
+			t.Errorf("Level of %v = %d, want %d", c.in, got, c.want)
+		}
+	}
+	if got := dbus.MakeVariant(volumeBytes(71, 2)).Signature().String(); got != "ay" {
+		t.Errorf("signature %q, want ay", got)
+	}
+	if got := volumeBytes(71, 2); !bytes.Equal(got, []byte{71, 71}) {
+		t.Errorf("volumeBytes(71, 2) = %v", got)
+	}
+	if got := volumeBytes(500, 1); !bytes.Equal(got, []byte{127}) {
+		t.Errorf("volumeBytes(500, 1) = %v", got)
+	}
+}
 
 // A stream's level is the louder channel's, a muted channel counts as 0, and volumeOf puts a level on
 // both channels.

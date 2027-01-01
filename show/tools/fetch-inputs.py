@@ -7,9 +7,9 @@ don't need this: they use the release.
     python3 tools/fetch-inputs.py --device dot --dot ../techo5-dot --out ../techo5-dot/inputs
 
 What it fetches, over HTTPS from Alpine's CDN and GitHub:
-  alpine-minirootfs-3.24.2-armv7.tar.gz   Alpine's base image (pinned sha256)
-  busybox.static                          from Alpine v3.24's busybox-static (armv7)
-  apk.static                              apk-tools-static 2.14 (v3.22, x86_64), for the root filesystem build
+  alpine-minirootfs-3.25.1-armv7.tar.gz   Alpine's base image (pinned sha256)
+  busybox.static                          from Alpine v3.25's busybox-static (armv7)
+  apk.static                              apk-tools-static 3.0 (v3.25, x86_64), for the root filesystem build
   models/                                 okay_nabu, hey_jarvis, hey_mycroft, alexa, from esphome/micro-wake-word-models;
                                            computer, jarvis, hey_friday, glados, hal, marvin,
                                            home_assistant, from fwartner/home-assistant-wakewords-collection
@@ -172,7 +172,7 @@ def apk_mismatch(path, csum):
     return None
 
 
-def get_apk(filename, dest, branch='v3.24', arch='armv7'):
+def get_apk(filename, dest, branch='v3.25', arch='armv7'):
     """A listed package file (name-version-rN.apk): that version when the mirror still has it, else the newest."""
     m = re.match(r'^(.+?)-(\d[^-]*-r\d+)\.apk$', filename)
     if not m:
@@ -264,8 +264,8 @@ def main():
     step('Alpine base')
     alpine(out)
     step('busybox.static, apk.static')
-    from_apk(get_apk('busybox-static-1.37.0-r35.apk', tmp), 'bin/busybox.static', os.path.join(out, 'busybox.static'))
-    from_apk(get_apk('apk-tools-static-2.14.13-r0.apk', tmp, 'v3.22', 'x86_64'), 'sbin/apk.static', os.path.join(out, 'apk.static'))
+    from_apk(get_apk('busybox-static-1.38.0-r13.apk', tmp), 'bin/busybox.static', os.path.join(out, 'busybox.static'))
+    from_apk(get_apk('apk-tools-static-3.0.15-r0.apk', tmp, 'v3.25', 'x86_64'), 'sbin/apk.static', os.path.join(out, 'apk.static'))
     step('wake word models')
     os.makedirs(os.path.join(out, 'models'), exist_ok=True)
     for m in MODELS:
@@ -288,7 +288,7 @@ def main():
     if a.device in ('show', 'spot'):
         get_list(os.path.join(repo_root(), 'tools', 'linux', 'packages.txt'), os.path.join(out, 'apks'), out, keep)
     if a.device == 'spot':
-        keep_apk(keep, get_apk('libgcc-15.2.0-r5.apk', os.path.join(out, 'apks')))
+        keep_apk(keep, get_apk('libgcc-15.2.0-r9.apk', os.path.join(out, 'apks')))
     if a.device == 'dot':
         lists = os.path.join(a.dot, 'tools', 'linux')
         if not os.path.exists(os.path.join(lists, 'packages-rescue.txt')):

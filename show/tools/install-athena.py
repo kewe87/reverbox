@@ -4,10 +4,10 @@
 The release's two images (reverbox-system-athena-<version>.img.gz and reverbox-boot-athena-<version>.img) come from
 Reverbox's releases only, named in their signed manifest; the store image must carry the rescue loader.
 
-athena is not like the other Shows. There is no LineageOS for it. TECHO5 brings its own 64-bit
+athena is not like the other Shows. There is no LineageOS for it. Reverbox brings its own 64-bit
 mainline Linux kernel, written to the `boot` partition, and the slot store, written to the `system`
 partition: the boot and rescue environment at its root and the two root filesystem slots (a and b)
-beside it. The kernel mounts `system` read-only as / and runs /init there. TECHO5's state goes into
+beside it. The kernel mounts `system` read-only as / and runs /init there. Reverbox's state goes into
 one folder on userdata (userdata/techo5); nothing else of Fire OS's data is touched.
 
     python3 tools/install-athena.py
@@ -28,10 +28,10 @@ is removed, and none is kept in backups/<serial>/. On its first start with a net
 Assistant add it for 30 minutes; that Home Assistant sets the key. It cannot be used with --key-file or
 --for-someone-else.
 
-The kernel's speaker amp needs Amazon's tuning for it (a TI TAS5805M register sequence). TECHO5
+The kernel's speaker amp needs Amazon's tuning for it (a TI TAS5805M register sequence). Reverbox
 doesn't ship it: Amazon's kernel on the unit's own `boot` partition carries it. The installer reads it
 out of the backup it makes, checks it against the known tunings by sha256, and puts it into a slot
-reserved for it in TECHO5's boot image before it writes that image. The data stays on this computer
+reserved for it in Reverbox's boot image before it writes that image. The data stays on this computer
 and on the unit.
 
 `--kernel amazon` is the older path: Amazon's 32-bit kernel stays on `boot`, and only `system` is
@@ -59,7 +59,7 @@ recovery). Each step is checked before the next:
                userdata is only mounted, and read-only when TWRP has not mounted it already
   6. settings  name, Home Assistant key, SSH key and Wi-Fi (added to the unit's saved networks) into
                userdata/techo5
-  7. boot      restart into TECHO5; the first boot grows the store to fill the partition, then slot a
+  7. boot      restart into Reverbox; the first boot grows the store to fill the partition, then slot a
                starts; the install watches for the daemon over the USB serial console
   8. wake      optional (skipped with --no-vendor-wake): serves Fire OS's backed-up p21-system.img
                on 127.0.0.1 only, gated by a random URL token and forwarded over the installer's
@@ -77,9 +77,9 @@ Windows, Linux and macOS alike; needs Python 3 and adb. The Home Assistant key i
 backups/<serial>/home-assistant.key; a unit that already has one keeps it, so Home Assistant keeps the
 device. The way back to Fire OS is printed at the end, and in docs/install-athena.md.
 
-`--boot-layer` (opt-in) moves a unit that already runs TECHO5's mainline kernel to the boot layer:
-TECHO5's U-Boot in `boot`, an A/B record in `misc`, and each slot starting its own kernel from the
-store. It keeps the store, both slots and the settings, and works in this order: boot and misc saved
+`--boot-layer` (opt-in) moves a unit that already runs the Reverbox or TECHO5 mainline
+kernel to the boot layer: Reverbox's U-Boot in `boot`, an A/B record in `misc`, and each slot
+starting its own kernel from the store. It keeps the store, both slots and the settings, and works in this order: boot and misc saved
 into backups/<serial>/boot-layer/; the record written, the slot running now good; each slot's kernel
 put at slots/<x>/boot/boot.img (its rootfs's own, else the kernel in boot today); then U-Boot, packed
 into the release's boot image with the unit's amp tuning filled in as for the kernel, written to
@@ -314,7 +314,7 @@ def slot_offset(data, what='the boot image'):
     """Where the tuning slot is: the magic exactly once, with a whole slot after it."""
     n = data.count(SLOT_MAGIC)
     if n != 1:
-        fail('%s has %d amp tuning slots, not one: it is not a TECHO5 athena boot image this installer '
+        fail('%s has %d amp tuning slots, not one: it is not a Reverbox athena boot image this installer '
              'can fill' % (what, n))
     at = data.find(SLOT_MAGIC)
     if at + SLOT_SIZE > len(data):
@@ -625,7 +625,7 @@ def stock_amp_tuning(boot_data, live_compatible=None, what="Fire OS's boot image
     """(table bytes, letter, description, speaker-config, where it came from) for this unit, from
     Amazon's boot image, checked against the known tunings."""
     if is_techo5_boot(boot_data):
-        fail('%s is TECHO5\'s, not Fire OS\'s' % what)
+        fail('%s is a Reverbox or TECHO5 image, not Fire OS\'s' % what)
     img = BootImage(boot_data, what)
     kernel = img.kernel()
     raw = kernel_image(kernel)
@@ -644,7 +644,7 @@ def stock_amp_tuning(boot_data, live_compatible=None, what="Fire OS's boot image
             blob, known, cut = match
             return blob, want, known[1] + left_off(cut), cfg, source
     fail('this unit uses amp table %s (speaker-config %d, from %s), and its Fire OS kernel holds no table\n'
-         '   this installer knows (found: %s). That Fire OS version is not known yet, so TECHO5\'s kernel\n'
+         '   this installer knows (found: %s). That Fire OS version is not known yet, so Reverbox\'s kernel\n'
          '   cannot be given its speaker tuning. Use --kernel amazon, or see "A Fire OS version the installer\n'
          '   doesn\'t know" in docs/install-athena.md.'
          % (want, cfg, source, ', '.join(h[:16] for h in found) or 'none'))
@@ -734,15 +734,15 @@ def check_panel(panel_id, lk_name, force):
     said = 'jd936x_id=%s, LK panel %s' % ('0x%02x' % panel_id if panel_id is not None else '?', lk_name or '?')
     which, doubt = panel_which(panel_id, lk_name)
     if which in PANELS_TESTED and not doubt:
-        return 'screen: %s (%s), one TECHO5\'s kernel is tested on' % (PANELS[which][1], said)
+        return 'screen: %s (%s), one Reverbox\'s kernel is tested on' % (PANELS[which][1], said)
     reach = ('give --wifi and --ssh-key too, so the unit can be reached if the screen stays dark; "Which '
              'screen" in\n   docs/install-athena.md has the way back')
     if which:
         why = 'this unit\'s screen is the %s (%s)' % (PANELS[which][1], said)
         if doubt:
-            why += ': %s, and TECHO5\'s kernel would pick that one' % doubt
+            why += ': %s, and Reverbox\'s kernel would pick that one' % doubt
         else:
-            why += ': TECHO5\'s kernel has its tables, but they have not been tested on a unit yet'
+            why += ': Reverbox\'s kernel has its tables, but they have not been tested on a unit yet'
         if force:
             return why + '; going on (--force-panel): if the screen stays dark, see "Which screen"'
         fail(why + '.\n   To try it, run this again with --force-panel; ' + reach + '. Or use --kernel amazon '
@@ -750,10 +750,10 @@ def check_panel(panel_id, lk_name, force):
     if panel_id is None and lk_name is None:
         why = 'TWRP does not show which screen this unit has (no jd936x_id on its command line, no LK panel name)'
     else:
-        why = 'this unit\'s screen is not one TECHO5\'s mainline kernel knows (%s)' % said
+        why = 'this unit\'s screen is not one Reverbox\'s mainline kernel knows (%s)' % said
     if force:
         return why + '; going on anyway (--force-panel): the screen may stay dark'
-    fail(why + '.\n   With TECHO5\'s kernel the screen would stay dark. Use --kernel amazon (Amazon\'s kernel '
+    fail(why + '.\n   With Reverbox\'s kernel the screen would stay dark. Use --kernel amazon (Amazon\'s kernel '
          'drives every\n   screen), or --force-panel if you know better (and ' + reach + ').')
 
 
@@ -824,7 +824,7 @@ def userdata_dir(adb, dry_run):
     out = adb.sh('mkdir -p %s && mount -t ext4 -o ro %s %s && echo MOUNTED' % (OWN_USERDATA, block, OWN_USERDATA))
     if 'MOUNTED' not in out:
         fail('userdata (%s) could not be mounted in TWRP: %s\n'
-             '   TECHO5 keeps its settings there. Mount Data in TWRP (Mount menu) and run this again.' % (block, out))
+             '   Reverbox keeps its settings there. Mount Data in TWRP (Mount menu) and run this again.' % (block, out))
     return OWN_USERDATA
 
 
@@ -1395,7 +1395,7 @@ def boot_image_bytes(data, what):
     second stage or dtbo, as TECHO5's kernels have none), each to the page."""
     img = BootImage(data, what)
     if img.second_size or img.dtbo or img.dtb:
-        fail('%s has a second stage or a separate device tree; not a TECHO5 athena kernel' % what)
+        fail('%s has a second stage or a separate device tree; not a Reverbox athena kernel' % what)
     if img.stored_id() != img.computed_id():
         fail('%s: its header id does not match its contents' % what)
     return data[:img.ramdisk_at + (img.ramdisk_size + img.page - 1) // img.page * img.page]
@@ -1405,7 +1405,7 @@ def check_uboot_bin(data, what):
     if data[0x38:0x3c] != b'ARM\x64':
         fail('%s has no arm64 Image header: it is not a U-Boot build LK can start' % what)
     if UBOOT_MARKER not in data:
-        fail("%s does not carry %s: it is not TECHO5's athena U-Boot (tools/linux/athena/uboot/build.sh)"
+        fail("%s does not carry %s: it is not Reverbox's athena U-Boot (tools/linux/athena/uboot/build.sh)"
              % (what, UBOOT_MARKER.decode()))
 
 
@@ -1579,18 +1579,19 @@ def boot_layer_install(a, adb, parts, backup, current_boot):
     U-Boot in boot. Nothing on the unit changes before the install is confirmed."""
     # ------------------------------------------------------------------------------------ checks
     if is_techo5_uboot(current_boot):
-        fail("boot (p%d) already holds TECHO5's U-Boot: the unit is on the boot layer. To go back, run this\n"
-             '   with --boot-layer-off.' % BOOT)
+        fail("boot (p%d) already holds the Reverbox or TECHO5 U-Boot: the unit is on the boot layer. To go back,\n"
+             '   run this with --boot-layer-off.' % BOOT)
     if not is_techo5_boot(current_boot):
-        fail("boot (p%d) holds Amazon's kernel: the boot layer moves a unit that runs TECHO5's mainline kernel.\n"
-             '   Install TECHO5 first (this installer without --boot-layer), let slot a commit, then run this.'
+        fail("boot (p%d) holds Amazon's kernel: the boot layer moves a unit that runs the Reverbox or TECHO5\n"
+             '   mainline kernel. Install Reverbox first (this installer without --boot-layer), let slot a commit,\n'
+             '   then run this.'
              % BOOT)
     kernel_now = boot_image_bytes(current_boot, 'the kernel in boot')
     table = read_slot(kernel_now)
     if table is None:
-        fail('the kernel in boot carries no amp tuning in its slot; install TECHO5 again first')
+        fail('the kernel in boot carries no amp tuning in its slot; install Reverbox again first')
     known = KNOWN_AMP_TABLES.get(hashlib.sha256(table).hexdigest())
-    note("boot holds TECHO5's kernel; its amp tuning: %s, %d bytes" % (known[1] if known else 'not one this installer '
+    note("boot holds a Reverbox or TECHO5 kernel; its amp tuning: %s, %d bytes" % (known[1] if known else 'not one this installer '
          'knows, kept as the unit has it', len(table)))
     mnt, ours = mount_store(adb)
     try:
@@ -1599,7 +1600,7 @@ def boot_layer_install(a, adb, parts, backup, current_boot):
         if ours:
             unmount_store(adb)
     if probe.get('store') != 'yes':
-        fail('system (p%d) holds no TECHO5 store' % SYSTEM)
+        fail('system (p%d) holds no Reverbox or TECHO5 store' % SYSTEM)
     if probe.get('board') not in ('', 'athena'):
         fail("the store is for board '%s', not athena" % probe.get('board'))
     if not (probe.get('bootctl') == 'yes' and probe.get('need0') == 'yes' and probe.get('need1') == 'yes'):
@@ -1652,7 +1653,7 @@ def boot_layer_install(a, adb, parts, backup, current_boot):
     check_techo5_boot(read_file(boot_src), os.path.basename(boot_src))
     packed = pack_uboot(boot_src, uboot_src, a.work)
     if not is_techo5_uboot(packed):
-        fail("the packed image is not recognised as TECHO5's U-Boot; nothing was written")
+        fail("the packed image is not recognised as Reverbox's U-Boot; nothing was written")
     filled = fill_slot(packed, table, 'the packed U-Boot image')
     if read_slot(filled) != table or BootImage(filled).stored_id() != BootImage(filled).computed_id():
         fail('the filled U-Boot image does not check out; nothing was written')
@@ -1673,7 +1674,7 @@ def boot_layer_install(a, adb, parts, backup, current_boot):
              '  1. save boot and misc as they are now into %s;' % folder,
              '  2. write the A/B record into misc (%s, 32 bytes at byte 2048);' % ab_words(rec),
              "  3. put each slot's kernel at slots/<x>/boot/boot.img on the store;",
-             "  4. write TECHO5's U-Boot to the boot partition (%s), in place of the kernel." % dev(BOOT),
+             "  4. write Reverbox's U-Boot to the boot partition (%s), in place of the kernel." % dev(BOOT),
              'The slots, userdata, recovery (TWRP) and the unlock are not touched otherwise. The way back:',
              'this installer with --boot-layer-off.']
     confirm(a.force, lines)
@@ -1713,7 +1714,7 @@ def boot_layer_install(a, adb, parts, backup, current_boot):
         fail('boot changed since it was saved; not writing it')
     os.remove(again)
     tries = write_partition(adb, parts, BOOT, uboot_image, uboot_want)
-    note("%s: TECHO5's U-Boot written and read back from the flash (sha256 matches%s)"
+    note("%s: Reverbox's U-Boot written and read back from the flash (sha256 matches%s)"
          % (dev(BOOT), '' if tries == 1 else ', second try'))
 
     step('first boot')
@@ -1731,7 +1732,7 @@ def boot_layer_install(a, adb, parts, backup, current_boot):
                 break
             time.sleep(5)
         if re.search(r'ab=[ab]- daemon=\d', seen):
-            note('the boot layer started slot %s, and TECHO5 runs' % re.search(r'ab=([ab])-', seen).group(1))
+            note('the boot layer started slot %s, and the system runs' % re.search(r'ab=([ab])-', seen).group(1))
         elif console.blocked:
             # Said by name when the console was there all along but could not be opened (#729): the
             # usual reason this watch sees nothing, and one the person can fix.
@@ -1752,14 +1753,14 @@ def boot_layer_off(a, adb, parts, backup, current_boot):
     folder = os.path.join(backup, 'boot-layer')
     saved = os.path.join(folder, 'p%d-boot.img' % BOOT)
     if not is_techo5_uboot(current_boot):
-        fail("boot (p%d) does not hold TECHO5's U-Boot: the unit is not on the boot layer, so there is nothing to "
+        fail("boot (p%d) does not hold the Reverbox or TECHO5 U-Boot: the unit is not on the boot layer, so there is nothing to "
              'undo' % BOOT)
     if not os.path.exists(saved):
-        fail('there is no %s, the boot partition saved by --boot-layer. Install TECHO5 again with\n'
+        fail('there is no %s, the boot partition saved by --boot-layer. Install Reverbox again with\n'
              '   --replace-uboot instead: it writes the release\'s kernel over U-Boot (and the store afresh).' % saved)
     old = read_file(saved)
     if is_techo5_uboot(old) or not is_techo5_boot(old) or read_slot(boot_image_bytes(old, saved)) is None:
-        fail("%s is not TECHO5's kernel with its amp tuning; not writing it" % saved)
+        fail("%s is not a Reverbox or TECHO5 kernel with its amp tuning; not writing it" % saved)
     note('%s: the kernel the unit ran before the boot layer' % saved)
     if a.dry_run:
         print('\nDry run: the unit and the backup check out; nothing was written to the unit.')
@@ -2480,7 +2481,7 @@ def adopt_vendor_wake(sys_img, backup_not_fire_os, device_host, ssh_configured=T
         return True
 
     if rc == VENDOR_WAKE_NO_HELPERS_RC and VENDOR_WAKE_NO_HELPERS_MARKER in lines:
-        on_line("skipped: this TECHO5 image does not include the wake-engine helpers; "
+        on_line("skipped: this image does not include the wake-engine helpers; "
                 "update to a newer image to copy Amazon's wake engine")
         return False
 
@@ -2499,13 +2500,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--serial', help="the unit's adb serial (adb devices); found, or asked for, when missing")
     ap.add_argument('--kernel', choices=('mainline', 'amazon'), default='mainline',
-                    help="mainline (default): TECHO5's 64-bit kernel on boot; amazon: keep Amazon's kernel, "
+                    help="mainline (default): Reverbox's 64-bit kernel on boot; amazon: keep Amazon's kernel, "
                     'write system only')
     ap.add_argument('--image', help='a store image you built (tools/linux/athena/mkstore.sh), .img or .img.gz')
-    ap.add_argument('--boot', help='with --image: a TECHO5 mainline boot image you built (its amp slot empty)')
+    ap.add_argument('--boot', help='with --image: a Reverbox mainline boot image you built (its amp slot empty)')
     ap.add_argument('--release', default='latest', help="without --image: a release tag, or latest, whose "
                     "signed manifest names %s and %s" % (image_name('<version>'), boot_name('<version>')))
-    ap.add_argument('--stock-boot', help="Fire OS's boot image, when the backup's boot is already TECHO5's "
+    ap.add_argument('--stock-boot', help="Fire OS's boot image, when the backup's boot is already Reverbox or TECHO5 "
                     '(the amp tuning is read from it)')
     ap.add_argument('--force-panel', action='store_true',
                     help='install the mainline kernel on a screen it is not tested on, or one it does not know')
@@ -2530,9 +2531,9 @@ def main(argv=None):
     ap.add_argument('--dry-run', action='store_true', help='check the unit and the images; write nothing')
     ap.add_argument('--force', action='store_true', help='do not ask before writing')
     ap.add_argument('--replace-uboot', action='store_true',
-                    help="write the kernel over TECHO5's U-Boot in boot (p20): back to the layout without U-Boot")
+                    help="write the kernel over the Reverbox or TECHO5 U-Boot in boot (p20): back to the layout without U-Boot")
     ap.add_argument('--boot-layer', action='store_true',
-                    help="opt-in: move a unit running TECHO5's mainline kernel to the boot layer (U-Boot in boot, "
+                    help="opt-in: move a unit running the Reverbox or TECHO5 mainline kernel to the boot layer (U-Boot in boot, "
                     'an A/B record in misc, each slot its own kernel); its store and slots are kept')
     ap.add_argument('--boot-layer-off', action='store_true',
                     help='the way back from --boot-layer: the kernel saved then back in boot, the record cleared')
@@ -2662,7 +2663,7 @@ def main(argv=None):
                  % (WRITABLE[n], ', '.join(mounted)))
     ud = userdata_dir(adb, a.dry_run)
     if ud:
-        note('userdata mounted at %s%s; TECHO5 keeps its settings in its techo5 folder'
+        note('userdata mounted at %s%s; Reverbox keeps its settings in its techo5 folder'
              % (ud, ' (read-only until you confirm)' if ud == OWN_USERDATA else ''))
         low = userdata_room(adb, ud)
         if low:
@@ -2699,24 +2700,25 @@ def main(argv=None):
     os.remove(os.path.join(a.work, 'athena-boot-now.img'))
     replacing_uboot = is_techo5_uboot(current_boot)
     if replacing_uboot and not (a.replace_uboot and mainline):
-        fail("boot (p%d) holds TECHO5's U-Boot, which starts each slot's own kernel: this installer would\n"
+        fail("boot (p%d) holds the Reverbox or TECHO5 U-Boot, which starts each slot's own kernel: this installer would\n"
              "   put a kernel over it. Install the store from the unit instead (slotctl install), or, to go\n"
              "   back to booting a kernel from p%d without U-Boot, run this again with --boot-layer-off (the\n"
              "   kernel and slots kept), or with --replace-uboot (a fresh install, the record cleared)."
              % (BOOT, BOOT))
     boot_is_techo5 = is_techo5_boot(current_boot)
-    note('boot now holds %s' % ("TECHO5's U-Boot (replaced: --replace-uboot)" if replacing_uboot else
-                                "TECHO5's mainline kernel" if boot_is_techo5 else "Amazon's kernel"))
+    note('boot now holds %s' % ("the Reverbox or TECHO5 U-Boot (replaced: --replace-uboot)" if replacing_uboot else
+                                "the Reverbox or TECHO5 mainline kernel" if boot_is_techo5 else "Amazon's kernel"))
     # A backup made with TECHO5 already on the unit holds TECHO5, not Fire OS.
     saved_img = read_file(saved_boot) if os.path.exists(saved_boot) else None
     backup_not_fire_os = saved_img is not None and (is_techo5_boot(saved_img) or is_techo5_uboot(saved_img))
     if backup_not_fire_os:
         note('WARNING: the backup in %s is NOT a Fire OS backup.\n'
-             '   It was made with TECHO5 already installed: its p%d-boot.img holds TECHO5\'s kernel, and\n'
-             '   writing it back does not bring Fire OS back. Keep the backup made before TECHO5 was first\n'
-             '   installed: that one is the way back to Fire OS.' % (folder, BOOT))
+             '   It was made with Reverbox or TECHO5 already installed: its p%d-boot.img holds that kernel, and\n'
+             '   writing it back does not bring Fire OS back. Keep the backup made before Reverbox or TECHO5 was\n'
+             '   first installed: that one is the way back to Fire OS.' % (folder, BOOT))
     if not mainline and boot_is_techo5:
-        fail("--kernel amazon needs Amazon's kernel on boot, and boot holds TECHO5's. Put Fire OS's boot back\n"
+        fail("--kernel amazon needs Amazon's kernel on boot, and boot holds a Reverbox or TECHO5 one.\n"
+             "   Put Fire OS's boot back\n"
              '   first (the way back in docs/install-athena.md: %s to boot), then run this again.' % saved_boot)
 
     # ------------------------------------------------------------------------------------ 3. images
@@ -2765,8 +2767,9 @@ def main(argv=None):
             stock_path, what = None, "Fire OS's boot on the unit"
         stock = read_file(stock_path) if stock_path else current_boot
         if is_techo5_boot(stock) or is_techo5_uboot(stock):
-            fail("%s is TECHO5's, not Fire OS's, so it has no speaker tuning to read. Pass Fire OS's boot\n"
-                 '   with --stock-boot (the p20-boot.img of the backup made before TECHO5 was first installed).' % what)
+            fail("%s is a Reverbox or TECHO5 image, not Fire OS's, so it has no speaker tuning to read. Pass\n"
+                 "   Fire OS's boot with --stock-boot (the p20-boot.img of the backup made before Reverbox or TECHO5\n"
+                 '   was first installed).' % what)
         live = compat.split()
         table, letter, desc, cfg, source = stock_amp_tuning(stock, live, what)
         live_cfg = live_speaker_config(adb)
@@ -2793,16 +2796,16 @@ def main(argv=None):
             if lk_now in states or lk_now in (LK_STOCK, LK_TECHO5):
                 note('boot logo: would be %s\'s' % name)
             else:
-                note('boot logo: not checked (the lk is neither the stock one nor TECHO5\'s, and no saved copy '
+                note('boot logo: not checked (the lk is neither the stock one nor the one with the TECHO5 boot logo, and no saved copy '
                      'says what it is)')
         print('\nDry run: the unit and the images check out; nothing was written to the unit.')
         return
 
     as_name = "as '%s'" % a.name if a.name else 'as a gift'
     lines = ["About to install Reverbox (%s) on %s (%s) %s, from TWRP." % (version, a.serial, BOARD_NAME, as_name),
-             'This writes the system partition (%s), which replaces Fire OS (or the TECHO5 there now).' % dev(SYSTEM)]
+             'This writes the system partition (%s), which replaces Fire OS (or the Reverbox or TECHO5 there now).' % dev(SYSTEM)]
     if mainline:
-        lines += ["It also writes the boot partition (%s) with TECHO5's mainline kernel." % dev(BOOT),
+        lines += ["It also writes the boot partition (%s) with Reverbox's mainline kernel." % dev(BOOT),
                   'vendor, recovery (TWRP) and the unlock are not touched; userdata only gains settings in its']
     else:
         lines += ['boot, vendor, recovery (TWRP) and the unlock are not touched; userdata only gains settings in its']
@@ -2936,7 +2939,7 @@ def main(argv=None):
             for line in o.split('\n'):
                 note(line)
         elif started and 'slot=' not in seen:
-            note('the unit started slot a, and then its console went away, as it does once TECHO5 is up. The\n'
+            note('the unit started slot a, and then its console went away, as it does once Reverbox is up. The\n'
                  "   install is probably done: check Home Assistant (a discovered ESPHome device named '%s') or\n"
                  "   the unit's setup page. If the screen says RESCUE instead, /data/techo5-linux/ on the unit has\n"
                  '   the boot logs.' % (a.name or 'this Show'))
@@ -2983,9 +2986,10 @@ def main(argv=None):
         print('Home Assistant finds it as an ESPHome device. When it asks for the encryption key, paste:\n\n    %s\n\n'
               '(kept in %s)' % (psk, key_file))
     if backup_not_fire_os:
-        print('\nWARNING: the backup in %s is NOT a Fire OS backup. It was made with TECHO5 already\n'
-              'installed, so writing it back does not return the unit to Fire OS. The way back is the backup\n'
-              'made before TECHO5 was first installed (docs/install-athena.md, "The way back to Fire OS").'
+        print('\nWARNING: the backup in %s is NOT a Fire OS backup. It was made with Reverbox or TECHO5\n'
+              'already installed, so writing it back does not return the unit to Fire OS. The way back is the\n'
+              'backup made before Reverbox or TECHO5 was first installed (docs/install-athena.md, "The way back\n'
+              'to Fire OS").'
               % folder)
         return
     restore = [('system', SYSTEM)] + ([('boot', BOOT)] if mainline else [])

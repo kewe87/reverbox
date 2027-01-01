@@ -502,7 +502,7 @@ class MadeUpStock(unittest.TestCase):
             inst.stock_amp_tuning(stock_boot(), None)
 
     def test_refuses_techo5_boot_as_stock(self):
-        with self.assertRaisesRegex(Fail, "TECHO5's"):
+        with self.assertRaisesRegex(Fail, "a Reverbox or TECHO5 image"):
             inst.stock_amp_tuning(techo5_boot(), None)
 
 
@@ -813,7 +813,7 @@ class SimulatedTWRP(unittest.TestCase):
         u2_before = u.snapshot()
         out, err = self.install(u, *self.mainline_args())
         self.assertIsNone(err, out)
-        self.assertIn("boot now holds TECHO5's", out)
+        self.assertIn("boot now holds the Reverbox or TECHO5", out)
         self.assertEqual(u.snapshot(), u2_before)
 
     def test_dry_run_writes_nothing(self):
@@ -1218,7 +1218,7 @@ class BootLayer(unittest.TestCase):
         with open(self.uboot, 'wb') as f:
             f.write(uboot_bin(b'abboot-echo-show-8-gen2-self'))
         out, err = self.run_layer(u, *self.layer_args())
-        self.assertIn("not TECHO5's athena U-Boot", err or '', out)
+        self.assertIn("not Reverbox's athena U-Boot", err or '', out)
         self.assertEqual(u.writes(), [])
 
     def test_dry_run_writes_nothing(self):
@@ -1243,7 +1243,7 @@ class BootLayer(unittest.TestCase):
             f.write(store_image())
         n = len(u.log)
         out, err = self.run_layer(u, '--image', store, '--boot', self.boot)
-        self.assertIn("holds TECHO5's U-Boot", err or '', out)
+        self.assertIn("holds the Reverbox or TECHO5 U-Boot", err or '', out)
         self.assertNotIn('of=/dev/block', ' '.join(u.log[n:]))
         # The way back: the kernel saved before, the record cleared.
         n = len(u.log)

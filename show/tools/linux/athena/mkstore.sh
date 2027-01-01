@@ -9,7 +9,7 @@
 # namespace (uidmap) and e2fsprogs; network for apk. What it makes:
 #
 #   /init                 tools/linux/athena/init (the kernel runs it)
-#   /bin, /lib, /usr ...  Alpine armv7 + dropbear, wpa_supplicant 2.9, iw, e2fsprogs, udhcpd:
+#   /bin, /lib, /usr ...  Alpine armv7 + dropbear, wpa_supplicant 2.12.2, iw, e2fsprogs, udhcpd:
 #                         the rescue environment, which never changes with an update
 #   /bin/busybox.static   PID 1's interpreter
 #   /root/.ssh/authorized_keys   <authorized_keys>: the rescue's SSH keys, and the slot's bench keys
@@ -82,11 +82,13 @@ say "base: $(basename "$mini")"
 tar -xzf "$mini" -C "$R"
 cp /etc/resolv.conf "$R/etc/resolv.conf"
 say "apk add (rescue tools)"
-"$APK" --root "$R" --arch armv7 --no-cache add dropbear iw wireless-tools e2fsprogs e2fsprogs-extra busybox-extras >/dev/null
-# wpa_supplicant 2.9 and its 1.1 libraries, as in the slots (tools/linux/README.md).
-# --force-non-repository: apk refuses a package file when the root is on a tmpfs (a work folder in /tmp).
-"$APK" --root "$R" --arch armv7 --no-cache --force-non-repository add "$INPUTS"/apks312/wpa_supplicant-2.9-*.apk \
-	"$INPUTS"/apks312/libssl1.1-*.apk "$INPUTS"/apks312/libcrypto1.1-*.apk >/dev/null
+"$APK" --root "$R" --arch armv7 --no-cache add dropbear iw wireless-tools e2fsprogs e2fsprogs-extra busybox-extras \
+	libssl3 libcrypto3 libnl3 dbus-libs pcsc-lite-libs >/dev/null
+# The slot's own wpa_supplicant (build-wpa-supplicant-show.sh), taken out of the rootfs; its libraries are above.
+mkdir -p "$WORK/wpa"
+tar -xzf "$ROOTFS" -C "$WORK/wpa" ./sbin/wpa_supplicant ./sbin/wpa_cli ./sbin/wpa_passphrase ||
+	{ echo "mkstore: the rootfs carries no wpa_supplicant of our own build" >&2; exit 1; }
+install -m 755 "$WORK"/wpa/sbin/wpa_supplicant "$WORK"/wpa/sbin/wpa_cli "$WORK"/wpa/sbin/wpa_passphrase "$R/sbin/"
 "$APK" --root "$R" --arch armv7 info -v 2>/dev/null | sort > "$R/etc/techo5-packages"
 rm -f "$R/etc/resolv.conf"
 ln -s /run/resolv.conf "$R/etc/resolv.conf"
