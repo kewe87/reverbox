@@ -542,9 +542,11 @@ type nextTurn struct {
 	// then when the device's own engine scored it, and the turn reaches back to there (historyFor).
 	// candidate is an under-threshold candidate (rather than a faint wake over the threshold), whose
 	// pre-roll reaches mic.ConfirmHistory before the ask (#832) and reports peak as its wake score.
+	// wordEnded is when a faint wake's word ended, zero when the engine does not say.
 	confirmed bool
 	candidate bool
 	peak      float64
+	wordEnded time.Time
 
 	// clarity is how clearly Nearest device heard the wake that opened it, for the turn's event (#727).
 	clarity wakeClarity
@@ -1529,7 +1531,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			slot: slot, woke: n.woke, asked: n.asked, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
 			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, replyEnd: n.replyEnd,
-			wakeToken: n.wakeToken,
+			wakeToken: n.wakeToken, wordEnded: n.wordEnded,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1899,6 +1901,10 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		return true
 	}
 	var history, afterAsk, replyHold time.Duration
+	ended := cr.ended
+	if n.confirmed {
+		ended = n.wordEnded // not the crossing's, which can be the word said again since (#1444)
+	}
 	if preAudio == nil {
 		// A wake word's turn opens a moment after the word was heard (the mute check, the ducking, the
 		// sound queued): the history covers that too.
@@ -1924,8 +1930,23 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			replyHold = followUpHold(sinceEnd, out, sinking)
 		} else {
 			history = historyFor(slot, n.followUpTone(), n.confirmed, n.waited, heard)
-			if !cr.ended.IsZero() && !n.confirmed && (!wakeword.Tones(slot, n.followUpTone()) || prerollWithSound()) {
-				history = endHistory(c.now().Sub(cr.ended))
+			// A wake Home Assistant confirmed starts there with a wake sound too, where that sends a history
+			// (holdsForTone): the request is said while it is asked, before any sound (#1444).
+			if !ended.IsZero() && (n.confirmed || !wakeword.Tones(slot, n.followUpTone()) || prerollWithSound()) {
+				atEnd := endHistory(c.now().Sub(ended))
+				if n.confirmed {
+					// Never later than the fixed reach: on a Show 8 the engine put the end of a word with the
+					// request run straight on after the request's first sound (#1444).
+					atEnd = max(atEnd, history)
+				}
+				history = atEnd
+			}
+			if n.overTurn && !n.confirmed && !holdsForTone(slot, n.followUpTone()) {
+				var sinceEnd time.Duration
+				if !ended.IsZero() {
+					sinceEnd = max(c.now().Sub(ended), 0)
+				}
+				history = max(history, min(overTurnHistory(slot, n.followUpTone(), heard, sinceEnd), c.clearOfReply()))
 			}
 		}
 		if !n.chimed.IsZero() {
@@ -1948,7 +1969,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			"chimed_early", !n.chimed.IsZero(), "wake_audio", false, "reason", "said over a turn")
 	default:
 		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", n.followUp, "on_ha", n.continued,
-			"chimed_early", !n.chimed.IsZero(), "history_ms", history.Milliseconds(), "word_end_known", !cr.ended.IsZero())
+			"chimed_early", !n.chimed.IsZero(), "history_ms", history.Milliseconds(), "word_end_known", !ended.IsZero())
 	}
 	return true
 }
@@ -3010,7 +3031,9 @@ func followUpHistory(slot int, followUp bool, sinceEnd, output time.Duration, si
 // word stage, not to speech-to-text. With or without a sound it reaches back to the score (heard), and
 // the usual 250 ms before it, as far as the microphones' history goes: mic.Held, since a confirmed wake
 // can also wait for the devices in the house to decide which one answers it (#685), and a reach of
-// only mic.Confirming lost the start of a request said straight after the word.
+// only mic.Confirming lost the start of a request said straight after the word. Where the engine says
+// the word ended before that, the turn starts at the end (endHistory): the 250 ms can be shorter than the
+// engine takes to report the word, and the request's first word was lost (#1444).
 func historyFor(slot int, followUp, confirmed bool, waited, heard time.Duration) time.Duration {
 	if confirmed {
 		return min(max(heard+mic.History, mic.History+waited), mic.Held)
@@ -3019,6 +3042,34 @@ func historyFor(slot int, followUp, confirmed bool, waited, heard time.Duration)
 		return min(max(waited, heard), mic.History+waited)
 	}
 	return mic.History + waited
+}
+
+// overTurnHistory is how far back a wake word said over a turn asks to reach. Its turn opens only once the
+// stopped run has closed (up to graceStart), and what was said meanwhile was said before any wake sound, so
+// it goes to the word's end, sinceEnd ago, with a sound too. With no end known (zero) it goes to when the
+// word was heard, and without a sound, or with the pre-roll on, the usual 250 ms before that. historyFor's
+// own limit, for a turn that opens at once, lost the "stop" of "Alexa, stop" over a reply (#1462).
+func overTurnHistory(slot int, followUp bool, heard, sinceEnd time.Duration) time.Duration {
+	if sinceEnd > 0 {
+		return endHistory(sinceEnd)
+	}
+	if !wakeword.Tones(slot, followUp) || prerollWithSound() {
+		heard += mic.History
+	}
+	return min(heard, mic.Held)
+}
+
+// clearOfReply is how much of the microphones' history is free of the reply this device just cut off. The
+// canceller takes the reply out, so with it on that is all of it; with it off, or with the reply on a
+// Bluetooth speaker, which plays on after the codec went silent, it is what came after followUpClearLag.
+// So it is with Wake word during replies off: nothing heard while the device spoke is sent then.
+func (c *conversation) clearOfReply() time.Duration {
+	sinking := c.speakerSinking()
+	deaf := config.Get().Wake.DeafInReplies
+	if c.quietAt.IsZero() || config.Get().Microphone.Cancel && !sinking && !deaf {
+		return mic.Held
+	}
+	return min(chimedAgo(max(c.now().Sub(c.quietAt), 0), followUpClearLag(c.speakerLatency(), sinking)), mic.Held)
 }
 
 // wordEndMargin is how much of the audio before a word's reported end is kept: a frame, for one that was
