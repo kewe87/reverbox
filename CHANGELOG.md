@@ -7,14 +7,15 @@ second release of December 2026. Each version's section names the TECHO5 version
 
 ## 2027.1.2
 
-Not released yet
+Released 2 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2027.1.2)
 
 This version takes selected fixes from TECHO5 v1.6.94. New since 2027.1.1:
 
 ### 📺 Echo Show 5 and 8
 
-- With the home view *Browser*, the dashboard is there at once when you speak to the Show or someone enters the room.
-  While the screen is dark it is paused instead of ended. The Show needs Reverbox View 0.8.0 or later for this.
+- Prepared for a dashboard that is there at once, with the home view *Browser*, when you speak to the Show or someone
+  enters the room, and that is paused instead of ended while the screen is dark. The firmware is ready for this; the
+  add-on it needs, Reverbox View, follows separately.
 - After a restart the dashboard loads on a dark screen too. The start logo no longer stays on the screen.
 - With the night hours set to *Never*, old weekend hours no longer apply either.
 - A DLNA video whose sound starts later plays on.

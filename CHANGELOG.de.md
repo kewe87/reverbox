@@ -8,14 +8,15 @@ aufbaut.
 
 ## 2027.1.2
 
-Noch nicht veröffentlicht
+Veröffentlicht am 2. Januar 2027 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2027.1.2)
 
 Diese Version übernimmt ausgewählte Korrekturen aus TECHO5 v1.6.94. Neu gegenüber 2027.1.1:
 
 ### 📺 Echo Show 5 und 8
 
-- Mit der Startansicht *Browser* ist das Dashboard sofort da, wenn du den Show ansprichst oder jemand ins Zimmer
-  kommt. Bei dunklem Bildschirm ist es angehalten statt beendet. Dafür braucht der Show Reverbox View 0.8.0 oder neuer.
+- Vorbereitet für ein Dashboard, das mit der Startansicht *Browser* sofort da ist, wenn du den Show ansprichst oder
+  jemand ins Zimmer kommt, und bei dunklem Bildschirm angehalten statt beendet wird. Die Firmware ist dafür bereit; das
+  nötige Add-on Reverbox View folgt gesondert.
 - Nach einem Neustart lädt das Dashboard auch bei dunklem Bildschirm. Das Startlogo bleibt nicht mehr stehen.
 - Steht die Nachtzeit auf *Never*, gelten auch alte Wochenend-Zeiten nicht mehr.
 - Ein DLNA-Video, dessen Ton erst später beginnt, läuft weiter.
