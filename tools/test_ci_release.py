@@ -485,7 +485,8 @@ class FakeGitHub:
     def __call__(self, *args):
         self.calls.append(' '.join(args))
         if args[:2] == ('api', '--paginate') and args[2].endswith('/releases'):
-            return ''.join(json.dumps({'id': i, 'tag_name': t, 'draft': d}) + '\n' for i, t, d in self.found)
+            return ''.join(json.dumps({'id': r[0], 'tag_name': r[1], 'draft': r[2], 'prerelease': any(r[3:])}) + '\n'
+                           for r in self.found)
         if args[:2] == ('api', '--paginate'):
             return ''.join(json.dumps({'name': n, 'digest': 'sha256:0' if n == self.wrong else d}) + '\n'
                            for n, d in self.assets.items())
@@ -521,7 +522,9 @@ class Publish(Temp):
                  for w in ('draft=true', 'release upload %s' % VERSION, '/releases/7/assets', 'draft=false',
                            'release upload dev')]
         self.assertEqual(order, sorted(order))
-        self.assertIn('make_latest=true', g.did('draft=false')[0])
+        self.assertIn('prerelease=true', g.did('draft=false')[0])
+        self.assertIn('make_latest=false', g.did('draft=false')[0])
+        self.assertEqual(g.did('releases/latest'), [])
         self.assertEqual(sorted(g.assets), sorted(ci.release_names(VERSION) + ['SHA256SUMS']))
         self.assertIn('<details>', g.body)
 
@@ -554,17 +557,53 @@ class Publish(Temp):
             self.publish(g)
         self.assertEqual(g.did('draft=false') + g.did('upload dev'), [])
 
-    def test_an_old_draft_is_replaced_and_neither_latest_nor_dev_moves_back(self):
-        g = FakeGitHub(found=[(1, 'dev', False), (5, VERSION, True)], dev='v2026.12.4', latest='v2027.1.1')
+    def test_an_old_draft_is_replaced_and_dev_does_not_move_back(self):
+        g = FakeGitHub(found=[(1, 'dev', False), (5, VERSION, True)], dev='v2026.12.4')
         self.publish(g)
         self.assertEqual(len(g.did('DELETE repos/kewe87/reverbox/releases/5')), 1)
-        self.assertIn('make_latest=false', g.did('draft=false')[0])
         self.assertEqual(g.did('upload dev'), [])
+
+    def test_a_published_pre_release_is_left_alone(self):
+        g = FakeGitHub(found=[(1, 'dev', False), (2, VERSION, False, True)])
+        with self.assertRaisesRegex(ci.Problem, 'published already'):
+            self.publish(g)
+        self.assertEqual(len(g.calls), 1)
 
     def test_version_order(self):
         self.assertTrue(ci.newer('v2026.12.10', 'v2026.12.9'))
         self.assertTrue(ci.newer('v2027.1.1', 'v2026.12.9'))
         self.assertFalse(ci.newer('v2026.12.3', 'v2026.12.3'))
+
+
+class Promote(Temp):
+    def promote(self, github, tag=VERSION):
+        with redirect_stdout(io.StringIO()):
+            ci.promote(tag, gh=github)
+
+    def test_releases_the_pre_release_to_everyone_and_changes_no_file(self):
+        g = FakeGitHub(found=[(5, VERSION, False, True)])
+        self.promote(g)
+        patch = g.did('PATCH')
+        self.assertEqual(patch, ['api -X PATCH repos/kewe87/reverbox/releases/5 -F prerelease=false '
+                                 '-f make_latest=true'])
+        self.assertEqual(g.did('upload') + g.did('download') + g.did('POST') + g.did('DELETE'), [])
+
+    def test_an_older_version_does_not_become_latest(self):
+        g = FakeGitHub(found=[(5, VERSION, False, True)], latest='v2027.1.1')
+        self.promote(g)
+        self.assertIn('prerelease=false', g.did('PATCH')[0])
+        self.assertIn('make_latest=false', g.did('PATCH')[0])
+
+    def test_stops(self):
+        for found, tag, why in (((), VERSION, 'there is no release'),
+                                (((5, VERSION, True),), VERSION, 'is a draft'),
+                                (((5, VERSION, True, True),), VERSION, 'is a draft'),
+                                (((5, VERSION, False),), VERSION, 'released to everyone already'),
+                                (((1, 'dev', False, True),), 'dev', 'is not a version')):
+            g = FakeGitHub(found=found)
+            with self.assertRaisesRegex(ci.Problem, why):
+                self.promote(g, tag)
+            self.assertEqual(g.did('PATCH'), [])
 
 
 def a_tar(path, members, mtime=0):

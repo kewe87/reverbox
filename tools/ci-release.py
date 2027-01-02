@@ -7,7 +7,8 @@ comparison of two builds.
     python3 tools/ci-release.py gate --tag TAG          # may this tag be released?
     python3 tools/ci-release.py rehearse --dir DIR --mkmanifest BIN --mkrescue BIN
                                                         # sign with a throwaway key, publish nothing
-    python3 tools/ci-release.py sign|verify|publish ... # the release workflow's last job
+    python3 tools/ci-release.py sign|verify|publish ... # the release workflow's last job; publishes a pre-release
+    python3 tools/ci-release.py promote --tag TAG       # by the maintainer: release that pre-release to everyone
 
 compare prints one line per file and, for archives that differ, the members that do. It needs Python 3
 only; the other commands also use git, gh or openssl, as they say.
@@ -258,7 +259,7 @@ def gh(*args):
 
 def releases(repo, gh=gh):
     """Every release of the repository, drafts too as far as the token sees them."""
-    out = gh('api', '--paginate', 'repos/%s/releases' % repo, '--jq', '.[] | {id, tag_name, draft}')
+    out = gh('api', '--paginate', 'repos/%s/releases' % repo, '--jq', '.[] | {id, tag_name, draft, prerelease}')
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
@@ -427,8 +428,33 @@ def newer(version, than):
     return a is None or b is None or a > b
 
 
+def promote(tag, repo=REPO, gh=gh):
+    """Releases a published pre-release to everyone. Builds nothing and changes no file."""
+    if not VERSION.fullmatch(tag):  # the dev release, above all
+        raise Problem('%s is not a version such as v2027.1.2' % tag)
+    found = [r for r in releases(repo, gh) if r['tag_name'] == tag]
+    if not found:
+        raise Problem('there is no release %s on %s' % (tag, repo))
+    published = [r for r in found if not r['draft']]
+    if not published:
+        raise Problem('%s is a draft; publish makes the pre-release' % tag)
+    if not published[0]['prerelease']:
+        raise Problem('%s is released to everyone already' % tag)
+    try:
+        latest = gh('api', 'repos/%s/releases/latest' % repo, '--jq', '.tag_name').strip()
+    except Problem as e:
+        if '404' not in str(e):
+            raise
+        latest = ''
+    move = newer(tag, latest)
+    gh('api', '-X', 'PATCH', 'repos/%s/releases/%d' % (repo, published[0]['id']), '-F', 'prerelease=false',
+       '-f', 'make_latest=%s' % ('true' if move else 'false'))
+    print('released %s; %s' % (tag, 'it is the latest release' if move else 'latest stays on %s' % latest))
+
+
 def publish(folder, root, version, repo=REPO, gh=gh):
-    """A draft with every file first; published only once GitHub's digests match; the dev channel last.
+    """A draft with every file first; published as a pre-release only once GitHub's digests match; the dev
+    channel last.
     Whatever fails before that leaves a draft."""
     names = release_names(version) + ['SHA256SUMS']
     check_sums(folder, release_names(version))
@@ -452,14 +478,9 @@ def publish(folder, root, version, repo=REPO, gh=gh):
     if there != want:
         wrong = sorted(n for n in set(there) | set(want) if there.get(n) != want.get(n))
         raise Problem('the draft is not what was built (%s); it stays a draft' % ', '.join(wrong))
-    try:
-        latest = gh('api', 'repos/%s/releases/latest' % repo, '--jq', '.tag_name').strip()
-    except Problem as e:
-        if '404' not in str(e):
-            raise
-        latest = ''
+    # A pre-release is never "latest", so the stable channel waits for promote.
     gh('api', '-X', 'PATCH', 'repos/%s/releases/%d' % (repo, made['id']), '-F', 'draft=false',
-       '-f', 'make_latest=%s' % ('true' if newer(version, latest) else 'false'))
+       '-F', 'prerelease=true', '-f', 'make_latest=false')
     # The dev channel moves forward with every release and never back (release.ps1).
     try:
         dev = json.loads(gh('release', 'download', 'dev', '--repo', repo, '-p', 'manifest.json', '-O', '-'))['version']
@@ -591,6 +612,7 @@ def main(argv=None):
     p.add_argument('second')
     sub.add_parser('settings')
     sub.add_parser('gate').add_argument('--tag', required=True)
+    sub.add_parser('promote').add_argument('--tag', required=True)
     for name in ('rehearse', 'sign', 'verify', 'publish'):
         p = sub.add_parser(name)
         p.add_argument('--dir', required=True)
@@ -600,6 +622,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.command == 'compare':
         return 1 if compare(a.first, a.second) else 0
+    if a.command == 'promote':
+        promote(a.tag)
+        return 0
     if a.command in ('settings', 'gate'):
         if a.command == 'gate':
             values = gate(ROOT, a.tag)

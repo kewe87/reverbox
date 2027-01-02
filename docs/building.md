@@ -299,8 +299,18 @@ from the Actions tab to build without releasing. Its last job rehearses the rele
 
 Then tag that commit of `main` with the version and push the tag. The kernels are built afresh, the checks run, and
 the last job signs the manifest, checks it against the release key in `tools/reverboxlib.py`, uploads a draft,
-compares GitHub's digests, publishes, and moves the `dev` release's manifest on. The key is the secret
+compares GitHub's digests, publishes a pre-release, and moves the `dev` release's manifest on. The key is the secret
 `REVERBOX_SIGN_KEY` (the content of the key file) in the environment `release`; limit that environment to tags `v*`.
+
+Devices on the *dev* update channel are offered the pre-release. Those on *stable* read GitHub's latest release, which
+a pre-release never is. To release it to everyone, run this with a `gh` that may write to the repository:
+
+```
+python3 tools/ci-release.py promote --tag v2027.1.2
+```
+
+It takes the pre-release mark off and makes the release the latest one, unless a newer version is that already. It
+builds nothing and changes no file.
 
 GitHub builds Linux 6.18 with `build-kernel-61.sh`. Linux 6.1 it builds from the source archive published with the
 release that has it, pinned by its sha256 in [tools/ci-build.sh](../tools/ci-build.sh), and the result has to be the
