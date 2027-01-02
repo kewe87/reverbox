@@ -8,8 +8,8 @@
 #   tools/ci-build-show.sh kernel BOARD        # -> build/kernel-BOARD
 #   tools/ci-build-show.sh helpers-key         # what cached helpers are valid for
 #   tools/ci-build-show.sh helpers             # -> build/show-helpers: GPU helper, its Mesa, JPEG decoder
-#   tools/ci-build-show.sh native-key          # what cached native programs are valid for
-#   tools/ci-build-show.sh native              # -> build/show-native: armv7 builds (quick on an arm64 machine)
+#   tools/ci-build-show.sh native-key PART     # what a cached native program is valid for (PART: ffmpeg or wpa)
+#   tools/ci-build-show.sh native PART         # -> build/show-native-PART: an armv7 build under QEMU
 #   tools/ci-build-show.sh cross-key           # what cached cross built programs are valid for
 #   tools/ci-build-show.sh cross               # -> build/show-cross
 #   tools/ci-build-show.sh programs            # -> build/show-programs.tar: the daemons and the cross built ones
@@ -189,21 +189,32 @@ kernel() {
 	cp "$work/out/mt76x8_wlan-$c-source.tar.xz" "$out/reverbox-wifi-$1-source.tar.xz"
 }
 
-# The programs built from others' sources are the same for every board, and built in two groups by where they
-# build fastest. Each group ends up as build/show-GROUP/programs.tar, which keeps their modes; a test build takes
-# it from a cache under the group's key (native-key, cross-key).
+# The programs built from others' sources are the same for every board, and built in parts, which can run side by
+# side: the two that run under QEMU while they are built (native ffmpeg, native wpa), and what is cross built.
+# Each part ends up as build/show-*/programs.tar, which keeps their modes; a test build takes it from a cache
+# under the part's key (native-key, cross-key).
 
-# What runs on the units' own processor while it is built (armv7): under QEMU on an x86_64 machine, which takes
-# most of an hour on two processors, or directly on an arm64 one that has AArch32.
+part() {
+	case "$1" in
+	ffmpeg | wpa) ;;
+	*) die "the part is ffmpeg or wpa, not '$1'" ;;
+	esac
+}
+
+# native PART: armv7 under QEMU. ffmpeg takes over half an hour on two processors, wpa_supplicant a quarter.
 native() {
+	part "$1"
 	release_settings
-	local out=$ROOT/build/show-native work=$CI_WORK/show-native
+	local out=$ROOT/build/show-native-$1 work=$CI_WORK/show-native-$1
 	rm -rf "${work:?}" "${out:?}"
 	mkdir -p "$work" "$out"
 	inputs
 	apk_static
-	CAST_SDK="$CI_WORK/show-ffmpeg" bash "$SHOW/tools/linux/build-ffmpeg.sh" -o "$work/techo5-ffmpeg-arm"
-	WPA_SDK="$CI_WORK/show-wpa" bash "$SHOW/tools/linux/build-wpa-supplicant-show.sh" -o "$work"
+	if [ "$1" = ffmpeg ]; then
+		CAST_SDK="$CI_WORK/show-ffmpeg" bash "$SHOW/tools/linux/build-ffmpeg.sh" -o "$work/techo5-ffmpeg-arm"
+	else
+		WPA_SDK="$CI_WORK/show-wpa" bash "$SHOW/tools/linux/build-wpa-supplicant-show.sh" -o "$work"
+	fi
 	tar -cf "$out/programs.tar" -C "$work" .
 }
 
@@ -251,17 +262,20 @@ armv7_repositories() {
 }
 
 native_key() {
+	part "$1"
 	show_software
+	local sources=(show/tools/linux/build-ffmpeg.sh)
+	[ "$1" = ffmpeg ] || sources=(show/tools/linux/build-wpa-supplicant-show.sh show/tools/linux/wpa-show)
 	inputs >&2
 	local repo repos index=''
 	repos=$(armv7_repositories)
 	for repo in $repos; do
 		index+=$(alpine_index "$repo" armv7)$'\n'
 	done
-	{ declare -f native
+	{ echo "$1"
+		declare -f part native
 		programs_common
-		(cd "$ROOT" && find show/tools/linux/build-ffmpeg.sh show/tools/linux/build-wpa-supplicant-show.sh \
-			show/tools/linux/wpa-show -type f | LC_ALL=C sort | xargs -d '\n' sha256sum)
+		(cd "$ROOT" && find "${sources[@]}" -type f | LC_ALL=C sort | xargs -d '\n' sha256sum)
 		echo "$index"; } | sha256sum | cut -d' ' -f1
 }
 
@@ -524,25 +538,9 @@ release_settings() {
 	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
 }
 
-# apk.static for this machine into ~/apk. fetch-inputs.py takes the x86_64 one; on another machine the same
-# package for its processor, checked against Alpine's index as fetch-inputs.py checks what it takes.
 apk_static() {
 	mkdir -p "$HOME/apk"
-	[ ! -x "$HOME/apk/apk.static" ] || return 0
-	if [ "$(uname -m)" = x86_64 ]; then
-		install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
-		return
-	fi
-	python3 - "$SHOW/tools" "$CI_WORK/dl/apk-host" "$HOME/apk/apk.static" <<'PY'
-import importlib, os, re, sys
-tools, folder, out = sys.argv[1:]
-sys.path.insert(0, tools)
-inputs = importlib.import_module('fetch-inputs')
-with open(os.path.join(tools, 'fetch-inputs.py'), encoding='utf-8') as f:
-    name, branch = re.search(r"get_apk\('(apk-tools-static-[^']+\.apk)', \w+, '(v[\d.]+)'", f.read()).groups()
-inputs.from_apk(inputs.get_apk(name, folder, branch, os.uname().machine), 'sbin/apk.static', out)
-os.chmod(out, 0o755)
-PY
+	[ -x "$HOME/apk/apk.static" ] || install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
 }
 
 # The daemons, and with them the cross built programs, into $PROGRAMS: what every board takes besides the
@@ -571,8 +569,11 @@ one_board() {
 	helpers_ready ||
 		die "no helpers built from this source in build/show-helpers (run tools/ci-build-show.sh helpers)"
 	[ -f "$PROGRAMS" ] || die "no programs in build/show-programs.tar (run tools/ci-build-show.sh programs)"
-	[ -f "$ROOT/build/show-native/programs.tar" ] ||
-		die "no native programs in build/show-native (run tools/ci-build-show.sh native)"
+	local p
+	for p in ffmpeg wpa; do
+		[ -f "$ROOT/build/show-native-$p/programs.tar" ] ||
+			die "no native programs in build/show-native-$p (run tools/ci-build-show.sh native $p)"
+	done
 	# A release's Show 5 boot images carry the rescue loader, also one that came from the cache.
 	if [ "$b" != athena ]; then
 		local c
@@ -583,7 +584,9 @@ one_board() {
 	rm -rf "${work:?}" "${out:?}"
 	mkdir -p "$work" "$out/release"
 	tar -xf "$PROGRAMS" -C "$work"
-	tar -xf "$ROOT/build/show-native/programs.tar" -C "$work/programs"
+	for p in ffmpeg wpa; do
+		tar -xf "$ROOT/build/show-native-$p/programs.tar" -C "$work/programs"
+	done
 	inputs
 	apk_static
 
@@ -643,8 +646,8 @@ kernel-key) kernel_key "${1:-}" ;;
 kernel) kernel "${1:-}" ;;
 helpers-key) helpers_key ;;
 helpers) helpers ;;
-native-key) native_key ;;
-native) native ;;
+native-key) native_key "${1:-}" ;;
+native) native "${1:-}" ;;
 cross-key) cross_key ;;
 cross) cross ;;
 programs) common ;;

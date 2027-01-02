@@ -874,10 +874,13 @@ class ShowProgramKeys(Temp):
         for name in set(self.NATIVE + self.CROSS):
             put(os.path.join(self.root, 'show', 'tools', 'linux', name), 'ALPINE=3.25.1\n')
 
+    COMMANDS = (['native-key', 'ffmpeg'], ['native-key', 'wpa'], ['cross-key'])
+
     def keys(self, **env):
+        """The keys of ffmpeg, wpa_supplicant and the cross built programs."""
         out = []
-        for command in ('native-key', 'cross-key'):
-            r = subprocess.run(['bash', os.path.join(self.root, 'tools', 'ci-build-show.sh'), command], check=True,
+        for command in self.COMMANDS:
+            r = subprocess.run(['bash', os.path.join(self.root, 'tools', 'ci-build-show.sh')] + command, check=True,
                                capture_output=True, text=True,
                                env=dict(os.environ, CI_WORK=os.path.join(self.tmp, 'work'), **env))
             self.assertRegex(r.stdout, r'^[0-9a-f]{64}\n$')
@@ -887,36 +890,38 @@ class ShowProgramKeys(Temp):
     def test_every_input_changes_the_key_of_what_is_built_from_it(self):
         before = self.keys()
         self.assertEqual(self.keys(), before)
-        self.assertNotEqual(before[0], before[1])
-        files = {('tools', 'linux', n): (n in self.NATIVE, n in self.CROSS) for n in self.NATIVE + self.CROSS}
-        files[('tools', 'fetch-inputs.py')] = files[('tools', 'techo5lib.py')] = (True, True)
+        self.assertEqual(len(set(before)), 3)
+
+        def changed(**env):
+            return tuple(a != b for a, b in zip(self.keys(**env), before))
+
+        files = {('tools', 'linux', n): (n == 'build-ffmpeg.sh', n in self.NATIVE and n != 'build-ffmpeg.sh',
+                                         n in self.CROSS) for n in self.NATIVE + self.CROSS}
+        files[('tools', 'fetch-inputs.py')] = files[('tools', 'techo5lib.py')] = (True, True, True)
         for name, used in files.items():
             path = os.path.join(self.root, 'show', *name)
             original = ci.read_text(path)
             put(path, original + '# changed\n')
-            after = self.keys()
-            self.assertEqual((after[0] != before[0], after[1] != before[1]), used, name)
+            self.assertEqual(changed(), used, name)
             put(path, original)
-        # The daemons are built every time, so their source is in neither key.
+        # The daemons are built every time, so their source is in no key.
         put(os.path.join(self.root, 'show', 'echod', 'cmd', 'echod', 'main.go'), 'package main\n')
-        self.assertEqual(self.keys(), before)
+        self.assertEqual(changed(), (False, False, False))
         # Alpine's packages, and the runner's image.
-        self.assertEqual([a != b for a, b in zip(self.keys(INDEX_ADDED='new'), before)], [True, True])
-        after = self.keys(INDEX_ADDED='new', INDEX_OF='aarch64')
-        self.assertEqual([a != b for a, b in zip(after, before)], [False, True])
-        self.assertEqual([a != b for a, b in zip(self.keys(ImageVersion='20990101.1'), before)], [True, True])
+        self.assertEqual(changed(INDEX_ADDED='new'), (True, True, True))
+        self.assertEqual(changed(INDEX_ADDED='new', INDEX_OF='aarch64'), (False, False, True))
+        self.assertEqual(changed(ImageVersion='20990101.1'), (True, True, True))
         # The recipe in the script itself, and what it pins.
-        for old, new, used in (('WPA_SDK="$CI_WORK/show-wpa"', 'WPA_SDK="$CI_WORK/other"', (True, False)),
-                               ('\nZIG_SHA256=', '\nZIG_SHA256=0', (False, True))):
+        for old, new, used in (('WPA_SDK="$CI_WORK/show-wpa"', 'WPA_SDK="$CI_WORK/other"', (True, True, False)),
+                               ('\nZIG_SHA256=', '\nZIG_SHA256=0', (False, False, True))):
             self.assertIn(old, self.script)
             put(os.path.join(self.root, 'tools', 'ci-build-show.sh'), self.script.replace(old, new, 1))
-            after = self.keys()
-            self.assertEqual((after[0] != before[0], after[1] != before[1]), used, old)
+            self.assertEqual(changed(), used, old)
 
     def test_no_key_without_alpines_index(self):
         put(os.path.join(self.root, 'tools', 'linux', 'netfetch.py'), 'import sys\nsys.exit("no network")\n')
-        for command in ('native-key', 'cross-key'):
-            r = subprocess.run(['bash', os.path.join(self.root, 'tools', 'ci-build-show.sh'), command],
+        for command in self.COMMANDS:
+            r = subprocess.run(['bash', os.path.join(self.root, 'tools', 'ci-build-show.sh')] + command,
                                capture_output=True, text=True,
                                env=dict(os.environ, CI_WORK=os.path.join(self.tmp, 'work')))
             self.assertNotEqual(r.returncode, 0, command)

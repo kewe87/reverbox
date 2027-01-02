@@ -218,15 +218,19 @@ jobs:
           retention-days: 1
 
   # The programs every Echo Show takes, built once and cached by what they are built from (native-key,
-  # cross-key). The armv7 ones run while they are built: an arm64 machine does that itself, where an x86_64 one
-  # would need QEMU and most of an hour. QEMU is left out here, so a machine without AArch32 fails at once.
+  # cross-key). ffmpeg and wpa_supplicant for armv7 run under QEMU while they are built, which is slow, so each
+  # has a job of its own. (GitHub's arm64 machines do not run armv7 programs.)
   show-native:
     needs: settings
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        part: [ffmpeg, wpa]
     env:
       VERSION: ${{ needs.settings.outputs.version }}
       TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,25 +238,25 @@ jobs:
       - name: Install what the builds need
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q uidmap
+          sudo apt-get install -y -q qemu-user-static binfmt-support uidmap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - id: key
         run: |
-          key=$(bash tools/ci-build-show.sh native-key)
-          echo "key=show-native-$key" >> "$GITHUB_OUTPUT"
+          key=$(bash tools/ci-build-show.sh native-key "$PART")
+          echo "key=show-native-$PART-$key" >> "$GITHUB_OUTPUT"
       - id: cache
         if: ${{ inputs.no_cache != true }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/show-native
+          path: build/show-native-${{ matrix.part }}
           key: ${{ steps.key.outputs.key }}
-      - name: Build ffmpeg and wpa_supplicant
+      - name: Build it
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        run: bash tools/ci-build-show.sh native
+        run: bash tools/ci-build-show.sh native "$PART"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: show-native
-          path: build/show-native
+          name: show-native-${{ matrix.part }}
+          path: build/show-native-${{ matrix.part }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -330,8 +334,12 @@ jobs:
           path: build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: show-native
-          path: build/show-native
+          name: show-native-ffmpeg
+          path: build/show-native-ffmpeg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: show-native-wpa
+          path: build/show-native-wpa
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: show-helpers
