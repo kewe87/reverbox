@@ -22,8 +22,8 @@ const Name = "Reverbox"
 const upstream = "TECHO5"
 
 // product finds the product's name, and with it the word that makes it the name of another program,
-// one on the phone, the computer or the tablet, which keeps its own.
-var product = regexp.MustCompile(upstream + `([ -](?:Cast|Deck|Panel))?`)
+// which keeps its own (others: brand_reverbox_echo.go, brand_reverbox_panel.go).
+var product = regexp.MustCompile(upstream + `([ -](?:` + others + `))?`)
 
 // catalogKeys are the lines about the add-on catalog, which is TECHO5's own, kept and looked over by
 // its maintainers: they keep saying so. So does the line naming the version an add-on needs: those are

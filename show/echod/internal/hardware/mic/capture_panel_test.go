@@ -3,7 +3,10 @@
 package mic
 
 import (
+	"bytes"
+	"log/slog"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +37,67 @@ func TestNoLineUpWhileTheSpeakerIsDown(t *testing.T) {
 	}
 	if c.offset == at {
 		t.Error("the reference never caught up with the writer once it moved again")
+	}
+}
+
+// appBytes is the app's microphone stream as a test hands it over.
+type appBytes struct {
+	net.Conn
+	r bytes.Reader
+}
+
+func (a *appBytes) Read(p []byte) (int, error)      { return a.r.Read(p) }
+func (a *appBytes) SetReadDeadline(time.Time) error { return nil }
+
+// While the app is not recording it sends zeros a little slower than the speaker plays. Nothing is
+// lined up against them or said about it, and the reference is lined up once when sound is back.
+func TestNoLineUpWhileTheAppIsNotRecording(t *testing.T) {
+	const frames = 320 // 20 ms
+	var said bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
+	defer slog.SetDefault(was)
+	// As the listen gate has it: the flat watch holds still meanwhile.
+	SetDeaf(true)
+	defer SetDeaf(false)
+
+	app := &appBytes{}
+	c := &socketCapture{conn: app}
+	p := make([]byte, frames*Channels*Bits/8)
+	// read has one read's worth of the app's stream arrive while the speaker plays played samples.
+	read := func(v byte, played int) {
+		t.Helper()
+		app.r.Reset(bytes.Repeat([]byte{v}, frames*2))
+		loopback.Played.Write(make([]int16, played))
+		if _, err := c.Read(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linedUp := func() int { return strings.Count(said.String(), "lined up again") }
+	at := func() int64 { return int64(loopback.Played.Written()) - (c.read - frames) - c.lag }
+
+	for range 100 {
+		read(1, frames)
+	}
+	for range 1500 { // half a minute dark, the zeros 2.5 % slow
+		read(0, frames+8)
+	}
+	if n := linedUp(); n != 0 {
+		t.Errorf("lined up %d times with nothing recorded", n)
+	}
+
+	SetDeaf(false)
+	loopback.Played.Write(make([]int16, Rate/4)) // the app takes the microphone up: nothing arrives
+	read(1, frames)
+	if c.offset != at() {
+		t.Errorf("after the dark the reference is %d samples off", at()-c.offset)
+	}
+	resumed := c.offset
+	for range 500 {
+		read(1, frames)
+	}
+	if c.offset != resumed || linedUp() != 0 {
+		t.Errorf("lined up again after that: offset moved %d, %d messages", c.offset-resumed, linedUp())
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/brand"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
 )
 
@@ -57,7 +58,7 @@ func (u *Firmware) appSays(running, offered string) {
 		u.appOffered, latest = offered, offered
 	}
 	u.mu.Unlock()
-	u.entity.Set(esphome.UpdateState{CurrentVersion: layout.Version, LatestVersion: latest, Title: "TECHO5 Panel"})
+	u.entity.Set(esphome.UpdateState{CurrentVersion: layout.Version, LatestVersion: latest, Title: brand.Text("TECHO5 Panel")})
 }
 
 // appFailed is Android's answer to an install the app committed, when it is not a success: logged in

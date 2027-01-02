@@ -5,6 +5,8 @@ type Microphone struct {
 	// ASP is the persisted user selection; fallback never overwrites it.
 	ASP   ASPMode `json:"asp,omitempty"`
 	Muted bool    `json:"muted"`
+	// OnlyScreenOn is whether the device listens only while its screen is on (feature/listengate).
+	OnlyScreenOn bool `json:"only_screen_on,omitempty"`
 	// MutedByButton is whether the button's latch was on when the mute was last saved, so a power cut,
 	// which takes the latch with it, does not bring a Dot muted with the button back live.
 	MutedByButton bool `json:"muted_by_button,omitempty"`
@@ -151,6 +153,10 @@ func (w MicrophoneWriter) Muted(v bool) error {
 // MuteState saves the mute and who made it in one write.
 func (w MicrophoneWriter) MuteState(muted, byButton bool) error {
 	return w.st.Update(func(c *Config) { c.Microphone.Muted, c.Microphone.MutedByButton = muted, byButton })
+}
+
+func (w MicrophoneWriter) OnlyScreenOn(v bool) error {
+	return w.st.Update(func(c *Config) { c.Microphone.OnlyScreenOn = v })
 }
 
 func (w MicrophoneWriter) LEDBright(v bool) error {

@@ -146,6 +146,7 @@ var registered = []string{
 	"media_on_turn",
 	"memory_available",
 	"metrics_interval",
+	"listen_only_with_screen_on",
 	"mic_mute",
 	"microphone_asp_active",
 	"microphone_asp_selected",

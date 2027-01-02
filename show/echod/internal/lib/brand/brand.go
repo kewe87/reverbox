@@ -11,6 +11,9 @@ const Name = "TECHO5"
 // Text is s as this build words it.
 func Text(s string) string { return s }
 
+// Own is Text for what only a panel rewords: its edition's other devices show it as written.
+func Own(s string) string { return s }
+
 // Version is v as a person reads it: as it is.
 func Version(v string) string { return v }
 

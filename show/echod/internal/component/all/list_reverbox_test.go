@@ -52,10 +52,11 @@ func TestReverboxListFollowsTheOriginal(t *testing.T) {
 		}
 	}
 	want = slices.DeleteFunc(want, func(p string) bool { return slices.Contains(leftOut, p) })
-	got := imports(t, "all_reverbox.go")
+	// A panel has all_reverbox_panel.go's besides.
+	got := append(imports(t, "all_reverbox.go"), imports(t, "all_reverbox_panel.go")...)
 	slices.Sort(want)
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
-		t.Errorf("all_reverbox.go\n got: %s\nwant: %s", strings.Join(got, " "), strings.Join(want, " "))
+		t.Errorf("all_reverbox.go and all_reverbox_panel.go\n got: %s\nwant: %s", strings.Join(got, " "), strings.Join(want, " "))
 	}
 }

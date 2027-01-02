@@ -1,4 +1,4 @@
-//go:build !reverbox && !dot
+//go:build (!reverbox || panel) && !dot
 
 package display
 

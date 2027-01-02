@@ -26,6 +26,9 @@ type sealingRig struct {
 
 func newSealingRig(t *testing.T, version string) *sealingRig {
 	t.Helper()
+	if wasmHost {
+		t.Skip("a Panel boxes no program, so there is none to seal: its add-ons are wasm modules")
+	}
 	world := isolationWorld(t, nil)
 	oldStart, oldChown := start, chown
 	t.Cleanup(func() { start, chown = oldStart, oldChown })

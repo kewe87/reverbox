@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/brand"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
@@ -89,7 +90,7 @@ func TestBuiltinSkinsTableAndLooks(t *testing.T) {
 		{label: "Synthwave", value: skinSynthwave, font: "exo"},
 		{label: "HAL 9000", value: skinHAL, font: ""},
 		{label: "Commodore 64", value: skinC64, font: fonts.C64},
-		{label: "TECHO5 BASIC", value: skinBASIC, font: fonts.C64},
+		{label: brand.Own("TECHO5 BASIC"), value: skinBASIC, font: fonts.C64},
 		{label: "Prairie", value: skinPrairie, font: "overpass"},
 		{label: "Control room", value: skinControl, font: "inter"},
 		{label: "Big and plain", value: skinPlain, font: "inter"},

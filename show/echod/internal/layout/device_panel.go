@@ -31,10 +31,9 @@ const (
 	// LogTag is the daemon's logcat tag: `adb logcat -s techo5`.
 	LogTag = "techo5"
 
+	// Manufacturer leads the ESPHome project name, which Home Assistant takes its maker from and the
+	// blueprints select devices by: it is the same on every device, whatever the edition is called.
 	Manufacturer = "TECHO5"
-
-	// DefaultName is the fallback display name when a device has none recorded.
-	DefaultName = "TECHO5 Panel"
 )
 
 // StateDir is the app's files directory, which the app starts echod with as HOME and as its working
@@ -73,7 +72,7 @@ var AnimationScripts = []string{}
 // the system properties an app may read.
 var (
 	Board = getprop("ro.product.device", "android")
-	Model = "TECHO5 Panel (" + getprop("ro.product.model", "Android") + ")"
+	Model = modelName + " (" + getprop("ro.product.model", "Android") + ")"
 )
 
 // ZoneDB is Android's packed zone database ("tzdata"): the APEX copy that system updates keep

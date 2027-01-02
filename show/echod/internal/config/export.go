@@ -169,7 +169,8 @@ func Restored(cur Config, file []byte, model string) (Restoration, error) {
 	if err := json.Unmarshal(f.Settings, &c); err != nil {
 		return Restoration{}, fmt.Errorf("the settings in that file could not be read: %w", err)
 	}
-	other := f.Model != "" && f.Model != model
+	// A file written before the edition's name holds the same device's model.
+	other := f.Model != "" && brand.Text(f.Model) != brand.Text(model)
 	if other {
 		// A level saved by a device whose night light was never on the old scale is already on the new
 		// one: the Spot's rescale must not run on it a second time.
@@ -525,6 +526,8 @@ func KeepOwn(c *Config, from Config) {
 	c.Speaker.GainDB = from.Speaker.GainDB
 	c.Microphone.Muted = from.Microphone.Muted
 	c.Microphone.MutedByButton = from.Microphone.MutedByButton
+	// And when the microphones close by themselves: a file does not have the device listen more.
+	c.Microphone.OnlyScreenOn = from.Microphone.OnlyScreenOn
 
 	c.Alarms.Snoozed = slices.Clone(from.Alarms.Snoozed)
 	// Which occurrence is left out is the device's own, like a snooze: it is what this device is in

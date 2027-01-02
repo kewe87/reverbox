@@ -1,4 +1,4 @@
-//go:build !reverbox && !dot
+//go:build (!reverbox || panel) && !dot
 
 package display
 
@@ -15,9 +15,9 @@ import (
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
-// Who has the home screen and what it shows itself, outside the Reverbox edition (homeview_reverbox.go
-// there): the add-on chosen on Clock style, which keeps the screen over what it claimed where the owner
-// turns on Home view keeps the screen. It is off otherwise.
+// Who has the home screen and what it shows itself, outside the Reverbox edition's Show
+// (homeview_reverbox.go there) and on every panel: the add-on chosen on Clock style, which keeps the
+// screen over what it claimed where the owner turns on Home view keeps the screen. It is off otherwise.
 
 func init() { component.Register(component.Device, keepSetting(), component.Order(61)) }
 

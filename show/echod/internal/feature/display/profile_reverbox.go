@@ -19,23 +19,11 @@ func init() {
 }
 
 // showAllRow is the General card's row for "Show all settings", homeViewRow the Display card's for Home
-// view (homeview_reverbox.go).
+// view (homeview_reverbox.go; a panel has none, homeview_reverbox_panel.go).
 const (
 	showAllRow  = "showall"
 	homeViewRow = "homeview"
 )
-
-// homeViewSettingRow is the Display card's row for Home view. A tap changes it.
-func homeViewSettingRow() settingRow {
-	row := settingRow{id: homeViewRow, label: tr("reverbox_home_view"), sub: tr("reverbox_home_view_sub"),
-		kind: ctlChoice, value: tr("reverbox_standard")}
-	if homeViewAddon() == "" {
-		row.sub = tr("reverbox_home_view_none")
-	} else if v, _ := homeViewWanted(config.Get()); v == config.HomeViewBrowser {
-		row.value = tr("reverbox_browser")
-	}
-	return row
-}
 
 // profileCard is v without the rows the profile keeps out of sight, and without a heading that is left
 // with none. The General card gets "Show all settings" at its head.
@@ -50,7 +38,7 @@ func profileCard(v cardView) cardView {
 			kind: ctlToggle, on: config.Get().Profile.ShowAll})
 	}
 	if v.title == tr(categoryTitleKeys[catDisplay]) {
-		rows = append(rows, homeViewSettingRow())
+		rows = append(rows, homeViewRows()...)
 	}
 	// emptied is whether the group under the last heading lost rows and has none left.
 	emptied := false
@@ -112,14 +100,7 @@ func profileSaid(key, line string) string {
 // profileTap takes a tap on a row the profile added.
 func (d *Display) profileTap(id string) bool {
 	if id == homeViewRow {
-		if homeViewAddon() == "" {
-			return true // the row says why
-		}
-		v := config.HomeViewBrowser
-		if now, _ := homeViewWanted(config.Get()); now == config.HomeViewBrowser {
-			v = config.HomeViewStandard
-		}
-		homeViewSetting().choose(v)
+		homeViewTap()
 		return true
 	}
 	if id != showAllRow {

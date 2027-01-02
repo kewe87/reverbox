@@ -13,4 +13,6 @@ func ProfileDefaults(c *Config) {
 	c.Home.Weather = WeatherOff
 	// It shows what comes up on the screen too.
 	c.Screen.HomeView = HomeViewBrowser
+	// What a panel starts with besides (profile_reverbox_panel.go).
+	panelDefaults(c)
 }

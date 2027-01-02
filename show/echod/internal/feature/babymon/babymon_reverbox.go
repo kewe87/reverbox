@@ -22,3 +22,6 @@ func Shown() bool { return false }
 
 // Dim is whether the ring is dimmed for somebody listening: it is not.
 func Dim() bool { return false }
+
+// Listening is whether anybody is listening now: nobody is.
+func Listening() bool { return false }

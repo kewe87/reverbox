@@ -3,7 +3,6 @@
 package setup
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
@@ -18,7 +17,6 @@ func TestReverboxSetupPages(t *testing.T) {
 		// The original catalog among the add-on sources, by its own name, and what came from it.
 		`<strong>TECHO5</strong> <code>github.com/HuskerMinion/techo5</code>`,
 		trf("addonsrc_from_s_s", "TECHO5", "github.com/HuskerMinion/techo5")}
-	otherPrograms := regexp.MustCompile(`TECHO5[ -](?:Cast|Deck|Panel)`)
 	for name, page := range pages {
 		if !strings.Contains(page, "<title>Reverbox setup</title>") {
 			t.Errorf("%s: not the title", name)

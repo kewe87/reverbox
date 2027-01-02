@@ -1,4 +1,4 @@
-//go:build !dot && (!reverbox || spot)
+//go:build !dot && (!reverbox || spot || panel)
 
 package display
 

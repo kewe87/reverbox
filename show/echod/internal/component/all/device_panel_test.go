@@ -44,6 +44,8 @@ var notOnPanel = []string{
 	// A tablet has no mute light, so its header always says the microphone is off (feature/display
 	// mic_off_pill.go).
 	"screen_microphone_off",
+	// Crashes are read from a Linux image's logs (feature/crashreport).
+	"crashes_7d", "last_crash",
 }
 
 // onlyOnPanel is what a panel adds: Android can silence a tablet's microphone under the app.

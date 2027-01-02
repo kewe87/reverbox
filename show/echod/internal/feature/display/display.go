@@ -3473,6 +3473,7 @@ func (d *Display) frame() (next time.Duration) {
 	defer d.addonSettle()
 	d.picturesDrawn = false
 	defer d.picturesDone()
+	defer d.screenStateFrame()() // PANEL SCREEN STATE SEAM: what a Panel's app is told the screen shows
 	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
 	if d.handBack.Swap(false) {
 		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
@@ -4094,6 +4095,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Lock()
 	d.callShown = s.callButton
 	d.mu.Unlock()
+	d.screenStateScene(&s) // PANEL SCREEN STATE SEAM
 
 	cycleEligible := styleCycleEligible(&s, boring, d.answerUp(now))
 	if d.styleCycleStep(now, cycleEligible) {

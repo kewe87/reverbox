@@ -4,8 +4,11 @@ package config
 // itself, and so Use in tests, leaves a missing file at Defaults.
 func loadDevice(path string) (*Store, error) {
 	st, err := Load(path)
-	if st.missing {
+	switch {
+	case st.missing:
 		st.c.newDevice()
+	case err == nil:
+		st.c.adoptEdition()
 	}
 	return st, err
 }

@@ -105,7 +105,7 @@ func TestWhichRowsAreEveryday(t *testing.T) {
 	// Other systems, and the voice side: behind the PIN wherever they are drawn.
 	behind := []string{"wakesens", "wakesensplaying", "wakeinreplies", "speakergain", "sendspin", "sendspindelay", "airplayvolume",
 		"follow", "camerasound", "callbutton", "micoff", "mutering", "roomlights", "cal_", "cal_some_later_row",
-		"presence", "photofolder", "subfolders", "immichfav", "calendars", "calpopcals", "screenlang", "weather",
+		"presence", "screenlisten", "photofolder", "subfolders", "immichfav", "calendars", "calpopcals", "screenlang", "weather",
 		"timezone", "callring", "recordword", "recordslot", "recordcount", "recordgap", "takes", "airplay", "spotify", "dlna",
 		"settingslock", "ssh", "updates", "restart", "tabletapps",
 		"androidsettings", "camtest", "", "unknown"}

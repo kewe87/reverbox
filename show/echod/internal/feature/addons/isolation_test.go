@@ -389,7 +389,11 @@ func TestFenceChain(t *testing.T) {
 		}
 	}
 
-	// What a daemon that went down left behind goes at the next start; other chains stay.
+	// What a daemon that went down left behind goes at the next start; other chains stay. A Panel has no
+	// firewall to clean up (firewall.go, wasmHost).
+	if wasmHost {
+		return
+	}
 	for _, tool := range tools {
 		_ = tables.run(tool, "-N", "RVB-NET-30007")
 		_ = tables.run(tool, "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "30007", "-j", "RVB-NET-30007")
@@ -493,6 +497,9 @@ func TestSwitchedOff(t *testing.T) {
 // An add-on whose box cannot be built is not started without it: it is tried again, given up on, and
 // the card says why.
 func TestNeverStartedWithoutItsBox(t *testing.T) {
+	if wasmHost {
+		t.Skip("a Panel builds no box: a wasm module is contained by the runtime")
+	}
 	r := newRig(t)
 	isolationWorld(t, nil)
 	v := r.version("reverbox-view", "0.1.0", nil)

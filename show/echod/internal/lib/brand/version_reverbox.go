@@ -38,7 +38,7 @@ func Version(v string) string {
 	if m == nil {
 		return v
 	}
-	if year, _ := strconv.Atoi(m[2]); year < 2000 {
+	if year, _ := strconv.Atoi(m[2]); year < 2000 && !appNumbered {
 		// TECHO5's own, in a slot from before this edition; v0.0.0-dev and the like never get here.
 		return upstream + " " + m[1]
 	}

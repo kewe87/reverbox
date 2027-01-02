@@ -1,4 +1,4 @@
-//go:build reverbox && !dot && !spot
+//go:build reverbox && !dot && !spot && !panel
 
 package display
 

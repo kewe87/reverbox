@@ -1,4 +1,4 @@
-//go:build reverbox && !dot
+//go:build reverbox && !dot && !panel
 
 package display
 
@@ -107,6 +107,32 @@ func (h *homeViewSelect) choose(v string) {
 	if wake != nil {
 		wake()
 	}
+}
+
+// homeViewSettingRow is the Display card's row for Home view. A tap changes it.
+func homeViewSettingRow() settingRow {
+	row := settingRow{id: homeViewRow, label: tr("reverbox_home_view"), sub: tr("reverbox_home_view_sub"),
+		kind: ctlChoice, value: tr("reverbox_standard")}
+	if homeViewAddon() == "" {
+		row.sub = tr("reverbox_home_view_none")
+	} else if v, _ := homeViewWanted(config.Get()); v == config.HomeViewBrowser {
+		row.value = tr("reverbox_browser")
+	}
+	return row
+}
+
+func homeViewRows() []settingRow { return []settingRow{homeViewSettingRow()} }
+
+// homeViewTap takes a tap on that row.
+func homeViewTap() {
+	if homeViewAddon() == "" {
+		return // the row says why
+	}
+	v := config.HomeViewBrowser
+	if now, _ := homeViewWanted(config.Get()); now == config.HomeViewBrowser {
+		v = config.HomeViewStandard
+	}
+	homeViewSetting().choose(v)
 }
 
 // homeViewRefresh follows the installed add-ons changing.

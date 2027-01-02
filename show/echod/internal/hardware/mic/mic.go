@@ -520,7 +520,7 @@ func (s *Source) Run(ctx context.Context) error {
 			}
 		}
 		// One SoftwareCut policy decision at the shared native/stock boundary.
-		n, cut, err := readCaptured(pcm, raw, privacy.SoftwareCut, visit)
+		n, cut, err := readCaptured(pcm, raw, silenced, visit)
 		if err != nil {
 			// An invalid native descriptor must fail only External, not stock.
 			// readCaptured returns an already valid stock frame if n > 0.
@@ -585,7 +585,7 @@ func (s *Source) reportDrops() {
 // broadcast hands the frame to every listener, dropping it for any that is behind. The mono mix is
 // only computed when something wants it.
 func (s *Source) broadcast(raw []byte) {
-	s.broadcastWithCut(raw, privacy.SoftwareCut())
+	s.broadcastWithCut(raw, silenced())
 }
 
 // broadcastWithCut shares the capture block's single SoftwareCut decision.

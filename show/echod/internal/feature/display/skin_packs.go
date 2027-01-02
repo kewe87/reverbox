@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/brand"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
@@ -130,7 +131,7 @@ func loadBuiltinSkins() skinSet {
 		if pack.ID != id {
 			panic(fmt.Sprintf("display: built-in skin pack %q has id %q", id, pack.ID))
 		}
-		set.choices = append(set.choices, skinChoice{label: pack.Name, value: pack.ID, font: pack.Font})
+		set.choices = append(set.choices, skinChoice{label: brand.Own(pack.Name), value: pack.ID, font: pack.Font})
 		set.packs[pack.ID] = pack
 		set.looks[pack.ID] = packLook(pack)
 	}

@@ -107,7 +107,7 @@ func TestWeatherPageChoiceAndReset(t *testing.T) {
 	}
 	h.addons = []addonhost.StandInAddon{{ID: "techo5-weather", Name: "Live Weather", Pages: []string{addonapi.StandInWeather}}}
 	refreshStandIns()
-	if got := weatherPageLabels(); !slices.Equal(got, []string{"TECHO5", "Live Weather (Add-on)"}) {
+	if got := weatherPageLabels(); !slices.Equal(got, []string{standinTECHO5, "Live Weather (Add-on)"}) {
 		t.Fatalf("Weather page offers %q", got)
 	}
 	d.setWeatherPage("Live Weather (Add-on)")

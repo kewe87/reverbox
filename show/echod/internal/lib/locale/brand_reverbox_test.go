@@ -3,13 +3,9 @@
 package locale
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
-
-// otherPrograms are names of programs on a phone, a computer or a tablet, which keep their own.
-var otherPrograms = regexp.MustCompile(`TECHO5[ -](?:Cast|Deck|Panel)`)
 
 // No line of any language shows TECHO5, but for other programs' names and the lines about TECHO5's own
 // add-on catalog.

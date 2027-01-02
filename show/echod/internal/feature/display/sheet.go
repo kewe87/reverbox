@@ -256,9 +256,11 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 		// Without a microphone there is no voice to set up and no intercom to turn away: only the
 		// sounds for timers are left of the Voice group.
 		if hasMicrophone() {
+			rows = append(rows,
+				settingRow{label: tr("voice"), kind: ctlHeading},
+				settingRow{id: "mic", label: tr("microphone"), sub: tr("the_mute_button_does_this_too"), kind: ctlToggle, on: !st.muted, value: mic})
+			rows = append(rows, screenListenRows()...)
 			rows = append(rows, []settingRow{
-				{label: tr("voice"), kind: ctlHeading},
-				{id: "mic", label: tr("microphone"), sub: tr("the_mute_button_does_this_too"), kind: ctlToggle, on: !st.muted, value: mic},
 				{id: "wakeword", label: tr("wake_word"), sub: repeatedWordNote(), kind: ctlChoice, value: st.wakeWord},
 				{id: "wakesens", label: tr("wake_word_threshold"), sub: tr("higher_wakes_by_mistake_less_often"), kind: ctlStepper,
 					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).ThresholdAt())},
@@ -452,6 +454,7 @@ func generalRows(sv sheetView) []settingRow {
 	// A panel's tablet has settings of its own, which the panel as its home screen keeps out of reach.
 	rows = append(rows, androidSettingsRows(st.now)...)
 	rows = append(rows, tabletAppsRows()...)
+	rows = append(rows, serviceRows(st.now)...)
 	return append(rows,
 		restart,
 		giftResetRow(st.now),
@@ -1375,6 +1378,8 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		}
 	case "mic":
 		mute.Get().Flip()
+	case "screenlisten":
+		screenListenTap()
 	case "recordword", "recordslot", "recordcount", "recordgap":
 		recordWordTap(id, p)
 	case "speakergain":
@@ -1524,6 +1529,8 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		androidSettingsTap()
 	case "tabletapps":
 		tabletAppsTap(d)
+	case "svc_settings", "svc_reload", "svc_restart", "svc_reboot":
+		serviceTap(id)
 	case "restart":
 		d.mu.Lock()
 		armed := !d.restartArm.IsZero() && time.Since(d.restartArm) < restartWindow

@@ -419,7 +419,11 @@ func TestTheSameAddonInTwoSources(t *testing.T) {
 	if err := r.installFrom(s.id(), "garden"); err == nil {
 		t.Fatal("both were installed")
 	}
-	uid := r.procs.last().spec.Cred.UID
+	// A Panel gives out no user ids (wasmHost): what is kept is all there is to hand over there.
+	var uid uint32
+	if !wasmHost {
+		uid = r.procs.last().spec.Cred.UID
+	}
 	secret := filepath.Join(r.dir("garden"), "state", "login")
 	if err := os.WriteFile(secret, []byte("token"), 0o600); err != nil {
 		t.Fatal(err)
@@ -443,7 +447,7 @@ func TestTheSameAddonInTwoSources(t *testing.T) {
 	if exists(secret) {
 		t.Error("the other source's add-on was handed the login")
 	}
-	if now := r.procs.last().spec.Cred.UID; now == uid {
+	if !wasmHost && r.procs.last().spec.Cred.UID == uid {
 		t.Error("it runs as the same user as the one before")
 	}
 

@@ -1,4 +1,4 @@
-//go:build reverbox
+//go:build reverbox && !panel
 
 package brand
 

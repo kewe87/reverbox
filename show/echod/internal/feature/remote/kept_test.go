@@ -83,6 +83,7 @@ var keptByRestore = map[string]keptSetting{
 	"camera_streaming":                 {func(c *config.Config) { c.CamStream.On = true }, func(c config.Config) bool { return c.CamStream.On }},
 	"camera_login_from_ha":             {func(c *config.Config) { c.CamStream.LoginFromHA = true }, func(c config.Config) bool { return c.CamStream.LoginFromHA }},
 	"nearest_device_answers":           {func(c *config.Config) { c.Nearest.Off = true }, func(c config.Config) bool { return c.Nearest.Off }},
+	"listen_only_with_screen_on":       {func(c *config.Config) { c.Microphone.OnlyScreenOn = true }, func(c config.Config) bool { return c.Microphone.OnlyScreenOn }},
 	"person_detection":                 {func(c *config.Config) { c.Presence.Person = true }, func(c config.Config) bool { return c.Presence.Person }},
 	"ignore_wake_word_in_empty_room":   {func(c *config.Config) { c.Wake.IgnoreEmptyRoom = true }, func(c config.Config) bool { return c.Wake.IgnoreEmptyRoom }},
 	"empty_room_after":                 {func(c *config.Config) { c.Wake.EmptyRoomAfter = 9 }, func(c config.Config) bool { return c.Wake.EmptyRoomAfter == 9 }},
@@ -103,6 +104,7 @@ var notASetting = []string{
 	"confirm_threshold", "confirm_below_nearest_score", "max_listen_1", "max_listen_2", "phone", "phone_answer", "phone_hangup", "phone_peer",
 	"bluetooth_pairing", "bluetooth_phone_pairing", "bluetooth_forget", "bluetooth_forget_phones",
 	"check_for_updates", "restart", "purge_cache", "setup_remote", "setup_let_in", "setup_https",
+	"restart_app", "restart_tablet", "kiosk_mode",
 }
 
 func setRecordings(slot int) func(*config.Config) {

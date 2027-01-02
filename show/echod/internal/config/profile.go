@@ -5,6 +5,9 @@ package config
 type Profile struct {
 	// ShowAll brings back the settings the profile keeps out of sight.
 	ShowAll bool `json:"show_all,omitempty"`
+	// EditionAdopted is that this device has what the edition starts with: a panel set up before the
+	// edition takes it once (profile_reverbox_panel.go), and what its owner chooses afterwards stays.
+	EditionAdopted bool `json:"edition_adopted,omitempty"`
 }
 
 type ProfileWriter struct{ st *Store }

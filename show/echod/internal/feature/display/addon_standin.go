@@ -15,6 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/brand"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	esphome "github.com/ygelfand/go-esphome-device"
 )
@@ -45,7 +46,7 @@ const (
 
 // standinTECHO5 is Weather page's first choice, the device's own forecast page. A product name, so
 // not translated.
-const standinTECHO5 = "TECHO5"
+var standinTECHO5 = brand.Own("TECHO5")
 
 // standinPrefix starts a WeatherPage value that names an add-on: "addon:<id>".
 const standinPrefix = "addon:"

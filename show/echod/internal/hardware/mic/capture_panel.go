@@ -48,6 +48,14 @@ const (
 	moveAtLeast = envBlock * 2    // a smaller correction is jitter, not a different delay
 	driftLimit  = Rate / 8        // 125 ms: further than this from the writer, line up again
 	wantSettle  = 0.02            // how much of each read's view of the writer the average takes
+
+	// While a recording is new, and after a drift past driftLimit, the reference follows the writer
+	// closely: the first view of it is one instant, the app and Android are still settling, and the
+	// average is only part of the way to where a change takes it. Left to driftLimit, the reference
+	// would stay up to 125 ms off, beyond what the canceller reaches.
+	closeLimit      = Rate / 32 // 31 ms
+	closeAfterStart = 30 * Rate // in microphone samples read
+	closeAfterDrift = 5 * Rate
 )
 
 // socketCapture turns the app's mono S16LE stream into the frames the Source expects: S24_3LE, the
@@ -69,6 +77,8 @@ type socketCapture struct {
 	want float64
 	// written is the writer's position at the last line-up.
 	written uint64
+	// closeUntil is the microphone sample up to which the writer is followed closely (closeLimit).
+	closeUntil int64
 
 	// Loudness of the microphone, one value per envBlock, since the last time offset moved.
 	env   []float64
@@ -83,6 +93,34 @@ type socketCapture struct {
 
 	// quiet is set while the app's stream has sent nothing for quietLimit (readFull).
 	quiet bool
+
+	// zeros is how many samples of exact silence have come in a row (recording).
+	zeros int
+}
+
+// idleAfter is how much exact silence in a row says that the app is not recording. It then writes zeros
+// of its own (the screen dark under "Listen only while the screen is on", a microphone Android will not
+// start), paced by a sleep and so slower than the speaker plays. A live microphone's noise is never
+// exactly nothing for that long.
+const idleAfter = Rate / 2
+
+// recording reports whether in is Android's recording. While it is not, there is nothing to line the
+// reference up against: what it would drift by is only the pace of the app's zeros. The line-up starts
+// over, once, when the recording is back.
+func (c *socketCapture) recording(in []byte) bool {
+	for _, b := range in {
+		if b != 0 {
+			c.zeros = 0
+			return true
+		}
+	}
+	if c.zeros += len(in) / 2; c.zeros < idleAfter {
+		return true
+	}
+	c.zeros = idleAfter // no overflow however long it stays dark
+	c.started = false
+	c.restart()
+	return false
 }
 
 // quietLimit is how long the app's stream may send nothing at all before the log says so. Silence
@@ -164,7 +202,7 @@ func (c *socketCapture) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	wasCut := c.flat.cut
-	if silent, changed := c.flat.add(in); changed {
+	if silent, changed := c.judge(in); changed {
 		if silent {
 			slog.Error("the microphone has been silent for a while: Android may have taken it away (its microphone switch, or another app); the wake word cannot be heard", "seconds", flatAfter)
 		} else {
@@ -176,7 +214,9 @@ func (c *socketCapture) Read(p []byte) (int, error) {
 		micsilent.SetCut(c.flat.cut)
 	}
 
-	c.lineUp()
+	if c.recording(in) {
+		c.lineUp()
+	}
 	ref := c.ref[:frames]
 	loopback.Played.ReadAt(ref, c.read+c.offset)
 
@@ -217,13 +257,24 @@ func (c *socketCapture) lineUp() {
 	now := float64(int64(w) - c.read - c.lag)
 	if !c.started {
 		c.want, c.offset, c.started = now, int64(now), true
+		c.closeUntil = c.read + closeAfterStart
 		c.restart()
 		return
 	}
 	c.want += (now - c.want) * wantSettle
-	if drift := int64(c.want) - c.offset; abs64(drift) > driftLimit {
+	drift := int64(c.want) - c.offset
+	if c.read < c.closeUntil {
+		if abs64(drift) > closeLimit {
+			slog.Debug("echo reference follows the writer", "drift_ms", drift*1000/Rate)
+			c.offset = int64(c.want)
+			c.restart()
+		}
+		return
+	}
+	if abs64(drift) > driftLimit {
 		slog.Info("echo reference lined up again", "drift_ms", drift*1000/Rate)
 		c.offset = int64(c.want)
+		c.closeUntil = c.read + closeAfterDrift
 		c.restart()
 	}
 }
@@ -284,6 +335,15 @@ func (c *socketCapture) measure() {
 	noteLag(c.lag)
 	slog.Info("echo reference delay measured", "delay_ms", c.lag*1000/Rate, "score", math.Round(score*100)/100)
 	saveLag(c.lag)
+}
+
+// judge is the flat watch, held while the device is deaf (deaf.go): the app has then let the
+// microphone go and sends zeros on purpose.
+func (c *socketCapture) judge(in []byte) (silent, changed bool) {
+	if Deaf() {
+		return c.flat.silent, false
+	}
+	return c.flat.add(in)
 }
 
 // restart forgets the microphone's loudness: after the reference moves, what was gathered against the

@@ -3,6 +3,11 @@
 The same firmware, built with a profile. Without the tag nothing changes.
 
 - Daemon: `go build -tags reverbox ./cmd/echod` (in `echod/`).
+- Tablet: the Android app carries the daemon built with `-tags panel,reverbox`. A tablet set up before keeps
+  its entities and its name in Home Assistant, and takes the Jarvis look once. A tablet listens only while its
+  screen is on: **Listen only while the screen is on** is on from the start, and stays off once you turn it off.
+  It keeps **Home view keeps the screen**; there is no **Home view** choice. **Bass** and **Treble**, which did
+  nothing on a tablet, are gone. The app looks for no updates until Reverbox has releases of it.
 - Rootfs: `python3 -B tools/reverbox_rootfs.py <Show rootfs.tar.gz> <out.tar.gz>`, then put the daemon in.
   Build the Show rootfs with `BUILD_TAGS=reverbox` (`tools/linux/deploy-rootfs.sh`): Amazon's wake engine
   is then neither asked for nor put in.
@@ -81,6 +86,11 @@ The same firmware, built with a profile. Without the tag nothing changes.
 
 ## Deutsch
 
+- **Tablet:** Ein schon eingerichtetes Tablet behält in Home Assistant seine Entitäten und seinen Namen und
+  bekommt einmal das Jarvis-Aussehen. Ein Tablet hört nur bei eingeschaltetem Bildschirm zu: **Listen only
+  while the screen is on** ist ab Werk an und bleibt aus, wenn du es ausschaltest. **Home view keeps the
+  screen** bleibt; die Wahl **Home view** (Startansicht) gibt es dort nicht. **Bass** und **Treble**, die am
+  Tablet nichts bewirkt haben, fallen weg. Die App sucht keine Updates, solange es keine von Reverbox gibt.
 - **Add-ons** kommen aus dem Katalog von TECHO5 und aus [kewe87 add-ons](https://github.com/kewe87/techo5-addons),
   die ab Werk mit eigenem Schlüssel dabei ist. Beide lassen sich auf der Einrichtungsseite unter Add-ons
   abschalten, weitere Quellen fügst du dort per Adresse hinzu. Ein Add-on bekommt Updates nur aus seiner Quelle.

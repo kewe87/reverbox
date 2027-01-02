@@ -50,7 +50,7 @@ var readOnly = []string{
 	// New uses of the microphones and the camera: measuring the room, listening for claps, a finger held
 	// on the clock, serving the camera, and which device answers a wake word.
 	"ambient_noise_sensor", "clap_gesture", "clap_sensitivity", "clock_hold_gesture", "camera_streaming", "camera_login_from_ha",
-	"nearest_device_answers", "person_detection",
+	"nearest_device_answers", "person_detection", "listen_only_with_screen_on",
 	// Taking settings from the other devices.
 	"settings_sharing",
 	// Calls, and what may end one or listen during one.
@@ -65,6 +65,8 @@ var readOnly = []string{
 	"bluetooth_secure_connections",
 	// What it runs.
 	"check_for_updates", "update_automatically", "update_channel", "restart", "purge_cache",
+	// A panel's: restarting its app or tablet, and whether it is held in the app.
+	"restart_app", "restart_tablet", "kiosk_mode",
 	// The tailnet, and setting up from afar.
 	"tailscale", "setup_remote", "setup_let_in", "setup_tailnet_only",
 	// Whether the setup page is served over HTTPS (#976): the web port's own door.
