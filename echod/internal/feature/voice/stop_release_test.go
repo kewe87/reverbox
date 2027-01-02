@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -68,6 +69,49 @@ func TestStopWithNothingSoundingLetsGoOfTheHeldLight(t *testing.T) {
 			}
 			if c.ring && ringing.Load() {
 				t.Error("the alarm was not stopped")
+			}
+		})
+	}
+}
+
+// While the device waits on an answer the stop word gives the request up, as the action button does (#1484).
+// Not as the request ends, when it can be its last word, nor while it is still being said.
+func TestStopWhileWaitingOnTheAnswerCancelsTheRequest(t *testing.T) {
+	for _, l := range []struct {
+		name   string
+		think  bool
+		waited time.Duration
+		want   bool
+	}{
+		{"still being said", false, time.Minute, false},
+		{"its last word", true, stopAfterRequest - time.Millisecond, false},
+		{"waiting", true, stopAfterRequest, true},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			stopRoom(t, false)
+			w := newWatcher(t, config.OnHA{})
+			w.ha.start = func(string) error { return nil }
+			// The turn's audio reads the clock from its own goroutine, so it is moved on atomically.
+			var ahead atomic.Int64
+			began := w.at
+			w.now = func() time.Time { return began.Add(time.Duration(ahead.Load())) }
+			w.handle(event{kind: evStart, slot: 0, woke: true, at: began})
+			if l.think {
+				w.think()
+			}
+			ahead.Store(int64(l.waited))
+			(&Voice{turn: w.conversation}).Interrupt()
+			canceled := false
+			for more := true; more; {
+				select {
+				case e := <-w.events:
+					canceled = canceled || e.kind == evCancel
+				default:
+					more = false
+				}
+			}
+			if canceled != l.want {
+				t.Errorf("canceled %v, want %v", canceled, l.want)
 			}
 		})
 	}

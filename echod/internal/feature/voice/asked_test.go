@@ -117,7 +117,7 @@ func TestARecordedFollowUpToneIsNotSentForAQuestion(t *testing.T) {
 	c.handle(event{kind: evCancel})
 	streams.Wait()
 
-	request := level(time.Second, saidRequest)
+	request := constantFor(time.Second, saidRequest)
 	c.listen = func(string, time.Duration) (<-chan []int16, []int16, func()) {
 		ch := make(chan []int16, 1024)
 		for f := range slices.Chunk(soundIn(request), mic.FrameSamples) {
