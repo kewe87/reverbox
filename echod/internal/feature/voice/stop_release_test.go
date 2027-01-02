@@ -91,11 +91,15 @@ func TestStopWhileWaitingOnTheAnswerCancelsTheRequest(t *testing.T) {
 			stopRoom(t, false)
 			w := newWatcher(t, config.OnHA{})
 			w.ha.start = func(string) error { return nil }
-			w.handle(event{kind: evStart, slot: 0, woke: true, at: w.at})
+			// The turn's audio reads the clock from its own goroutine, so it is moved on atomically.
+			var ahead atomic.Int64
+			began := w.at
+			w.now = func() time.Time { return began.Add(time.Duration(ahead.Load())) }
+			w.handle(event{kind: evStart, slot: 0, woke: true, at: began})
 			if l.think {
 				w.think()
 			}
-			w.at = w.at.Add(l.waited)
+			ahead.Store(int64(l.waited))
 			(&Voice{turn: w.conversation}).Interrupt()
 			canceled := false
 			for more := true; more; {
