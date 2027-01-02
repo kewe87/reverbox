@@ -306,7 +306,7 @@ Devices on the *dev* update channel are offered the pre-release. Those on *stabl
 a pre-release never is. To release it to everyone, run this with a `gh` that may write to the repository:
 
 ```
-python3 tools/ci-release.py promote --tag v2027.1.3
+python3 tools/ci-release.py promote --tag v2027.1.4
 ```
 
 It takes the pre-release mark off and makes the release the latest one, unless a newer version is that already. It
@@ -345,7 +345,7 @@ Ubuntu 26.04); the workflow builds that one kernel on Ubuntu 26.04.
 bash tools/ci-build-show.sh kernel athena
 bash tools/ci-build-show.sh kernel cronos618
 bash tools/ci-build-show.sh helpers
-VERSION=v2027.1.3 TECHO5_BASE=v1.6.91 bash tools/ci-build-show.sh package
+VERSION=v2027.1.4 TECHO5_BASE=v1.6.91 bash tools/ci-build-show.sh package
 ```
 
 `helpers` builds the GPU helper with its Mesa and the JPEG decoder (libjpeg-turbo) from `show/`, with Docker and

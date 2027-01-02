@@ -5,6 +5,18 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
+## 2027.1.4
+
+Released 2 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2027.1.4)
+
+This version is built on TECHO5 as 2027.1.3 is, with its selected fixes from v1.6.94. New since 2027.1.3:
+
+### 📱 Android tablets
+
+- Reverbox now also runs on Android tablets, as the app `reverbox-panel-v2027.1.4.apk`. From now on it comes with every
+  release, with the same version number. How to:
+  [Putting Reverbox on an Android tablet](docs/install-tablet.md).
+
 ## 2027.1.3
 
 Released 2 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2027.1.3)

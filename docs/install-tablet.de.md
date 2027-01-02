@@ -14,16 +14,16 @@ Tablets sind verschieden, und nicht jedes ist ausprobiert.
 
 ## Installieren
 
-1. Lade `reverbox-panel-<Version>.apk` und `SHA256SUMS` aus dem
+1. Lade `reverbox-panel-v<Version>.apk` und `SHA256SUMS` aus dem
    [neuesten Release](https://github.com/kewe87/reverbox/releases/latest). Die Prüfsumme der APK muss die aus
-   `SHA256SUMS` sein: `sha256sum reverbox-panel-<Version>.apk` unter Linux und macOS,
-   `certutil -hashfile reverbox-panel-<Version>.apk SHA256` unter Windows.
+   `SHA256SUMS` sein: `sha256sum reverbox-panel-v<Version>.apk` unter Linux und macOS,
+   `certutil -hashfile reverbox-panel-v<Version>.apk SHA256` unter Windows.
 2. Schalte auf dem Tablet die Entwickleroptionen ein: **Einstellungen** > **Über das Tablet** und tippe siebenmal auf
    **Build-Nummer** (bei Fire-Tablets auf **Seriennummer**). Schalte dann in den Entwickleroptionen **USB-Debugging** ein.
 3. Verbinde das Tablet mit dem Computer, erlaube den Computer auf dem Bildschirm des Tablets und installiere die App:
 
    ```
-   adb install reverbox-panel-<Version>.apk
+   adb install reverbox-panel-v<Version>.apk
    ```
 
 4. Erlaube, dass ein Video erscheint, während eine andere App im Vordergrund ist:
@@ -71,7 +71,7 @@ Die App erscheint dann nach einem Neustart von selbst.
 Die App aktualisiert sich nicht selbst. Lade die APK des neueren Releases und installiere sie über die vorhandene:
 
 ```
-adb install -r reverbox-panel-<Version>.apk
+adb install -r reverbox-panel-v<Version>.apk
 ```
 
 Einstellungen und der Eintrag in Home Assistant bleiben. Android nimmt das Update nur an, weil jedes Release mit
