@@ -3046,14 +3046,17 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 		}
 	}
 	hold := holdsForTone(slot, toneFollow)
-	slog.Info("turn: wake sound", "tone", wakeword.Tones(slot, toneFollow), "held", hold,"history_ms", len(pre)*1000/mic.Rate)
+	slog.Info("turn: wake sound", "tone", wakeword.Tones(slot, toneFollow), "held", hold, "history_ms", len(pre)*1000/mic.Rate)
 	var wait *firstListen
 	if first {
 		// The history of a turn with a wake sound starts where the word was heard (historyFor), so the
 		// word's level is looked up by itself. It is only measured, never sent.
-		_, said, done := c.listenHistory("turn level", min(max(c.now().Sub(woke), 0)+talkWordReach, mic.Held))
+		// Ahead of that, the room's level.
+		reach := max(c.now().Sub(woke), 0) + talkWordReach
+		_, said, done := c.listenHistory("turn level", min(reach+roomReach, mic.Held))
 		done()
-		wait = &firstListen{peak: loudest(said), play: func() {
+		peak, room := wakeLevels(said, samplesIn(reach))
+		wait = &firstListen{peak: peak, room: room, play: func() {
 			slog.Info("wake sound played", "slot", slot+1, "why", "the talker stopped")
 			soundWake(slot, toneFollow)
 		}}
@@ -3727,7 +3730,7 @@ func (c *conversation) pumpHeard(ctx context.Context, be backend, slot int, foll
 		}
 		now := clock()
 		if hold {
-			if end := now.Add(toneHeard(slot, toneFollow));sounding.IsZero() || end.After(sounding) {
+			if end := now.Add(toneHeard(slot, toneFollow)); sounding.IsZero() || end.After(sounding) {
 				sounding = end
 			}
 		}
@@ -3744,8 +3747,14 @@ func (c *conversation) pumpHeard(ctx context.Context, be backend, slot int, foll
 			return
 		}
 		due = false
-		if carryingOn(own.before, wait.peak) {
-			slog.Info("turn: still talking after the wake word, no wake sound", "slot", slot+1)
+		talking := carryingOn(own.before, wait.peak, wait.room)
+		said := "turn: stopped after the wake word"
+		if talking {
+			said = "turn: still talking after the wake word, no wake sound"
+		}
+		slog.Info(said, "slot", slot+1, "window_dbfs", dbfs(lastLevel(own.before)),
+			"word_dbfs", dbfs(wait.peak), "room_dbfs", roomDBFS(wait.room))
+		if talking {
 			own = nil
 			if watching {
 				watching = false

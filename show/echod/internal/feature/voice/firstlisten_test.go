@@ -2,8 +2,11 @@ package voice
 
 import (
 	"encoding/binary"
+	"math"
+	"math/rand/v2"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -285,6 +288,94 @@ func TestAWakeWithARecordedSoundListensFirst(t *testing.T) {
 			if talking {
 				if n, atLeast := count(sent, saidOn), samplesIn(delay)+len(said); n < atLeast {
 					t.Errorf("sent %d samples of the request, want all %d", n, atLeast)
+				}
+			}
+		})
+	}
+}
+
+// noisy is d of a room's noise at the RMS level noise, swinging by 2 dB from one 20 ms to the next, with a
+// voice snr dB above it on top where snr is above zero.
+func noisy(r *rand.Rand, d time.Duration, noise, snr float64) []int16 {
+	s := make([]int16, samplesIn(d))
+	var room, voice float64
+	for i := range s {
+		if i%mic.FrameSamples == 0 {
+			room = noise * math.Pow(10, (r.Float64()*4-2)/20)
+			voice = 0
+			if snr > 0 {
+				voice = noise * math.Pow(10, (snr+r.Float64()*4-2)/20)
+			}
+		}
+		s[i] = int16(max(-32768, min(32767, math.Round(r.NormFloat64()*math.Hypot(room, voice)))))
+	}
+	return s
+}
+
+// Through a turn from the wake, in a quiet room and in a noisy one: the sound plays for someone who has
+// stopped and not for someone carrying on. With too little heard before the word to know the room, noise
+// close to the word counts as talk.
+func TestTheRoomIsNotTakenForTalk(t *testing.T) {
+	const quietRoom, noise = 10, 600
+	type room struct {
+		name     string
+		noise    float64
+		snr      float64       // of the voice over the noise, in dB
+		ahead    time.Duration // of the room, before the word
+		talking  bool
+		wantPlay bool
+	}
+	rooms := []room{
+		{"quiet stopped", quietRoom, 45, 3 * time.Second, false, true},
+		{"quiet carrying on", quietRoom, 45, 3 * time.Second, true, false},
+		{"noise, nothing ahead, stopped", noise, 6, 0, false, false},
+	}
+	for _, snr := range []float64{6, 8, 10, 15, 20} {
+		db := strconv.Itoa(int(snr))
+		rooms = append(rooms,
+			room{"noise " + db + " dB stopped", noise, snr, 3 * time.Second, false, true},
+			room{"noise " + db + " dB carrying on", noise, snr, 3 * time.Second, true, false})
+	}
+	for _, c := range rooms {
+		t.Run(c.name, func(t *testing.T) {
+			for seed := range uint64(20) {
+				ownWakeSound(t)
+				r := newWakeRig(t, "Home Assistant 2026.5.3")
+				_ = config.Set().Wake(0).Tone(config.ToneHA)
+				_ = config.Set().Microphone().Cancel(true)
+				rec := recordChimes(t)
+				rng := rand.New(rand.NewPCG(seed, 1))
+				on := 0.0
+				if c.talking {
+					on = c.snr
+				}
+
+				const delay = 100 * time.Millisecond
+				r.ring = slices.Concat(noisy(rng, c.ahead, c.noise, 0), noisy(rng, 700*time.Millisecond, c.noise, c.snr),
+					noisy(rng, delay, c.noise, on))
+				live := make(chan []int16)
+				r.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
+					r.mu.Lock()
+					defer r.mu.Unlock()
+					take := min(samplesIn(d), len(r.ring))
+					return live, slices.Clone(r.ring[len(r.ring)-take:]), func() {}
+				}
+				r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at.Add(-delay), waited: delay})
+				for f := range slices.Chunk(noisy(rng, time.Second, c.noise, on), mic.FrameSamples) {
+					select {
+					case live <- f:
+					case <-time.After(2 * time.Second):
+						t.Fatal("the turn stopped taking audio")
+					}
+					for len(r.out) > 0 {
+						_ = (<-r.out)()
+					}
+				}
+				close(live)
+				r.drain()
+
+				if got := rec.count.Load() == 1; got != c.wantPlay {
+					t.Errorf("seed %d: played %d times, want played %v", seed, rec.count.Load(), c.wantPlay)
 				}
 			}
 		})
