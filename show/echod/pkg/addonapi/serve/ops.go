@@ -451,6 +451,8 @@ func (s *Server) dispatch(c *conn, req addonapi.Request) (any, error) {
 		return s.keepOp(c.a, req)
 	case addonapi.OpPanelAwake:
 		return s.awakeOp(c.a, req)
+	case addonapi.OpPanelDrawn:
+		return s.drawnOp(c.a, req)
 	case addonapi.OpVideoStreamOpen, addonapi.OpVideoStreamControl, addonapi.OpVideoStreamClose:
 		return s.videoStreamOp(c, req)
 	case addonapi.OpTurnFrame, addonapi.OpTurnPack, addonapi.OpTurnClear:

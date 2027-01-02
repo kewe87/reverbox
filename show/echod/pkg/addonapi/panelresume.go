@@ -9,6 +9,10 @@ import "context"
 // add-on pauses what it plays meanwhile and keeps its compositor, and takes the panel again within the
 // offer's window: the same seat_socket, and a new audio.sock. It asks with panelresume1 in its
 // catalog entry's "requires".
+//
+// The home view (panelhome.go) comes back from what a person puts over it and from the night too, by the
+// offers it gets as that. One that is not to come back after all is told so with a second panel.state,
+// without "resume".
 
 // LevelPanelResume1 is a panel that comes back after what covered it.
 const LevelPanelResume1 = "panelresume1"

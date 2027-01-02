@@ -173,8 +173,11 @@ func (d *Display) panelHomeReason(now time.Time, kept ...string) string {
 		return addonapi.PanelReasonPreempted
 	}
 	d.mu.Lock()
-	touched, viewAt := d.touchedAt, d.viewAt
+	on, touched, viewAt := d.on, d.touchedAt, d.viewAt
 	d.mu.Unlock()
+	if !on && d.panelLoadsDark() || d.panelNightOut() {
+		return "" // the night has the screen out, or puts it out, with the view behind it
+	}
 	if nightNow(now) && nightTakesScreen() && now.Sub(touched) >= nightIdle && now.Sub(viewAt) >= nightIdle && !panelStreamActive() && !slices.Contains(kept, addonapi.KeepNight) {
 		return addonapi.PanelReasonNight
 	}
@@ -221,5 +224,6 @@ func (d *Display) panelHomeTicks(now time.Time, kept ...string) {
 		on = d.on
 		d.mu.Unlock()
 	}
+	on = d.panelHomeNight(now, on, busy)
 	d.idleDimTick(now, on, busy, night)
 }

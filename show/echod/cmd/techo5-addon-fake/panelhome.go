@@ -47,6 +47,24 @@ func (d *fake) homeviewKeys(rest string) {
 		} else {
 			d.say("not awake: the screen dims and goes off as usual")
 		}
+	case what == "dark" && d.srv.PanelHome() == "":
+		if d.srv.OfferPanelDark(d.id) {
+			d.say("the screen is out; sent panel.offer. Once the add-on has the panel, homeview dark tells it of the screen")
+		} else {
+			d.say("the screen is out; not offered: the add-on is not chosen, or the last ones came to nothing")
+		}
+	case what == "dark", what == "light":
+		if d.srv.PausePanel(d.id, what == "dark") {
+			d.say("the screen is %s (panel.dark)", map[string]string{"dark": "out", "light": "lit"}[what])
+		} else {
+			d.say("the view's compositor could not be stopped or woken; a device would take the panel back")
+		}
+	case what == "drawn":
+		if d.srv.PanelDrawn(d.id) {
+			d.say("drawn: nothing to wait for before the screen is lit")
+		} else {
+			d.say("not drawn yet since the screen was lit")
+		}
 	case what == "keep" || strings.HasPrefix(what, "keep "):
 		d.homeviewKeep(strings.TrimPrefix(what, "keep"))
 	case slices.Contains(homeviewEnds, what):
@@ -57,6 +75,6 @@ func (d *fake) homeviewKeys(rest string) {
 		d.srv.ReleasePanel(d.id, what)
 		d.say("took the panel back (%s); homeview offer offers it again", what)
 	default:
-		d.say("homeview takes on, off, offer, keep, awake, or what takes the panel back: %s", strings.Join(homeviewEnds, ", "))
+		d.say("homeview takes on, off, offer, keep, awake, dark, light, drawn, or what takes the panel back: %s", strings.Join(homeviewEnds, ", "))
 	}
 }

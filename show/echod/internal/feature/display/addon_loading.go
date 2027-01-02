@@ -27,6 +27,19 @@ var startLoading = func(dev *screen.Device) {
 	}
 }
 
+// startGround has the panel dev just yielded show nothing (darkGround) until the add-on draws: for a home
+// view, which comes up by itself. A variable, for tests.
+var startGround = func(dev *screen.Device) {
+	if dev == nil {
+		return
+	}
+	if show := dev.Waiting(); show != nil {
+		dst := image.NewRGBA(image.Rectangle{Max: dev.Canvas().Rect.Size()})
+		fillCanvas(dst, darkGround)
+		go func() { _ = show(dst) }()
+	}
+}
+
 // showLoading puts TECHO5's mark on the panel while the add-on it was given to starts up, its arcs moving
 // as at a start, until show refuses a frame (screen.Device.Waiting) or loadingFor is over.
 func showLoading(show func(*image.RGBA) error, size image.Point) {

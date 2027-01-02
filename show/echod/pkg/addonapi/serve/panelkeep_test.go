@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,10 +55,13 @@ func nextKeep(t *testing.T, c *addonapi.Client) addonapi.PanelKeep {
 
 var voiceUp = []addonapi.KeptItem{{What: addonapi.KeepVoice}}
 
-// An add-on that answers keeps the screen; one that does not has it for a second, and the view has
-// failed.
+// An add-on that answers keeps the screen; one whose page is there and that does not has it for a second,
+// and the view has failed.
 func TestPanelKeepNeedsTheAnswer(t *testing.T) {
 	r, c := keepRig(t, addonapi.KeepVoice)
+	if err := c.PanelDrawn(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
 	if got := r.s.PanelClaims("meals"); len(got) != 1 || got[0] != addonapi.KeepVoice {
 		t.Fatalf("claims %v", got)
 	}
@@ -154,11 +156,11 @@ func TestPanelKeepGivesAFreshViewTimeForTheNight(t *testing.T) {
 	})
 
 	t.Run("something else comes up", func(t *testing.T) {
-		r, _ := keepRig(t, addonapi.KeepNight, addonapi.KeepVoice)
+		r, _ := keepRig(t, addonapi.KeepNight, addonapi.KeepAlarm)
 		r.s.PanelKeep("meals", night)
 		r.advance(3 * time.Second)
-		if r.s.PanelKeep("meals", append(slices.Clone(voiceUp), night...)) {
-			t.Fatal("a turn waits on a view that is not there")
+		if r.s.PanelKeep("meals", append([]addonapi.KeptItem{{What: addonapi.KeepAlarm}}, night...)) {
+			t.Fatal("an alarm waits on a view that is not there")
 		}
 		if failures(r) != 0 {
 			t.Errorf("counted %d failures", failures(r))

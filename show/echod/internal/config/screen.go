@@ -29,7 +29,7 @@ type Screen struct {
 	// never. A tap wakes it for a while.
 	Night string `json:"night,omitempty"`
 	// NightWeekend is the night hours of Friday's and Saturday's nights, when they differ (nights.go);
-	// empty is the same as every other night.
+	// empty is the same as every other night. With no night hours it is not looked at.
 	NightWeekend string `json:"night_weekend,omitempty"`
 
 	// NightLight keeps a Show's screen on at a faint glow through the night instead of putting it out;
