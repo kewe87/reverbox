@@ -291,7 +291,8 @@ class LikeReleaseScript(unittest.TestCase):
         self.assertIn('\thelpers_ready ||\n\t\tdie "no helpers', build)
         workflow = ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'build.yml'))
         for board in ci.SHOWS:
-            self.assertIn('needs: [settings, show-kernel-%s, show-programs, show-helpers]' % board, workflow)
+            self.assertIn('needs: [settings, show-kernel-%s, show-native, show-programs, show-helpers]' % board,
+                          workflow)
         # Nothing goes on without every board's files.
         self.assertIn('needs: [settings, %s]' % ', '.join('show-' + b for b in ('athena', 'cronos618', 'checkers618')),
                       workflow)
@@ -836,6 +837,98 @@ class ShowBuildScript(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, missing)
                 self.assertIn('nothing of the %s in' % missing, r.stderr)
                 self.assertFalse(os.path.exists(os.path.join(root, 'out')), missing)
+
+
+class ShowProgramKeys(Temp):
+    """A cache of the Shows' programs is used only while everything they are built from is the same."""
+
+    # Stands for netfetch.py: the index at an address is the address, and what the environment adds to it.
+    NETFETCH = ('import os, sys\n'
+                'added = os.environ.get("INDEX_ADDED", "")\n'
+                'open(sys.argv[2], "w").write(sys.argv[1] + (added if os.environ.get("INDEX_OF", "") in sys.argv[1]'
+                ' else ""))\n')
+    # Stands for fetch-inputs.py: Alpine's base image with the repositories it names.
+    INPUTS = ('import io, os, sys, tarfile\n'
+              'out = sys.argv[sys.argv.index("--out") + 1]\n'
+              'os.makedirs(out, exist_ok=True)\n'
+              'data = b"https://example.invalid/v3.25/main\\nhttps://example.invalid/v3.25/community\\n"\n'
+              'info = tarfile.TarInfo("./etc/apk/repositories")\n'
+              'info.size = len(data)\n'
+              'with tarfile.open(os.path.join(out, "alpine-minirootfs-3-armv7.tar.gz"), "w:gz") as t:\n'
+              '    t.addfile(info, io.BytesIO(data))\n'
+              'print("== fetched")\n')
+    NATIVE = ('build-ffmpeg.sh', 'build-wpa-supplicant-show.sh', 'wpa-show/alpine-config', 'wpa-show/0004-x.patch')
+    CROSS = ('build-shairport-sync.sh', 'build-ffmpeg.sh', 'build-ffmpeg-arm64.sh', 'nqptp-run-as-user.patch',
+             'shairport-sync-stdout-delay.patch')
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, 'tree')
+        self.script = ci.read_text(os.path.join(HERE, 'ci-build-show.sh')).replace('\r\n', '\n')
+        put(os.path.join(self.root, 'tools', 'ci-build-show.sh'), self.script)
+        put(os.path.join(self.root, 'tools', 'linux', 'netfetch.py'), self.NETFETCH)
+        for name in ('go.mod', 'cmd/echod/main.go'):
+            put(os.path.join(self.root, 'show', 'echod', name), '')
+        put(os.path.join(self.root, 'show', 'tools', 'fetch-inputs.py'), self.INPUTS)
+        put(os.path.join(self.root, 'show', 'tools', 'techo5lib.py'), '# lib\n')
+        for name in set(self.NATIVE + self.CROSS):
+            put(os.path.join(self.root, 'show', 'tools', 'linux', name), 'ALPINE=3.25.1\n')
+
+    def keys(self, **env):
+        out = []
+        for command in ('native-key', 'cross-key'):
+            r = subprocess.run(['bash', os.path.join(self.root, 'tools', 'ci-build-show.sh'), command], check=True,
+                               capture_output=True, text=True,
+                               env=dict(os.environ, CI_WORK=os.path.join(self.tmp, 'work'), **env))
+            self.assertRegex(r.stdout, r'^[0-9a-f]{64}\n$')
+            out.append(r.stdout.strip())
+        return out
+
+    def test_every_input_changes_the_key_of_what_is_built_from_it(self):
+        before = self.keys()
+        self.assertEqual(self.keys(), before)
+        self.assertNotEqual(before[0], before[1])
+        files = {('tools', 'linux', n): (n in self.NATIVE, n in self.CROSS) for n in self.NATIVE + self.CROSS}
+        files[('tools', 'fetch-inputs.py')] = files[('tools', 'techo5lib.py')] = (True, True)
+        for name, used in files.items():
+            path = os.path.join(self.root, 'show', *name)
+            original = ci.read_text(path)
+            put(path, original + '# changed\n')
+            after = self.keys()
+            self.assertEqual((after[0] != before[0], after[1] != before[1]), used, name)
+            put(path, original)
+        # The daemons are built every time, so their source is in neither key.
+        put(os.path.join(self.root, 'show', 'echod', 'cmd', 'echod', 'main.go'), 'package main\n')
+        self.assertEqual(self.keys(), before)
+        # Alpine's packages, and the runner's image.
+        self.assertEqual([a != b for a, b in zip(self.keys(INDEX_ADDED='new'), before)], [True, True])
+        after = self.keys(INDEX_ADDED='new', INDEX_OF='aarch64')
+        self.assertEqual([a != b for a, b in zip(after, before)], [False, True])
+        self.assertEqual([a != b for a, b in zip(self.keys(ImageVersion='20990101.1'), before)], [True, True])
+        # The recipe in the script itself, and what it pins.
+        for old, new, used in (('WPA_SDK="$CI_WORK/show-wpa"', 'WPA_SDK="$CI_WORK/other"', (True, False)),
+                               ('\nZIG_SHA256=', '\nZIG_SHA256=0', (False, True))):
+            self.assertIn(old, self.script)
+            put(os.path.join(self.root, 'tools', 'ci-build-show.sh'), self.script.replace(old, new, 1))
+            after = self.keys()
+            self.assertEqual((after[0] != before[0], after[1] != before[1]), used, old)
+
+    def test_no_key_without_alpines_index(self):
+        put(os.path.join(self.root, 'tools', 'linux', 'netfetch.py'), 'import sys\nsys.exit("no network")\n')
+        for command in ('native-key', 'cross-key'):
+            r = subprocess.run(['bash', os.path.join(self.root, 'tools', 'ci-build-show.sh'), command],
+                               capture_output=True, text=True,
+                               env=dict(os.environ, CI_WORK=os.path.join(self.tmp, 'work')))
+            self.assertNotEqual(r.returncode, 0, command)
+            self.assertEqual(r.stdout, '', command)
+
+    def test_a_release_takes_nothing_from_a_cache(self):
+        build = ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'build.yml'))
+        steps = [s for s in build.split('\n      - ') if 'uses: actions/cache@' in s]
+        self.assertEqual(len(steps), 5)
+        for step in steps:
+            self.assertIn('if: ${{ inputs.no_cache != true }}', step)
+        self.assertIn('no_cache: true', ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'release.yml')))
 
 
 class SameEverywhere(Temp):

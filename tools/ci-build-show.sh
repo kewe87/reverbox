@@ -8,7 +8,11 @@
 #   tools/ci-build-show.sh kernel BOARD        # -> build/kernel-BOARD
 #   tools/ci-build-show.sh helpers-key         # what cached helpers are valid for
 #   tools/ci-build-show.sh helpers             # -> build/show-helpers: GPU helper, its Mesa, JPEG decoder
-#   tools/ci-build-show.sh programs            # -> build/show-programs.tar: what every board takes
+#   tools/ci-build-show.sh native-key          # what cached native programs are valid for
+#   tools/ci-build-show.sh native              # -> build/show-native: armv7 builds (quick on an arm64 machine)
+#   tools/ci-build-show.sh cross-key           # what cached cross built programs are valid for
+#   tools/ci-build-show.sh cross               # -> build/show-cross
+#   tools/ci-build-show.sh programs            # -> build/show-programs.tar: the daemons and the cross built ones
 #   tools/ci-build-show.sh board BOARD         # -> build/show-board-BOARD: one board's files
 #   tools/ci-build-show.sh package             # the three boards' -> $CI_OUT (default build/dist-show), with SHA256SUMS
 #
@@ -185,18 +189,107 @@ kernel() {
 	cp "$work/out/mt76x8_wlan-$c-source.tar.xz" "$out/reverbox-wifi-$1-source.tar.xz"
 }
 
-# The programs built from others' sources, the same for every board, into $1.
-programs() {
-	local out=$1
-	mkdir -p "$out"
+# The programs built from others' sources are the same for every board, and built in two groups by where they
+# build fastest. Each group ends up as build/show-GROUP/programs.tar, which keeps their modes; a test build takes
+# it from a cache under the group's key (native-key, cross-key).
+
+# What runs on the units' own processor while it is built (armv7): under QEMU on an x86_64 machine, which takes
+# most of an hour on two processors, or directly on an arm64 one that has AArch32.
+native() {
+	release_settings
+	local out=$ROOT/build/show-native work=$CI_WORK/show-native
+	rm -rf "${work:?}" "${out:?}"
+	mkdir -p "$work" "$out"
+	inputs
+	apk_static
+	CAST_SDK="$CI_WORK/show-ffmpeg" bash "$SHOW/tools/linux/build-ffmpeg.sh" -o "$work/techo5-ffmpeg-arm"
+	WPA_SDK="$CI_WORK/show-wpa" bash "$SHOW/tools/linux/build-wpa-supplicant-show.sh" -o "$work"
+	tar -cf "$out/programs.tar" -C "$work" .
+}
+
+# What is cross built, on x86_64.
+cross() {
+	release_settings
+	local out=$ROOT/build/show-cross work=$CI_WORK/show-cross
+	rm -rf "${work:?}" "${out:?}"
+	mkdir -p "$work" "$out"
+	inputs
 	apk_static
 	fetch "$ZIG_URL" "$CI_WORK/dl/$ZIG.tar.xz" "$ZIG_SHA256"
 	[ -d "$CI_WORK/$ZIG" ] || tar -xJf "$CI_WORK/dl/$ZIG.tar.xz" -C "$CI_WORK"
 	PATH="$CI_WORK/$ZIG:$PATH" WORK="$CI_WORK/show-shairport" APK="$HOME/apk/apk.static" \
-		bash "$SHOW/tools/linux/build-shairport-sync.sh" -o "$out"
-	CAST_SDK="$CI_WORK/show-ffmpeg" bash "$SHOW/tools/linux/build-ffmpeg.sh" -o "$out/techo5-ffmpeg-arm"
-	CROSS_SDK="$CI_WORK/show-ffmpeg64" bash "$SHOW/tools/linux/build-ffmpeg-arm64.sh" -o "$out/techo5-ffmpeg-arm64"
-	WPA_SDK="$CI_WORK/show-wpa" bash "$SHOW/tools/linux/build-wpa-supplicant-show.sh" -o "$out"
+		bash "$SHOW/tools/linux/build-shairport-sync.sh" -o "$work"
+	CROSS_SDK="$CI_WORK/show-ffmpeg64" bash "$SHOW/tools/linux/build-ffmpeg-arm64.sh" -o "$work/techo5-ffmpeg-arm64"
+	tar -cf "$out/programs.tar" -C "$work" .
+}
+
+# The checksum of Alpine's package index at $1 (a repository) for architecture $2. It changes with every package
+# there, so a cache is not used past an update of anything the builds install with apk.
+alpine_index() {
+	local file=$CI_WORK/index/APKINDEX.tar.gz sum
+	rm -f "${file:?}"
+	mkdir -p "$CI_WORK/index"
+	# Called in a command substitution, where set -e does not reach: an index that did not arrive must not give a
+	# key, which could then find an older cache.
+	python3 -B "$HERE/linux/netfetch.py" "$1/$2/APKINDEX.tar.gz" "$file" >&2 || die "no index at $1/$2"
+	sum=$(sha256sum < "$file") || die "no index at $1/$2"
+	echo "$1/$2 ${sum%% *}"
+}
+
+# What every group of programs is valid for besides its own recipes: what is fetched and how, and the machine
+# and runner image that build it.
+programs_common() {
+	declare -f die show_software fetch inputs apk_static release_settings
+	(cd "$ROOT" && sha256sum show/tools/fetch-inputs.py show/tools/techo5lib.py)
+	uname -m
+	echo "${ImageOS:-} ${ImageVersion:-} $BASE_RELEASE"
+}
+
+# The repositories the armv7 roots take their packages from, as Alpine's base image names them.
+armv7_repositories() {
+	tar -xzOf "$(ls "$INPUTS"/alpine-minirootfs-*-armv7.tar.gz | head -1)" --wildcards '*etc/apk/repositories'
+}
+
+native_key() {
+	show_software
+	inputs >&2
+	local repo repos index=''
+	repos=$(armv7_repositories)
+	for repo in $repos; do
+		index+=$(alpine_index "$repo" armv7)$'\n'
+	done
+	{ declare -f native
+		programs_common
+		(cd "$ROOT" && find show/tools/linux/build-ffmpeg.sh show/tools/linux/build-wpa-supplicant-show.sh \
+			show/tools/linux/wpa-show -type f | LC_ALL=C sort | xargs -d '\n' sha256sum)
+		echo "$index"; } | sha256sum | cut -d' ' -f1
+}
+
+cross_key() {
+	show_software
+	inputs >&2
+	local repo repos branch arch host index=''
+	repos=$(armv7_repositories)
+	for repo in $repos; do
+		index+=$(alpine_index "$repo" armv7)$'\n'
+	done
+	# build-ffmpeg-arm64.sh has an Alpine release of its own.
+	branch=$(sed -n 's/^ALPINE=\([0-9]*\.[0-9]*\).*/\1/p' "$SHOW/tools/linux/build-ffmpeg-arm64.sh")
+	[ -n "$branch" ] || die "build-ffmpeg-arm64.sh names no Alpine release"
+	for arch in x86_64 aarch64; do
+		for repo in main community; do
+			index+=$(alpine_index "https://dl-cdn.alpinelinux.org/alpine/v$branch/$repo" "$arch")$'\n'
+		done
+	done
+	# The host's tools that shairport-sync's build runs, as installed.
+	host=$(dpkg-query -W autoconf automake libtool pkgconf xxd libplist-utils 2>/dev/null) || true
+	{ declare -f cross
+		programs_common
+		printf '%s\n' "$ZIG" "$ZIG_URL" "$ZIG_SHA256" "$host"
+		(cd "$ROOT" && find show/tools/linux/build-shairport-sync.sh show/tools/linux/build-ffmpeg.sh \
+			show/tools/linux/build-ffmpeg-arm64.sh show/tools/linux/*.patch -type f |
+			LC_ALL=C sort | xargs -d '\n' sha256sum)
+		echo "$index"; } | sha256sum | cut -d' ' -f1
 }
 
 # The ready-built programs of board $1, out of TECHO5's root filesystem for it, into $2.
@@ -431,19 +524,37 @@ release_settings() {
 	export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}
 }
 
+# apk.static for this machine into ~/apk. fetch-inputs.py takes the x86_64 one; on another machine the same
+# package for its processor, checked against Alpine's index as fetch-inputs.py checks what it takes.
 apk_static() {
 	mkdir -p "$HOME/apk"
-	[ -x "$HOME/apk/apk.static" ] || install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
+	[ ! -x "$HOME/apk/apk.static" ] || return 0
+	if [ "$(uname -m)" = x86_64 ]; then
+		install -m 755 "$INPUTS/apk.static" "$HOME/apk/apk.static"
+		return
+	fi
+	python3 - "$SHOW/tools" "$CI_WORK/dl/apk-host" "$HOME/apk/apk.static" <<'PY'
+import importlib, os, re, sys
+tools, folder, out = sys.argv[1:]
+sys.path.insert(0, tools)
+inputs = importlib.import_module('fetch-inputs')
+with open(os.path.join(tools, 'fetch-inputs.py'), encoding='utf-8') as f:
+    name, branch = re.search(r"get_apk\('(apk-tools-static-[^']+\.apk)', \w+, '(v[\d.]+)'", f.read()).groups()
+inputs.from_apk(inputs.get_apk(name, folder, branch, os.uname().machine), 'sbin/apk.static', out)
+os.chmod(out, 0o755)
+PY
 }
 
-# The programs and daemons every board takes, built once, into $PROGRAMS.
+# The daemons, and with them the cross built programs, into $PROGRAMS: what every board takes besides the
+# native programs. The daemons change all the time and are built every time.
 common() {
 	release_settings
 	local work=$CI_WORK/show-common
+	[ -f "$ROOT/build/show-cross/programs.tar" ] ||
+		die "no cross built programs in build/show-cross (run tools/ci-build-show.sh cross)"
 	rm -rf "${work:?}" "${PROGRAMS:?}"
-	mkdir -p "$work" "$(dirname "$PROGRAMS")"
-	inputs
-	programs "$work/programs"
+	mkdir -p "$work/programs" "$(dirname "$PROGRAMS")"
+	tar -xf "$ROOT/build/show-cross/programs.tar" -C "$work/programs"
 	daemons "$work"
 	tar -cf "$PROGRAMS" -C "$work" programs echod-arm techo5-rescue
 }
@@ -460,6 +571,8 @@ one_board() {
 	helpers_ready ||
 		die "no helpers built from this source in build/show-helpers (run tools/ci-build-show.sh helpers)"
 	[ -f "$PROGRAMS" ] || die "no programs in build/show-programs.tar (run tools/ci-build-show.sh programs)"
+	[ -f "$ROOT/build/show-native/programs.tar" ] ||
+		die "no native programs in build/show-native (run tools/ci-build-show.sh native)"
 	# A release's Show 5 boot images carry the rescue loader, also one that came from the cache.
 	if [ "$b" != athena ]; then
 		local c
@@ -470,6 +583,7 @@ one_board() {
 	rm -rf "${work:?}" "${out:?}"
 	mkdir -p "$work" "$out/release"
 	tar -xf "$PROGRAMS" -C "$work"
+	tar -xf "$ROOT/build/show-native/programs.tar" -C "$work/programs"
 	inputs
 	apk_static
 
@@ -529,8 +643,12 @@ kernel-key) kernel_key "${1:-}" ;;
 kernel) kernel "${1:-}" ;;
 helpers-key) helpers_key ;;
 helpers) helpers ;;
+native-key) native_key ;;
+native) native ;;
+cross-key) cross_key ;;
+cross) cross ;;
 programs) common ;;
 board) one_board "${1:-}" ;;
 package) package ;;
-*) die "usage: ci-build-show.sh kernel-key|kernel|board athena|cronos618|checkers618, helpers-key, helpers, programs or package" ;;
+*) die "usage: ci-build-show.sh kernel-key|kernel|board athena|cronos618|checkers618, helpers-key, helpers, native-key, native, cross-key, cross, programs or package" ;;
 esac
