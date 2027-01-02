@@ -272,4 +272,10 @@ func TestPanelHolderDetectionMatchesUIDCardAndFBDev(t *testing.T) {
 	if bad := panelHolderPIDs(1000); len(bad) != 0 {
 		t.Fatalf("panelHolderPIDs(1000) = %v, want empty", bad)
 	}
+	// A compositor kept for a panel that comes back goes on holding its DRM nodes, and nothing else.
+	left := panelHolders(30005, isUnkeptTarget)
+	slices.Sort(left)
+	if want := []int{104, 105, 106}; !slices.Equal(left, want) {
+		t.Fatalf("of a kept add-on %v are to let go, want %v", left, want)
+	}
 }

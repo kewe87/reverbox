@@ -28,6 +28,18 @@ func (h *Host) OfferPanelFor(id string, untouched bool) bool {
 	return h.srv.OfferPanelFor(id, untouched)
 }
 
+// OfferPanelDark is OfferPanel on a dark screen, for the view to load its page behind it (paneldark1).
+func (h *Host) OfferPanelDark(id string) bool { return h.srv.OfferPanelDark(id) }
+
+// PanelDrawn is whether the home view's page has been drawn since the screen was last out.
+func (h *Host) PanelDrawn(id string) bool { return h.srv.PanelDrawn(id) }
+
+// PanelAwaited is whether the home view is still coming up and worth waiting for.
+func (h *Host) PanelAwaited(id string) bool { return h.srv.PanelAwaited(id) }
+
+// PanelSeatKept is whether id, whose panel was covered, has its compositor still.
+func (h *Host) PanelSeatKept(id string) bool { return h.srv.PanelSeatKept(id) }
+
 // PanelKeeps is whether the home view id can be asked to show anything in the device's place.
 func (h *Host) PanelKeeps(id string) bool { return h.srv.PanelKeeps(id) }
 

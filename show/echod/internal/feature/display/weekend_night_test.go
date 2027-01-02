@@ -49,3 +49,30 @@ func TestWeekendNightHours(t *testing.T) {
 		t.Errorf("same as other nights: %q", got)
 	}
 }
+
+// Night hours at Never are no night at the weekend either, whatever was set for it before.
+func TestNeverIsNoNightAtTheWeekend(t *testing.T) {
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	set := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(config.Set().Screen().Night(nightNever))
+	set(config.Set().Screen().NightWeekend("22:30-08:00"))
+	sat := time.Date(2027, 1, 2, 0, 35, 0, 0, time.Local)
+	for h := range 48 {
+		if at := sat.Add(time.Duration(h) * time.Hour); nightNow(at) {
+			t.Fatalf("night on %s", at.Format("Mon 15:04"))
+		}
+	}
+	if got := nextNightChange(nightHoursSet(), "22:30-08:00", sat); !got.Equal(sat.Add(24 * time.Hour)) {
+		t.Errorf("the night changes at %s", got)
+	}
+	// The hours come back with a night.
+	set(config.Set().Screen().Night("22-7"))
+	if !nightNow(time.Date(2027, 1, 3, 7, 30, 0, 0, time.Local)) {
+		t.Error("Sunday 7:30 is no night with the weekend's ending at 8")
+	}
+}

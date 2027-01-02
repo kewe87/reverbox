@@ -75,6 +75,38 @@ func onlyNight(show []addonapi.KeptItem) bool {
 	return len(show) == 1 && show[0].What == addonapi.KeepNight
 }
 
+// panelWakeWithin is how long a page that stood still has to answer once the screen is lit, or the panel
+// is its again.
+const panelWakeWithin = 5 * time.Second
+
+// patient is whether show can wait for a page that is not there yet: a voice turn, which is heard either
+// way, and the night. A ring, a notice and the doorbell cannot.
+func patient(show []addonapi.KeptItem) bool {
+	return len(show) > 0 && !slices.ContainsFunc(show, func(it addonapi.KeptItem) bool {
+		return it.What != addonapi.KeepVoice && it.What != addonapi.KeepNight
+	})
+}
+
+// keepLoadingLocked is whether a's page has reason not to have answered for show yet: it is still loading,
+// or stood still until just now (paneldark.go).
+func (s *Server) keepLoadingLocked(a *addon, show []addonapi.KeptItem, now time.Time) bool {
+	switch {
+	case !patient(show):
+		return false
+	case a.panel.says:
+		woke := a.home.since
+		if a.panel.lit.After(woke) {
+			woke = a.panel.lit
+		}
+		return !a.panel.drawn && now.Sub(woke) < panelWakeWithin
+	case a.keep.ok != 0:
+		return false
+	case onlyNight(show):
+		return now.Sub(a.home.since) < panelKeepLoading
+	}
+	return s.homeAwaitedLocked(a, now)
+}
+
 // PanelKeeps is whether id, the add-on chosen as the home screen, can be asked to show something in the
 // device's place at all (panel.keep), whatever it claimed.
 func (s *Server) PanelKeeps(id string) bool {
@@ -87,9 +119,10 @@ func (s *Server) PanelKeeps(id string) bool {
 // PanelKeep tells the home view what it is to show in the device's place (nothing for an empty show), and
 // says whether it keeps the screen over that: false for nothing, for an add-on that does not have the
 // panel as the home screen, and for one that has not answered in time, which counts as a failure of the
-// view as an offer not answered does. The night asked of a view that just got the panel has panelKeepLoading
-// instead, and is asked again meanwhile, since a page that was not there yet has not heard it. Something else
-// coming up in that time is the device's to draw if unanswered, and no failure of the view.
+// view as an offer not answered does. The night and a voice turn asked of a view that is still loading have
+// longer (keepLoadingLocked), and are asked again meanwhile, since a page that was not there yet has not
+// heard it. Something else coming up in that time is the device's to draw if unanswered, and no failure of
+// the view.
 func (s *Server) PanelKeep(id string, show []addonapi.KeptItem) bool {
 	s.mu.Lock()
 	a := s.addons[id]
@@ -98,9 +131,8 @@ func (s *Server) PanelKeep(id string, show []addonapi.KeptItem) bool {
 		return false
 	}
 	k, now := &a.keep, s.Now()
-	// Nothing answered since the panel was taken, and what waits is the night.
-	loading := k.ok == 0 && onlyNight(k.show) && now.Sub(a.home.since) < panelKeepLoading
-	if !k.waits.IsZero() && now.Sub(k.waits) > addonapi.PanelKeepWithin && !(loading && onlyNight(show)) {
+	loading := s.keepLoadingLocked(a, k.show, now)
+	if !k.waits.IsZero() && now.Sub(k.waits) > addonapi.PanelKeepWithin && !(loading && patient(show)) {
 		// No failure of the view's where the device asked for more than it claimed, or asked first of a
 		// view it had only just brought up for this (OfferPanelFor).
 		excused := loading || k.ok == 0 && a.home.broughtFor ||

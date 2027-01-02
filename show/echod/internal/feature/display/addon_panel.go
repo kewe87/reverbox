@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
@@ -118,6 +119,7 @@ type addonPanelUI struct {
 	wakingDark     bool
 	videoSuspended bool
 	paused         bool          // the home view stopped drawing, the screen being out (panelHomeDark)
+	heldUntil      atomic.Int64  // until when the light waits for the home view's picture, Unix nanoseconds; 0 for not
 	quiet          bool          // the release under way is the device's own, from a home view: not a touch
 	home           homeViewState // the frame loop's alone
 	awake          awakeRun      // how long the home view's page has kept the screen awake (addon_panelawake.go)
@@ -217,7 +219,7 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 		return addonapi.PanelLease{}, addonapi.Errorf(addonapi.CodeBusy, "the screen is busy (%s)", reason)
 	}
 	if offered {
-		if reason := d.panelHomeRefused(now); reason != "" {
+		if reason := d.panelTakeRefused(now); reason != "" {
 			return addonapi.PanelLease{}, addonapi.Errorf(addonapi.CodeBusy, "the screen is busy (%s)", reason)
 		}
 	}
@@ -276,7 +278,15 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 	d.addon.panel.resetEdgeLocked()
 	d.addon.panel.mu.Unlock()
 
-	startLoading(dev)
+	switch {
+	case !offered:
+		startLoading(dev)
+	case !panelComesBack(h, id):
+		startGround(dev) // no start picture in the clock's place
+	}
+	if offered {
+		d.wake() // on a dark screen the next frame may be far off, and the view is to be told of the dark
+	}
 	slog.Info("display: yielded panel to add-on", "addon", id, "kind", info.Kind, "device", info.Device, "inputs", len(info.Inputs))
 	return addonapi.PanelLease{
 		Kind:       info.Kind,
@@ -288,6 +298,13 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 		Rotation:   info.Rotation,
 		Inputs:     info.Inputs,
 	}, nil
+}
+
+// panelComesBack is whether id, taking the panel, has its compositor from before: its page is back in a
+// moment, and what is on the screen stays until then.
+func panelComesBack(h screenHost, id string) bool {
+	k, ok := h.(interface{ PanelSeatKept(id string) bool })
+	return ok && k.PanelSeatKept(id)
 }
 
 func (d *Display) revokePanel(_ string) {

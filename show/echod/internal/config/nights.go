@@ -14,9 +14,10 @@ func weekendMorning(day time.Time) bool {
 }
 
 // NightBefore is the window of the night that ends on morning's day: the weekend's on a Saturday or a
-// Sunday when it is set, nights' otherwise.
+// Sunday when it is set, nights' otherwise. With the night hours at Never there is none at the weekend
+// either: hours set for it earlier wait until there is a night again.
 func NightBefore(nights, weekend string, morning time.Time) string {
-	if weekend != "" && weekendMorning(morning) {
+	if nights != nightsNever && weekend != "" && weekendMorning(morning) {
 		return weekend
 	}
 	return nights

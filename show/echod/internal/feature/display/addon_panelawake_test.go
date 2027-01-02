@@ -134,6 +134,12 @@ func TestSleepAwayAndTheNightComeBeforeAnAwakeView(t *testing.T) {
 		d, h, now := awakeRig(t)
 		h.asks = true
 		nightNowOn(t, true)
+		if d.panelNightOut() { // dark with the view behind it
+			if d.panelFrame(now, "idle", false); d.lit() {
+				t.Fatal("the view kept the screen lit into the night")
+			}
+			return
+		}
 		if d.panelFrame(now, "idle", false) {
 			t.Fatal("the view kept the screen into the night")
 		}

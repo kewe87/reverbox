@@ -209,7 +209,8 @@ func (d *Display) panelClaims(id string) []string {
 
 // homeViewHasScreen is whether the browser view has the screen. The device then opens no page of its own
 // after a question or for its assistant: the view shows what it shows. A view that does not answer has
-// lost the screen (panel.keep), so the pages open as ever. Safe under d.mu.
+// lost the screen (panel.keep), so the pages open as ever. One that is waited for counts as having it. Safe
+// under d.mu.
 func (d *Display) homeViewHasScreen() bool {
 	chosen := panelHomeChosen()
 	if chosen == "" {
@@ -217,7 +218,7 @@ func (d *Display) homeViewHasScreen() bool {
 	}
 	d.addon.panel.mu.Lock()
 	defer d.addon.panel.mu.Unlock()
-	return d.addon.panel.owner == chosen
+	return d.addon.panel.owner == chosen || d.addon.panel.home.awaited.Load()
 }
 
 // homeViewState is what the frame loop remembers for the browser view; it alone reads and writes it.
@@ -226,6 +227,8 @@ type homeViewState struct {
 	woke   *homeViewWoke       // the screen was lit for the view: how it was dark before
 	seen   []addonapi.KeptItem // what was up in the last frame and has had its chance to light the screen
 	gaveUp bool                // the view did not answer for what is up: it is not brought up for that again
+
+	awaited atomic.Bool // an empty page is up, waiting for the view (homeview_dark_reverbox.go)
 }
 
 type homeViewWoke struct {
@@ -435,5 +438,6 @@ func (d *Display) panelHomeFrame() {
 	defer d.addon.panel.mu.Unlock()
 	if chosen == "" || d.addon.panel.owner == chosen {
 		d.addon.panel.home.back.Store(false)
+		d.addon.panel.home.awaited.Store(false)
 	}
 }

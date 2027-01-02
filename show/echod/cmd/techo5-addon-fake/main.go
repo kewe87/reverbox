@@ -185,7 +185,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Assistant: m.Assistant.Names(), Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn, Keeps: m.Keeps,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1, addonapi.LevelListen1, addonapi.LevelPanelHome1, addonapi.LevelPanelKeep1, addonapi.LevelPanelResume1, addonapi.LevelPanelAwake1, addonapi.LevelHASignIn1, addonapi.LevelTalk1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1, assistant1, listen1, panelhome1, panelkeep1, panelresume1, panelawake1, hasignin1 and talk1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1, addonapi.LevelListen1, addonapi.LevelPanelHome1, addonapi.LevelPanelKeep1, addonapi.LevelPanelResume1, addonapi.LevelPanelAwake1, addonapi.LevelPanelDark1, addonapi.LevelHASignIn1, addonapi.LevelTalk1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1, assistant1, listen1, panelhome1, panelkeep1, panelresume1, panelawake1, paneldark1, hasignin1 and talk1 would be
 	if err != nil {
 		return err
 	}
@@ -803,6 +803,8 @@ const help = `the keyboard's commands:
   homeview WHY          the device takes the panel back: voice, preempted, night, gesture, buttons, device or stalled
   homeview keep [WHAT]  what is up, as the add-on claimed it with panel.take (panel.keep): voice, timer, alarm...
   homeview awake        whether the home view keeps the screen awake now (panel.awake; it lapses in 150 s)
+  homeview dark|light   the screen goes out, the panel offered if the add-on does not have it; or is lit (panel.dark)
+  homeview drawn        whether its page is on the display since the screen was lit (panel.drawn)
   resume cover [WHY]    the device covers the panel (voice, or preempted), keeping its seat if asked (panelresume1)
   resume offer          the screen is free again: the covered panel is offered back (panel.offer)
   standin WHY [radar]   the weather page asked of the add-on (screen.standin): WHY is question or tap (page.show)

@@ -7,6 +7,10 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/memx"
 )
 
+// darkGround is what is drawn where nothing is to be seen yet: the color a browser view's window has
+// until its page is there, so one goes over into the other.
+var darkGround = color.RGBA{0x10, 0x14, 0x18, 0xff}
+
 // fillCanvas paints the whole of dst c, as draw.Draw with a uniform source and draw.Src does, a word at
 // a time: image/draw fills one row and copies it down, which on a Tegra 3 (the Surface RT) takes a full
 // canvas 10 ms and this 3 (lib/memx).

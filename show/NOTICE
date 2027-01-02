@@ -193,7 +193,8 @@ echod (dependency)
   github.com/tphakala/go-flac v1.5.0 — MIT License, Copyright (c) 2026 Tomi P. Hakala
   github.com/tphakala/simd v1.23.0 — MIT License, Copyright (c) 2025 Tomi P. Hakala (both under the
   MIT terms as quoted above)
-  FLAC decoding for Sendspin audio (feature/sendspin).
+  FLAC decoding for Sendspin audio (feature/sendspin) and for music played by URL or over DLNA
+  (feature/media).
 
 echod (dependency)
   Pion, https://github.com/pion: dtls, ice, logging, mdns, randutil, rtcp, rtp, sdp, srtp, stun,

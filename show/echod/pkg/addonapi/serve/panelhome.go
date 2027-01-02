@@ -36,6 +36,8 @@ type panelHomeState struct {
 
 	forShow    bool // the last offer was made for something to show (OfferPanelFor)
 	broughtFor bool // the panel lease answers such an offer
+
+	dark homeDarkState // on a dark screen, and waited for (paneldark.go)
 }
 
 // SetPanelHome says which add-on is chosen as the home screen ("" for none). One no longer chosen gives
@@ -48,13 +50,16 @@ func (s *Server) SetPanelHome(id string) {
 		return
 	}
 	s.homeChosen, s.homeLeft = id, false
-	if a := s.addons[was]; a != nil {
-		a.home.until = time.Time{}
+	old := s.addons[was]
+	if old != nil {
+		old.home.until = time.Time{}
 	}
 	give := was != "" && (s.panelOwnerLocked() == was || s.panelTaking == was)
 	s.mu.Unlock()
 	if give {
 		s.ReleasePanel(was, addonapi.PanelReasonUnchosen)
+	} else if old != nil {
+		s.endKeptSeat(old, addonapi.PanelReasonUnchosen)
 	}
 	s.syncAwake()
 }
@@ -78,17 +83,17 @@ func (s *Server) panelHomeLocked() string {
 // out. The display calls it for as long as the screen is free; one offer is open at a time. untouched is
 // the screen not having been touched for a while, which is what it takes after a person put a view away.
 func (s *Server) OfferPanel(id string, untouched bool) bool {
-	return s.offerPanel(id, untouched, false)
+	return s.offerPanel(id, untouched, false, false)
 }
 
 // OfferPanelFor is OfferPanel for something the home view is to show in the device's place: it goes out
 // during a voice turn too. A view brought up this way and not answering the first panel.keep in time is no
 // failure of the view, since it may still be starting.
 func (s *Server) OfferPanelFor(id string, untouched bool) bool {
-	return s.offerPanel(id, untouched, true)
+	return s.offerPanel(id, untouched, true, false)
 }
 
-func (s *Server) offerPanel(id string, untouched, forShow bool) bool {
+func (s *Server) offerPanel(id string, untouched, forShow, dark bool) bool {
 	inVoice := s.voiceActive()
 	s.mu.Lock()
 	now := s.Now()
@@ -103,10 +108,14 @@ func (s *Server) offerPanel(id string, untouched, forShow bool) bool {
 	if untouched && !taken {
 		s.homeLeft = false
 	}
-	offer := !taken && (forShow || !inVoice) && !s.homeLeft && a.home.until.IsZero() &&
-		!now.Before(a.home.next) && s.greetedLocked(a) && !s.otherAskedLocked(a, now, inVoice)
+	next, left := a.home.next, s.homeLeft
+	if dark {
+		next, left = a.home.dark.next, false
+	}
+	offer := !taken && (forShow || !inVoice) && !left && a.home.until.IsZero() &&
+		!now.Before(next) && s.greetedLocked(a) && !s.otherAskedLocked(a, now, inVoice)
 	if offer {
-		a.home.until, a.home.forShow = now.Add(addonapi.PanelOfferWindow), forShow
+		a.home.until, a.home.forShow, a.home.dark.offer = now.Add(addonapi.PanelOfferWindow), forShow, dark
 	}
 	s.mu.Unlock()
 	if offer {
@@ -145,18 +154,33 @@ func (s *Server) homeLapseLocked(a *addon, now time.Time) {
 		return
 	}
 	a.home.until = time.Time{}
-	s.homeFailedLocked(a, now, "it did not answer the offer")
+	s.homeOfferFailedLocked(a, now, "it did not answer the offer")
+}
+
+// homeOfferFailedLocked counts an offer that came to nothing where it was made, on a dark screen or a lit one.
+func (s *Server) homeOfferFailedLocked(a *addon, now time.Time, why string) {
+	if a.home.dark.offer {
+		s.homeDarkFailedLocked(a, now, why)
+		return
+	}
+	s.homeFailedLocked(a, now, why)
 }
 
 func (s *Server) homeFailedLocked(a *addon, now time.Time, why string) {
-	if !a.home.next.IsZero() && now.Sub(a.home.next) >= panelHomeForget {
-		a.home.fails = 0
+	a.home.fails, a.home.next = homeBackoff(a.home.fails, a.home.next, now)
+	slog.Warn("addon: the home view did not come up", "addon", a.grant.ID, "why", why, "failures", a.home.fails,
+		"wait", a.home.next.Sub(now))
+}
+
+// homeBackoff is one more failure after fails, whose wait ended at next: how many there are now, and when
+// the next wait ends.
+func homeBackoff(fails int, next, now time.Time) (int, time.Time) {
+	if !next.IsZero() && now.Sub(next) >= panelHomeForget {
+		fails = 0
 	}
-	a.home.fails++
+	fails++
 	// The shift stays small however long a view goes on failing; 10s<<6 is past the longest wait.
-	wait := min(panelHomeRetry<<min(a.home.fails-1, 6), panelHomeRetryMost)
-	a.home.next = now.Add(wait)
-	slog.Warn("addon: the home view did not come up", "addon", a.grant.ID, "why", why, "failures", a.home.fails, "wait", wait)
+	return fails, now.Add(min(panelHomeRetry<<min(fails-1, 6), panelHomeRetryMost))
 }
 
 // homeTakenLocked is a having got the panel, by an offer or a person: no offer is open any more.
@@ -176,10 +200,14 @@ func (s *Server) homeTakenLocked(a *addon, now time.Time) {
 func (s *Server) homeTakeFailedLocked(a *addon, now time.Time, err error) {
 	a.home.until = time.Time{}
 	if addonapi.CodeOf(err) == addonapi.CodeBusy {
-		a.home.next = now.Add(panelHomeBusyWait)
+		if a.home.dark.offer {
+			a.home.dark.next = now.Add(panelHomeBusyWait)
+		} else {
+			a.home.next = now.Add(panelHomeBusyWait)
+		}
 		return
 	}
-	s.homeFailedLocked(a, now, err.Error())
+	s.homeOfferFailedLocked(a, now, err.Error())
 }
 
 // homeEndedLocked is a's panel lease ending for reason.
@@ -205,12 +233,14 @@ func (s *Server) homeDroppedLocked(a *addon, now time.Time) {
 	switch {
 	case a.grant.ID != s.homeChosen:
 	case a.panel.active:
-		if a.panel.seat == nil || !a.panel.seat.screenOut() {
+		if a.panel.seat != nil && a.panel.seat.screenOut() {
+			s.homeDarkFailedLocked(a, now, "it went away with the screen")
+		} else {
 			s.homeFailedLocked(a, now, "it went away with the screen")
 		}
 	case !a.home.until.IsZero():
 		a.home.until = time.Time{}
-		s.homeFailedLocked(a, now, "it went away with an offer open")
+		s.homeOfferFailedLocked(a, now, "it went away with an offer open")
 	}
 }
 

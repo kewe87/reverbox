@@ -47,8 +47,15 @@ func (r *keepRig) over() {
 
 func (r *keepRig) off() { r.d.apply(false, r.d.ceilingOrDefault(), false) }
 
-// offered waits for the next offer of the panel and takes it.
+// offered waits for the next offer of the panel and takes it, with its page there at once.
 func (r *keepRig) offered() {
+	r.t.Helper()
+	r.starting()
+	r.drawn()
+}
+
+// starting is offered by a view whose page is still loading.
+func (r *keepRig) starting() {
 	r.t.Helper()
 	panels := r.c.WatchPanel()
 	for end := time.After(5 * time.Second); ; {

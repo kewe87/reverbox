@@ -16,9 +16,9 @@ import (
 var panelResumeFor = 30 * time.Minute
 
 type panelResumeState struct {
-	want   bool      // the take asked for the panel to come back
-	kept   time.Time // until when the seat is kept while the panel is covered; zero for none kept
-	offer  time.Time // when the open offer lapses; zero for none
+	want  bool      // the take asked for the panel to come back
+	kept  time.Time // until when the seat is kept while the panel is covered; zero for none kept
+	offer time.Time // when the open offer lapses; zero for none
 }
 
 // comesBack is whether a panel taken back for reason is one that comes back: covered by the device's own
@@ -27,7 +27,30 @@ func comesBack(reason string) bool {
 	return reason == addonapi.PanelReasonVoice || reason == addonapi.PanelReasonPreempted
 }
 
-// PanelKeptSeat is the add-on whose covered panel waits to come back, or "".
+// comesBackLocked is comesBack for a: the home view comes back from what a person puts over it and from
+// the night as well. It has the clock's place, and the clock is what is up after those. Not when it was
+// not drawing, gave the panel up, or is not the home view any more.
+func (s *Server) comesBackLocked(a *addon, reason string) bool {
+	if comesBack(reason) {
+		return true
+	}
+	switch reason {
+	case addonapi.PanelReasonNight, addonapi.PanelReasonGesture, addonapi.PanelReasonButtons, addonapi.PanelReasonDevice:
+		return a.grant.ID == s.homeChosen
+	}
+	return false
+}
+
+// PanelSeatKept is whether id's compositor is kept, stopped, for a panel that comes back to it.
+func (s *Server) PanelSeatKept(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.addons[id]
+	return a != nil && !a.panel.kept.IsZero()
+}
+
+// PanelKeptSeat is the add-on whose covered panel waits to come back, or "". The home view is none of
+// them: it is offered the panel as that (OfferPanel), and keeps its seat until then.
 func (s *Server) PanelKeptSeat() string {
 	s.mu.Lock()
 	var id string
@@ -35,7 +58,7 @@ func (s *Server) PanelKeptSeat() string {
 	now := s.Now()
 	for _, a := range s.addons {
 		switch p := &a.panel.panelResumeState; {
-		case p.kept.IsZero():
+		case p.kept.IsZero() || a.grant.ID == s.homeChosen:
 		case now.After(p.kept) || !p.offer.IsZero() && now.After(p.offer):
 			// Kept too long, or an offer nobody answered: the page is over.
 			drop = append(drop, a)
@@ -57,7 +80,7 @@ func (s *Server) OfferResume(id string) bool {
 	s.mu.Lock()
 	a := s.addons[id]
 	now := s.Now()
-	offer := a != nil && !a.panel.kept.IsZero() && !now.After(a.panel.kept) && a.panel.offer.IsZero() && !inVoice &&
+	offer := a != nil && id != s.homeChosen && !a.panel.kept.IsZero() && !now.After(a.panel.kept) && a.panel.offer.IsZero() && !inVoice &&
 		s.panelOwnerLocked() == "" && s.panelTaking == "" && s.panelReleasing == 0 && s.holdingLocked() == "" && s.greetedLocked(a)
 	if offer {
 		a.panel.offer = now.Add(addonapi.PanelOfferWindow)
@@ -87,13 +110,21 @@ func resumeOfferedLocked(a *addon, now time.Time) bool {
 	return !a.panel.kept.IsZero() && !a.panel.offer.IsZero() && !now.After(a.panel.offer)
 }
 
-// dropKeptSeat lets go of a's kept seat, if it has one.
-func (s *Server) dropKeptSeat(a *addon) {
+// endKeptSeat is dropKeptSeat where the add-on does not know of it: it is told that its panel does not
+// come back after all.
+func (s *Server) endKeptSeat(a *addon, reason string) {
+	if s.dropKeptSeat(a) {
+		s.Emit(a.grant.ID, addonapi.EventPanelState, addonapi.PanelState{Active: false, Reason: reason})
+	}
+}
+
+// dropKeptSeat lets go of a's kept seat, and says whether it had one.
+func (s *Server) dropKeptSeat(a *addon) bool {
 	s.mu.Lock()
 	// A take under way uses the seat itself; its own end sorts it out.
 	if a.panel.kept.IsZero() || a.panel.active || s.panelTaking == a.grant.ID {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	seat := a.panel.seat
 	a.panel.seat = nil
@@ -102,6 +133,7 @@ func (s *Server) dropKeptSeat(a *addon) {
 	if seat != nil {
 		seat.Close()
 	}
+	return true
 }
 
 // forgetSeat closes a seat that a take which came to nothing had woken or made.
@@ -129,7 +161,7 @@ func (s *Server) dropOtherKeptSeats(id string) {
 	}
 	s.mu.Unlock()
 	for _, a := range others {
-		s.dropKeptSeat(a)
+		s.endKeptSeat(a, addonapi.PanelReasonPreempted)
 	}
 }
 

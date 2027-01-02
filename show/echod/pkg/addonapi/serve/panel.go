@@ -79,6 +79,7 @@ type panelState struct {
 	audioGen    uint64
 	awake       time.Time // when panel.awake was last asked (panelawake.go); zero for not
 	panelResumeState
+	panelDarkState
 }
 
 // SetPanel gives the server the device's panel handoff implementation; nil refuses panel ops with
@@ -338,7 +339,7 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			// still gets its panel when it cannot be made, only without seat_socket. A covered panel's
 			// kept seat goes on, its compositor with it.
 			if kept != nil {
-				if enableErr := kept.Enable(); enableErr != nil {
+				if enableErr := kept.pauseForScreen(false, false); enableErr != nil {
 					slog.Warn("addon: the kept compositor could not be woken", "addon", a.grant.ID, "err", enableErr)
 					kept.Close()
 					kept = nil
@@ -381,9 +382,10 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 			}
 			s.panelReleasing++
 			a.panel.offer = time.Time{}
+			back := s.comesBackLocked(a, cancelReason)
 			s.mu.Unlock()
 			// A covered page whose seat was just woken goes back to waiting.
-			if kept == nil || !comesBack(cancelReason) || !keepSeat(a.grant.ID, seatSrv) {
+			if kept == nil || !back || !keepSeat(a.grant.ID, seatSrv) {
 				s.forgetSeat(a, seatSrv)
 			}
 			if audioLn != nil {
@@ -434,6 +436,8 @@ func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
 		a.panel.seat = seatSrv
 		a.panel.kept, a.panel.offer = time.Time{}, time.Time{}
 		a.panel.active, a.panel.awake = true, time.Time{}
+		// A page that comes back with its seat is still loaded; anything else starts over.
+		a.panel.panelDarkState = panelDarkState{says: a.panel.says && kept != nil && seatSrv == kept}
 		a.panel.lease = lease
 		s.holds++
 		s.homeTakenLocked(a, s.Now())
@@ -515,12 +519,14 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 	out := seatSrv != nil && seatSrv.screenOut()
 	if !out || reason != addonapi.PanelReasonAddon && reason != addonapi.PanelReasonStalled {
 		s.homeEndedLocked(target, reason, s.Now())
+	} else if target.grant.ID == s.homeChosen {
+		s.homeDarkFailedLocked(target, s.Now(), "it gave the panel back ("+reason+")")
 	}
 	p := s.panel
 	if p != nil {
 		s.panelReleasing++
 	}
-	keep := preempted && emit && target.panel.want && comesBack(reason)
+	keep := preempted && emit && target.panel.want && s.comesBackLocked(target, reason)
 	s.mu.Unlock()
 
 	// Stopped before the add-on is told, so that "resume" is only said of a seat that is kept.
@@ -690,10 +696,14 @@ func (s *Server) PausePanel(id string, pause bool) bool {
 		return false
 	}
 	seat := a.panel.seat
+	// A page that has not been drawn yet loads on behind the dark screen, its compositor running.
+	loading := pause && id == s.homeChosen && !a.panel.says && a.keep.ok == 0
 	s.mu.Unlock()
-	err := seat.pauseForScreen(pause)
+	err := seat.pauseForScreen(pause, loading)
 	if err != nil {
 		slog.Warn("addon: the panel's compositor could not be paused or woken", "addon", id, "pause", pause, "err", err)
+		return false
 	}
-	return err == nil
+	s.tellDark(a, pause)
+	return true
 }

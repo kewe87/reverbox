@@ -26,8 +26,8 @@ func TestInNights(t *testing.T) {
 		{"22-7", "23:30-09:30", at(25, 9, 0), true},   // Sunday morning
 		{"22-7", "23:30-09:30", at(25, 22, 30), true}, // Sunday evening: Monday's night, a weeknight
 		{"22-7", "23:30-09:30", at(26, 8, 0), false},  // Monday morning ends at 7
-		{"", "23-9", at(24, 1, 0), true},              // weekend nights only
-		{"", "23-9", at(22, 23, 30), false},
+		{nightsNever, "23-9", at(24, 1, 0), false},    // Never, with the weekend's hours left over
+		{nightsNever, "22:30-08:00", at(24, 23, 30), false},
 		{"1-6", "", at(22, 2, 0), true}, // a night that starts after midnight
 		{"1-6", "", at(22, 0, 30), false},
 	} {
@@ -69,5 +69,11 @@ func TestNightChanges(t *testing.T) {
 	}
 	if to, ok := NightEndOn("22-7", "0-9", time.Date(2026, 10, 25, 3, 0, 0, 0, time.UTC)); !ok || to != 9*60 {
 		t.Errorf("Sunday's night ends at %d %v", to, ok)
+	}
+	if ch := NightChanges(nightsNever, "22:30-08:00", at); len(ch) != 0 {
+		t.Errorf("Never starts and ends nights at %v", ch)
+	}
+	if _, ok := NightEndOn(nightsNever, "22:30-08:00", time.Date(2026, 10, 25, 3, 0, 0, 0, time.UTC)); ok {
+		t.Error("Never has a night that ends on Sunday")
 	}
 }

@@ -202,7 +202,8 @@ func TestPanelHomeGivesWayToANotice(t *testing.T) {
 	}
 }
 
-// The night takes the panel from a home view nobody is using, and has the screen at once.
+// The night takes the panel from a home view nobody is using, and has the screen at once; or puts the screen
+// out under it, where the view stays loaded behind a dark screen.
 func TestPanelHomeGivesWayToTheNight(t *testing.T) {
 	d, h, _ := homeDisplay(t)
 	nightNowOn(t, true)
@@ -212,13 +213,16 @@ func TestPanelHomeGivesWayToTheNight(t *testing.T) {
 		t.Fatalf("taken from somebody using it: %q", h.said())
 	}
 	d.touchedAt = time.Now().Add(-2 * nightIdle)
-	if d.panelFrame(time.Now(), "idle", false) {
-		t.Fatal("the night does not have the screen")
+	kept := d.panelFrame(time.Now(), "idle", false)
+	if kept != d.panelNightOut() {
+		t.Fatalf("the view has the panel in the night: %v", kept)
 	}
-	if got := h.said(); got != "release-panel wall night" {
+	if got := h.said(); !kept && got != "release-panel wall night" || kept && got != "" {
 		t.Errorf("%q", got)
 	}
-	d.night(time.Now(), true, d.view)
+	if !kept {
+		d.night(time.Now(), true, d.view)
+	}
 	if d.on {
 		t.Error("the night did not put the screen out after it")
 	}
@@ -250,9 +254,10 @@ func TestPanelHomeTake(t *testing.T) {
 	}
 	card.Message = ""
 	d.on = false
-	if _, err := d.takePanel("wall", 30002); addonapi.CodeOf(err) != addonapi.CodeBusy || d.on {
+	if _, err := d.takePanel("wall", 30002); (err == nil) != d.panelLoadsDark() || d.on {
 		t.Errorf("a dark screen: %v, lit %v", err, d.on)
 	}
+	d.addon.panel.owner = ""
 	h.offered = false
 	if _, err := d.takePanel("wall", 30002); err != nil || !d.on {
 		t.Errorf("a tap on its tile: %v, lit %v", err, d.on)

@@ -6,7 +6,7 @@ package serve
 
 type seatDark struct{}
 
-func (ss *seatServer) pauseForScreen(pause bool) error {
+func (ss *seatServer) pauseForScreen(pause, _ bool) error {
 	if pause {
 		return ss.Disable(seatDisableTimeout)
 	}
@@ -18,3 +18,5 @@ func (ss *seatServer) screenOut() bool { return false }
 func (ss *seatServer) darkLetInLocked() bool { return false }
 
 func (ss *seatServer) darkAgainLater(*seatClient) {}
+
+func (ss *seatServer) darkRest() {}

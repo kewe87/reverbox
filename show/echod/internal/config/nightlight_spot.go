@@ -2,6 +2,9 @@
 
 package config
 
+// nightsNever is the night hours that are no night at all: empty is the Spot's default hours.
+const nightsNever = "off"
+
 // nightLightRescale is the Spot's night clock level saved on its old scale, backlight 6, 10, 14, 20,
 // 28, 38, 50, 64, 80, 100, as the step of the new one, 3, 4, 6, 8, 12, 16, 22, 36, 60, 100
 // (feature/display's glowSteps), whose backlight is nearest it as the eye sees it: by ratio, not by

@@ -87,7 +87,8 @@ func keepContext(t *testing.T) context.Context {
 	return c
 }
 
-// keepDisplay has the add-on take the panel saying claims; with none, as one that does not know the level.
+// keepDisplay has the add-on take the panel saying claims, its page on the display; with none, as one that
+// does not know the level.
 func keepDisplay(t *testing.T, claims ...string) *keepRig {
 	t.Helper()
 	d, _, card := homeDisplay(t)
@@ -149,7 +150,16 @@ func keepDisplay(t *testing.T, claims ...string) *keepRig {
 	if err != nil {
 		t.Fatalf("panel.take: %v", err)
 	}
+	r.drawn()
 	return r
+}
+
+// drawn has the add-on say that its page is on the display.
+func (r *keepRig) drawn() {
+	r.t.Helper()
+	if err := r.c.PanelDrawn(keepContext(r.t)); err != nil {
+		r.t.Fatalf("panel.drawn: %v", err)
+	}
 }
 
 // frame is one frame of the display's in voice phase: whether the add-on keeps the panel in it.

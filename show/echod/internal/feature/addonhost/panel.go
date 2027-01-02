@@ -154,7 +154,7 @@ func (b *panelBridge) Release(id string, uid uint32, _ bool) {
 	b.stopWatch()
 	b.disp.RevokePanel(id)
 	if addons.IsAddonUID(uid) {
-		ensurePanelReleased(uid)
+		ensurePanelReleased(uid, b.host != nil && b.host.srv.PanelSeatKept(id))
 	}
 	b.disp.ReleasePanel(id)
 }
@@ -175,19 +175,25 @@ var panelQuiet = func() bool { return config.Hushed() }
 
 // ensurePanelReleased waits up to preemptGrace for uid's processes to close /dev/dri/card* and
 // /dev/fb* (and unmap any shared framebuffer mappings), and kills any process of uid still holding
-// one after that so neither DRM master nor a MAP_SHARED fbdev client survives release.
-func ensurePanelReleased(uid uint32) {
+// one after that so neither DRM master nor a MAP_SHARED fbdev client survives release. A compositor kept for
+// a panel that comes back (kept) goes on holding its DRM nodes: it is stopped through its seat, which took
+// DRM master from it. What else it holds is released all the same.
+func ensurePanelReleased(uid uint32, kept bool) {
 	if !addons.IsAddonUID(uid) {
 		return
 	}
-	pids := panelHolderPIDs(uid)
+	holders := panelHolderPIDs
+	if kept {
+		holders = func(uid uint32) []int { return panelHolders(uid, isUnkeptTarget) }
+	}
+	pids := holders(uid)
 	if len(pids) == 0 {
 		return
 	}
 	deadline := time.Now().Add(preemptGrace)
 	for time.Now().Before(deadline) {
 		time.Sleep(preemptPoll)
-		pids = panelHolderPIDs(uid)
+		pids = holders(uid)
 		if len(pids) == 0 {
 			return
 		}
@@ -200,7 +206,7 @@ func ensurePanelReleased(uid uint32) {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 	end := time.Now().Add(drmWaitAfter)
-	for time.Now().Before(end) && len(panelHolderPIDs(uid)) > 0 {
+	for time.Now().Before(end) && len(holders(uid)) > 0 {
 		time.Sleep(preemptPoll)
 	}
 }
@@ -216,7 +222,15 @@ func isPanelDeviceTarget(target string) bool {
 		strings.HasPrefix(target, "/dev/input/event")
 }
 
-func panelHolderPIDs(uid uint32) []int {
+// isUnkeptTarget is what of those a kept compositor has no reason to hold on to.
+func isUnkeptTarget(target string) bool {
+	return isPanelDeviceTarget(target) && !strings.HasPrefix(target, "/dev/dri/")
+}
+
+func panelHolderPIDs(uid uint32) []int { return panelHolders(uid, isPanelDeviceTarget) }
+
+// panelHolders is the processes of uid that hold, open or mapped, what is says.
+func panelHolders(uid uint32, is func(target string) bool) []int {
 	if !addons.IsAddonUID(uid) {
 		return nil
 	}
@@ -234,14 +248,12 @@ func panelHolderPIDs(uid uint32) []int {
 		if !procHasUID(filepath.Join(dir, "status"), uid) {
 			continue
 		}
-		if procHoldsPanelFD(filepath.Join(dir, "fd")) || procMapsPanelDevice(filepath.Join(dir, "maps")) {
+		if procHoldsFD(filepath.Join(dir, "fd"), is) || procMaps(filepath.Join(dir, "maps"), is) {
 			out = append(out, pid)
 		}
 	}
 	return out
 }
-
-func procHoldsPanelFD(fdDir string) bool { return procHoldsFD(fdDir, isPanelDeviceTarget) }
 
 func procHoldsFD(fdDir string, is func(target string) bool) bool {
 	fds, err := os.ReadDir(fdDir)
@@ -256,8 +268,6 @@ func procHoldsFD(fdDir string, is func(target string) bool) bool {
 	}
 	return false
 }
-
-func procMapsPanelDevice(mapsPath string) bool { return procMaps(mapsPath, isPanelDeviceTarget) }
 
 func procMaps(mapsPath string, is func(target string) bool) bool {
 	f, err := os.Open(mapsPath)

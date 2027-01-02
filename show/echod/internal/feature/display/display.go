@@ -324,6 +324,8 @@ type Display struct {
 	// refused one ends the splash at once rather than after unreachableWait (#706).
 	tried bool
 	logo  *splash
+	// splashOut is the mark being out of the framebuffer: painted over while the screen is dark (splashDark).
+	splashOut bool
 
 	// sheet is the settings sheet being shown; restartArm is the first of the two taps Restart wants.
 	sheet      bool
@@ -1051,6 +1053,7 @@ func (d *Display) apply(on bool, pct int, save bool) {
 	}
 	if on {
 		saveRoomDark(false) // lit by anything: a restart is to light it
+		d.panelWakeFirst()
 	}
 	d.relightNow()
 
@@ -1155,6 +1158,9 @@ func (d *Display) relightMode(jump, resetHold bool) {
 		})
 	}
 	target = watchedLight(target, d.on, watched(), float64(glowSteps[0]))
+	if d.on && d.panelLightHeld() {
+		target, jump = 0, true // until the home view's picture is there
+	}
 	if jump || d.level == 0 {
 		d.level = target
 	} else {
@@ -3496,8 +3502,11 @@ func (d *Display) frame() (next time.Duration) {
 			video.Get().Covered(true)
 		}
 		d.answerShots()
-		return 250 * time.Millisecond
+		return d.panelWait()
 	}
+	d.mu.Lock()
+	on = d.on // just lit for the home view, perhaps (panelKeepFrame)
+	d.mu.Unlock()
 	_, reminding := remind.Get().Showing()
 	night := nightNow(now)
 	if d.dev != nil {
@@ -3535,7 +3544,7 @@ func (d *Display) frame() (next time.Duration) {
 			d.styleCycle.pause()
 			d.addonFaceOff()
 			d.saverDown()
-			return time.Minute
+			return d.darkNext(now, ring.any(), time.Minute)
 		}
 		on = lit // the night may have just turned the panel back on: this frame is its first
 	}
@@ -3620,10 +3629,10 @@ func (d *Display) frame() (next time.Duration) {
 	if !on {
 		// Dark panel: nothing to draw, and nothing to redraw until told, or until the night ends.
 		d.answerShots()
-		if config.Get().Screen.Night != "" || config.Get().Screen.NightWeekend != "" {
-			return time.Minute
+		if config.Get().Screen.Night != "" {
+			return d.darkNext(now, ring.any(), time.Minute)
 		}
-		return time.Hour
+		return d.darkNext(now, ring.any(), time.Hour)
 	}
 	followRoom(now)
 	applyTheme(current())
@@ -3635,37 +3644,22 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.syncThemeSelects()
 
-	d.mu.Lock()
-	booting, started := d.booting, d.started
-	// The splash ends once Home Assistant is listening. A ring ends it whatever else is or is not
-	// ready: an alarm going off behind a logo is a screen that will not say what is making the noise or
-	// where to press to stop it. So does the Wi-Fi page, which opens by itself on a device with no
-	// address, over a splash that would otherwise wait for a Home Assistant it cannot reach. And so does
-	// a Home Assistant that does not come, with access to one or without: the clock, the alarms and the
-	// settings, the way to the setup page among them, were all behind the logo (splashGivesWay).
-	if booting && !d.tried && hass.Get().Ready() && now.Sub(started) >= splashMin {
-		d.tried = true
-		safe.Go("asking Home Assistant whether it takes the token", func() { _, _ = hass.Get().Fetch("/api/") })
-	}
-	if booting {
-		if ends, why := splashGivesWay(now.Sub(started), homeAssistantHere(), ring.any(), d.wifiOpen,
-			hass.Get().Ready(), hass.Get().Refused(), asksAtDevice()); ends {
-			d.booting, booting = false, false
-			if why == "done" {
-				slog.Info("splash done", "after", now.Sub(started).Round(time.Millisecond))
-			} else {
-				slog.Info("splash cut short: "+why, "after", now.Sub(started).Round(time.Millisecond))
-			}
-		}
-	}
-	d.mu.Unlock()
+	booting, started := d.splashTick(now, ring.any())
 	if booting {
 		d.styleCycle.pause()
 		d.r.drawSplash(d.logo, now.Sub(started))
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
+		d.splashOut = false
 		return 80 * time.Millisecond
+	}
+	if wait := d.panelAwaitedFrame(now, view, at); wait > 0 {
+		d.styleCycle.pause()
+		d.saverDown()
+		d.addonFaceOff()
+		d.answerShots()
+		return wait
 	}
 
 	s := scene{now: now, phase: view.Phase, heard: view.Heard, reply: view.Reply, since: at, ring: ring, call: call, reviewPage: reviewPage}

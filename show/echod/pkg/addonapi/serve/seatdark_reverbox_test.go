@@ -44,7 +44,7 @@ func newDarkRig(t *testing.T, settle time.Duration) *darkRig {
 	return d
 }
 
-// take has the view offered the panel, take it and start its compositor on a lit screen.
+// take has the view offered the panel, take it, start its compositor on a lit screen and draw its page.
 func (d *darkRig) take(t *testing.T) {
 	t.Helper()
 	if !d.r.s.OfferPanel("meals", false) {
@@ -60,6 +60,9 @@ func (d *darkRig) take(t *testing.T) {
 	d.cli = d.compositor(t)
 	d.want(t, seatServerEnableSeat)
 	d.open(t)
+	if err := d.c.PanelDrawn(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // compositor connects to the seat and opens it.
