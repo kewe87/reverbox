@@ -5,6 +5,15 @@ TECHO5, https://github.com/HuskerMinion/techo5 (MIT)
   rootfs slot design. The voice software in echod/ is TECHO5's, release v1.6.91, with Reverbox's changes;
   its source is in this repository, and the license terms are the ones in LICENSE.
 
+TECHO5 Panel, https://github.com/HuskerMinion/techo5-panel (MIT)
+  Copyright (c) 2026 TECHO5 contributors. The app for Android tablets (reverbox-panel-<version>.apk), with
+  Reverbox's changes; its source, license and own notices are in panel/ (panel/SOURCE names the commits,
+  panel/LICENSE and panel/NOTICE are in the APK as well, under assets/). It carries the voice software of
+  show/, built for Android. That build links one module the entries below for the Echo Shows do not name:
+  wazero, https://github.com/tetratelabs/wazero v1.12.0 (Apache-2.0,
+  https://www.apache.org/licenses/LICENSE-2.0), which runs the add-ons. Its NOTICE reads:
+  "wazero, Copyright 2020-2023 wazero authors".
+
 EchoLocal, https://github.com/ygelfand/echolocal
   Copyright (c) 2026 Yuri Gelfand, MIT License.
   The Echo Dot 2 daemon this project is built on: the daemon in every release (TECHO5's echod, dot

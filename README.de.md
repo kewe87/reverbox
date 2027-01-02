@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/kewe87/reverbox/releases"><img alt="Release" src="https://img.shields.io/github/v/release/kewe87/reverbox?include_prereleases&label=release&color=DE8F3C&labelColor=0F2A2C"></a>
   <img alt="Status: stabil" src="https://img.shields.io/badge/status-stabil-DE8F3C?labelColor=0F2A2C">
-  <img alt="Geräte: Echo 2. Generation, Echo Show 5 der 1. und 2. Generation, Echo Show 8 der 2. Generation" src="https://img.shields.io/badge/Ger%C3%A4te-Echo%202.%20Gen.%20%7C%20Show%205%201.%20%26%202.%20Gen.%20%7C%20Show%208%202.%20Gen.-DE8F3C?labelColor=0F2A2C">
+  <img alt="Geräte: Echo 2. Generation, Echo Show 5 der 1. und 2. Generation, Echo Show 8 der 2. Generation, Android-Tablets" src="https://img.shields.io/badge/Ger%C3%A4te-Echo%202.%20Gen.%20%7C%20Show%205%201.%20%26%202.%20Gen.%20%7C%20Show%208%202.%20Gen.%20%7C%20Android--Tablets-DE8F3C?labelColor=0F2A2C">
   <a href="LICENSE"><img alt="Lizenz: MIT" src="https://img.shields.io/badge/lizenz-MIT-DE8F3C?labelColor=0F2A2C"></a>
 </p>
 
@@ -36,6 +36,7 @@ Echo Show zeigt außerdem dein Dashboard.
 | Echo Show 8 2. Generation | Veröffentlicht; [Installationsprogramm](docs/install-show.de.md) noch nicht an einem Gerät getestet |
 | Echo Show 5 2. Generation | Veröffentlicht; [Installationsprogramm](docs/install-show.de.md) noch nicht an einem Gerät getestet |
 | Echo Show 5 1. Generation | Veröffentlicht; [Einrichtung mit dem Programm](docs/install-show.de.md#auf-einem-show-5-der-1-generation-installieren), an einem Gerät getestet |
+| Android-Tablet (ARM, Android 7.1 oder neuer) | [Eine App](docs/install-tablet.de.md), die jedem Release beiliegt, installiert über `adb`; Android bleibt |
 
 Andere Echo-Geräte werden nicht unterstützt. Reverbox ist für alle, die Home Assistant betreiben.
 
