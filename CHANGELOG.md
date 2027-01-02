@@ -7,7 +7,7 @@ second release of December 2026. Each version's section names the TECHO5 version
 
 ## 2027.1.3
 
-Not released yet
+Released on 2 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2027.1.3)
 
 This version is built on TECHO5 as 2027.1.2 is, with its selected fixes from v1.6.94. New since 2027.1.2:
 

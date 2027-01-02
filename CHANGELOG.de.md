@@ -8,7 +8,7 @@ aufbaut.
 
 ## 2027.1.3
 
-Noch nicht veröffentlicht
+Veröffentlicht am 2. Januar 2027 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2027.1.3)
 
 Diese Version baut wie 2027.1.2 auf TECHO5 auf, mit dessen ausgewählten Korrekturen aus v1.6.94. Neu gegenüber
 2027.1.2:
