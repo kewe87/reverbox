@@ -16,7 +16,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFIX = 'show/'
-STAMP = PREFIX + 'SOURCE'
 
 # A directory ends in "/" and is taken whole; anything else is one file. Each has to be in the commit.
 TAKE = """
@@ -156,10 +155,10 @@ def blobs(source, ids):
     return out
 
 
-def staged(repo):
-    """{path: (mode, blob)} of what the index holds under show/."""
+def staged(repo, prefix=PREFIX):
+    """{path: (mode, blob)} of what the index holds under prefix."""
     out = {}
-    for row in git(repo, 'ls-files', '-s', '-z', '--', PREFIX).split(b'\0'):
+    for row in git(repo, 'ls-files', '-s', '-z', '--', prefix).split(b'\0'):
         if row:
             head, path = row.split(b'\t', 1)
             mode, blob, _ = head.decode('ascii').split()
@@ -174,30 +173,36 @@ def write(repo, path, data):
         f.write(data)
 
 
-def take_over(repo, source, commit, take=TAKE):
-    """Writes and stages show/. Returns (commit id, number of files taken, number removed)."""
+def show_stamp(source, sha):
+    return ('The Echo Show source, a snapshot of commit %s.\n'
+            'Taken by tools/import-show.py. Nothing here is edited by hand.\n' % sha)
+
+
+def take_over(repo, source, commit, take=TAKE, prefix=PREFIX, stamp_text=show_stamp):
+    """Writes and stages prefix (show/; tools/import-panel.py gives panel/). Returns (commit id, number of
+    files taken, number removed)."""
     sha = git(source, 'rev-parse', '--verify', '--end-of-options', commit + '^{commit}').decode('ascii').strip()
-    if not git(repo, 'check-attr', 'text', '--', STAMP).decode('utf-8').strip().endswith(': unset'):
-        raise Problem('.gitattributes has to say "show/** -text": the snapshot is kept byte for byte')
+    mark = prefix + 'SOURCE'
+    if not git(repo, 'check-attr', 'text', '--', mark).decode('utf-8').strip().endswith(': unset'):
+        raise Problem('.gitattributes has to say "%s** -text": the snapshot is kept byte for byte' % prefix)
     files = chosen(tree(source, sha), take)
     content = blobs(source, [blob for _, blob in files.values()])
-    stamp = ('The Echo Show source, a snapshot of commit %s.\n'
-             'Taken by tools/import-show.py. Nothing here is edited by hand.\n' % sha).encode('ascii')
+    stamp = stamp_text(source, sha).encode('ascii')
 
-    before = staged(repo)
-    want = {PREFIX + p: entry for p, entry in files.items()}
+    before = staged(repo, prefix)
+    want = {prefix + p: entry for p, entry in files.items()}
     for path, (_, blob) in sorted(files.items()):
-        write(repo, PREFIX + path, content[blob])
-    write(repo, STAMP, stamp)
+        write(repo, prefix + path, content[blob])
+    write(repo, mark, stamp)
 
-    paths = sorted(want) + [STAMP]
+    paths = sorted(want) + [mark]
     ids = git(repo, 'hash-object', '-w', '--no-filters', '--stdin-paths',
               data=('\n'.join(paths) + '\n').encode('utf-8')).decode('ascii').split()
     got = dict(zip(paths, ids))
     other = [p for p in want if got[p] != want[p][1]]
     if other:
         raise Problem('written differently from the commit: %s' % ', '.join(other[:5]))
-    want[STAMP] = ('100644', got[STAMP])
+    want[mark] = ('100644', got[mark])
 
     gone = sorted(set(before) - set(want))
     index = ''.join('0 %s\t%s\n' % ('0' * 40, p) for p in gone)
@@ -207,8 +212,8 @@ def take_over(repo, source, commit, take=TAKE):
         full = os.path.join(repo, *path.split('/'))
         if os.path.isfile(full):
             os.remove(full)
-    if staged(repo) != want:
-        raise Problem('the index under show/ is not what was taken')
+    if staged(repo, prefix) != want:
+        raise Problem('the index under %s is not what was taken' % prefix)
     return sha, len(files), len(gone)
 
 

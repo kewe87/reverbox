@@ -15,6 +15,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('import_show', os.path.join(HERE, 'import-show.py'))
 imp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(imp)
+spec = importlib.util.spec_from_file_location('import_panel', os.path.join(HERE, 'import-panel.py'))
+panel = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(panel)
 
 
 def git(repo, *args):
@@ -97,10 +100,32 @@ class TakeOver(unittest.TestCase):
             imp.take_over(self.repo, self.source, self.first, self.TAKE)
         self.assertEqual(self.index(), '')
 
+    def test_the_app_goes_into_panel_and_leaves_show_alone(self):
+        put(self.repo, '.gitattributes', b'* text=auto\nshow/** -text\npanel/** -text\n')
+        imp.take_over(self.repo, self.source, self.first, self.TAKE)
+        shows = self.index()
+        sha, taken, removed = imp.take_over(self.repo, self.source, self.first, ['one.txt'], panel.PREFIX, panel.stamp)
+        self.assertEqual((sha, taken, removed), (self.first, 1, 0))
+        self.assertEqual(self.read('panel/one.txt'), b'a\r\nb\n')
+        self.assertIn(self.first.encode(), self.read('panel/SOURCE'))
+        self.assertIn(panel.UPSTREAM.encode(), self.read('panel/SOURCE'))
+        self.assertEqual(self.index(), shows)
+
+    def test_the_panel_stamp_names_the_upstream_commit_the_source_knows(self):
+        self.assertNotIn('its commit', panel.stamp(self.source, self.first))
+        git(self.source, 'update-ref', 'refs/remotes/origin/main', self.first)
+        self.assertIn('on top of its commit %s' % self.first, panel.stamp(self.source, self.first))
+
+    def test_without_the_panel_attribute_the_app_is_not_taken(self):
+        with self.assertRaisesRegex(imp.Problem, 'panel/'):
+            imp.take_over(self.repo, self.source, self.first, ['one.txt'], panel.PREFIX, panel.stamp)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, 'panel')))
+
     def test_every_entry_of_the_list_is_named_once_and_covers_no_other(self):
-        self.assertEqual(len(imp.TAKE), len(set(imp.TAKE)))
-        for entry in imp.TAKE:
-            self.assertEqual([d for d in imp.TAKE if d.endswith('/') and d != entry and entry.startswith(d)], [], entry)
+        for take in (imp.TAKE, panel.TAKE):
+            self.assertEqual(len(take), len(set(take)))
+            for entry in take:
+                self.assertEqual([d for d in take if d.endswith('/') and d != entry and entry.startswith(d)], [], entry)
 
 
 if __name__ == '__main__':
