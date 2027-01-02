@@ -14,6 +14,7 @@ func TestARepeatedLineIsCounted(t *testing.T) {
 	if h.conn != nil {
 		t.Skip("on Android")
 	}
+	buf.Reset() // a panel's build says here that there is no logcat, when it runs off a tablet
 	log := slog.New(h)
 	for range 198 {
 		log.Warn("the link is down", "tries", 1)
