@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Reverbox</string>
+    <string name="home_guard">Brings Reverbox back when the tablet\'s own launcher comes up, and answers Allow when Reverbox asks again for the microphone, on tablets that will not let it be the home screen or keep its microphone.</string>
+</resources>

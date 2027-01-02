@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Jarvis look's ground. -->
+    <color name="ground">#05080c</color>
+</resources>

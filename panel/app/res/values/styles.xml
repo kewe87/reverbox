@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What stands on the screen until the first picture is drawn: the mark on its ground. -->
+    <style name="Start" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/start</item>
+    </style>
+</resources>
