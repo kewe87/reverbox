@@ -5,6 +5,30 @@
 All notable changes to Reverbox. A version is the year, the month and a count within that month: `2026.12.2` is the
 second release of December 2026. Each version's section names the TECHO5 version it is built on.
 
+## 2027.1.2
+
+Not released yet
+
+This version takes selected fixes from TECHO5 v1.6.94. New since 2027.1.1:
+
+### 📺 Echo Show 5 and 8
+
+- With the home view *Browser*, the dashboard is there at once when you speak to the Show or someone enters the room.
+  While the screen is dark it is paused instead of ended. The Show needs Reverbox View 0.8.0 or later for this.
+- After a restart the dashboard loads on a dark screen too. The start logo no longer stays on the screen.
+- With the night hours set to *Never*, old weekend hours no longer apply either.
+- A DLNA video whose sound starts later plays on.
+
+### 🗣️ Voice and sound, all devices
+
+- "Stop" also ends a request while the device is still waiting for the answer.
+- Over music, the stop word is triggered by mistake less often.
+- The silence before the first word of a reply is gone.
+- When someone speaks quietly, the nearest device answers more reliably. Update all devices for this.
+- Listening for the wake word and FLAC music need less computing power.
+- AirPlay: a device you pause in a group can join again.
+- Bluetooth proxy: when no usable connection comes about, Home Assistant can take another device.
+
 ## 2027.1.1
 
 Released 2 January 2027 · [Release and files](https://github.com/kewe87/reverbox/releases/tag/v2027.1.1)
