@@ -6,6 +6,18 @@ Alle wichtigen Änderungen an Reverbox. Eine Version besteht aus Jahr, Monat und
 `2026.12.2` ist die zweite Veröffentlichung im Dezember 2026. Jeder Abschnitt nennt die TECHO5-Version, auf der er
 aufbaut.
 
+## 2027.1.3
+
+Noch nicht veröffentlicht
+
+Diese Version baut wie 2027.1.2 auf TECHO5 auf, mit dessen ausgewählten Korrekturen aus v1.6.94. Neu gegenüber
+2027.1.2:
+
+### 📺 Echo Show 5 und 8
+
+- Der Weckton kommt jetzt auch, wenn im Raum ein gleichmäßiges Geräusch läuft, etwa eine Dunstabzugshaube. Bisher
+  wurde es für Weitersprechen gehalten.
+
 ## 2027.1.2
 
 Veröffentlicht am 2. Januar 2027 · [Release und Dateien](https://github.com/kewe87/reverbox/releases/tag/v2027.1.2)
