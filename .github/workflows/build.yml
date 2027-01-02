@@ -416,9 +416,38 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # One release for all devices: both sets of files with one SHA256SUMS.
+  # The tablet app (panel/) with the voice software of the Shows, unsigned: release.yml signs it.
+  panel:
+    needs: settings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.settings.outputs.version }}
+      TECHO5_BASE: ${{ needs.settings.outputs.techo5_base }}
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build the app
+        run: |
+          export CI_OUT="$RUNNER_TEMP/dist-panel"
+          bash tools/ci-build-panel.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: panel-${{ needs.settings.outputs.version }}
+          path: ${{ runner.temp }}/dist-panel
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # One release for all devices: every set of files with one SHA256SUMS.
   files:
-    needs: [settings, package, show]
+    needs: [settings, package, show, panel]
     runs-on: ubuntu-24.04
     outputs:
       sums_sha256: ${{ steps.sums.outputs.sha256 }}
@@ -431,15 +460,20 @@ jobs:
         with:
           name: show-${{ needs.settings.outputs.version }}
           path: show
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: panel-${{ needs.settings.outputs.version }}
+          path: tablet
       - name: Put them together
         run: |
           (cd dist && sha256sum -c --quiet SHA256SUMS)
           (cd show && sha256sum -c --quiet SHA256SUMS)
-          cat dist/SHA256SUMS show/SHA256SUMS > SHA256SUMS
+          (cd tablet && sha256sum -c --quiet SHA256SUMS)
+          cat dist/SHA256SUMS show/SHA256SUMS tablet/SHA256SUMS > SHA256SUMS
           twice=$(awk '{print $2}' SHA256SUMS | sort | uniq -d)
-          [ -z "$twice" ] || { echo "both builds made $twice"; exit 1; }
-          rm show/SHA256SUMS
-          mv show/* dist/
+          [ -z "$twice" ] || { echo "two builds made $twice"; exit 1; }
+          rm show/SHA256SUMS tablet/SHA256SUMS
+          mv show/* tablet/* dist/
           mv SHA256SUMS dist/SHA256SUMS
           (cd dist && sha256sum -c --quiet SHA256SUMS)
       - id: sums

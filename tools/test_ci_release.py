@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -51,10 +52,49 @@ def a_repo(tmp, version=VERSION, changelog='## 2026.12.3\n'):
     return root
 
 
+def an_apk(path, members=None, signature=False):
+    """An APK as far as the release tools look into it: a zip, with the entries a signature adds if signed."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with zipfile.ZipFile(path, 'w') as z:
+        for name, data in (members or {'AndroidManifest.xml': 'm', 'classes.dex': 'd'}).items():
+            z.writestr(name, data)
+        if signature:
+            for name in ('META-INF/MANIFEST.MF', 'META-INF/PANEL.SF', 'META-INF/PANEL.RSA'):
+                z.writestr(name, 'signature')
+    return path
+
+
+def a_sdk(cert=ci.PANEL_CERT, package=ci.PANEL_APP, code='202612003', name='2026.12.3', more='', calls=None,
+          fail=False):
+    """Stands for apksigner and aapt2: says what it is told to of every APK, and signs by copying it."""
+    def tool(program, args, env=None):
+        seen = {'program': program, 'args': list(args), 'env': env}
+        if calls is not None:
+            calls.append(seen)
+        if program == 'aapt2':
+            return ("package: name='%s' versionCode='%s' versionName='%s' platformBuildVersionName='14'\n"
+                    "sdkVersion:'24'\n%s" % (package, code, name, more))
+        if args[0] == 'sign':
+            key = args[args.index('--ks') + 1]
+            with open(key, 'rb') as f:
+                seen.update(key=f.read(), key_file=key, mode=os.stat(key).st_mode & 0o777)
+            if fail:
+                raise ci.Problem('apksigner failed: wrong password ' + env[ci.PANEL_PASSWORD])
+            out = args[args.index('--out') + 1]
+            shutil.copy(args[-1], out)
+            with zipfile.ZipFile(out, 'a') as z:
+                z.writestr('META-INF/PANEL.RSA', 'signature')
+            return ''
+        return ('Signer #1 certificate DN: CN=x\nSigner #1 certificate SHA-256 digest: %s\n'
+                'Signer #1 certificate SHA-1 digest: %s\n' % (cert, 'a' * 40))
+    return tool
+
+
 def a_build(tmp):
     folder = os.path.join(tmp, 'dist')
     for name in ci.unsigned_names(VERSION):
-        put(os.path.join(folder, name), 'the ' + name)
+        path = os.path.join(folder, name)
+        an_apk(path) if name.endswith('.apk') else put(path, 'the ' + name)
     ci.write_sums(folder, ci.unsigned_names(VERSION))
     return folder
 
@@ -100,6 +140,7 @@ def a_signed_files(folder):
     put(os.path.join(folder, 'manifest.json'), '{}')
     for name in ['manifest.json.sig'] + ci.signed_names():
         put(os.path.join(folder, name), 'sig')
+    an_apk(os.path.join(folder, ci.panel_apk(VERSION)), signature=True)
 
 
 def a_key(tmp):
@@ -138,8 +179,8 @@ class Settings(Temp):
         ci.settings(os.path.join(HERE, 'release.env'))
 
     def test_nothing_that_builds_names_another_source_of_the_voice_software(self):
-        for name in ('release.ps1', 'ci-build.sh', 'ci-build-show.sh', 'ci-release.py', 'linux/reverbox-sources.py',
-                     'release.env',
+        for name in ('release.ps1', 'ci-build.sh', 'ci-build-show.sh', 'ci-build-panel.sh', 'ci-release.py',
+                     'linux/reverbox-sources.py', 'release.env',
                      '../.github/workflows/build.yml', '../.github/workflows/release.yml',
                      '../.github/workflows/check.yml'):
             text = ci.read_text(os.path.join(HERE, name))
@@ -189,7 +230,7 @@ class Text(Temp):
         order = ['<a id="english"></a>', '# \U0001F50A Reverbox 2026.12.3', 'English [here]', '<a id="deutsch"></a>',
                  'Deutsch\n', '<details>', "The Echo 2nd gen's kernels", 'LibreEcho-Linux, commit a3a6',
                  'The Echo Show 5 1st and 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71', '`NOTICE-show`',
-                 '`LICENCE.mediatek`',
+                 '`LICENCE.mediatek`', 'reverbox-panel-v2026.12.3.apk', ci.PANEL_CERT,
                  'in the attached `NOTICE` and `reverbox-licenses.zip`', 'CC BY 4.0', '</details>']
         places = [body.index(s, body.index(order[0])) for s in order]
         self.assertEqual(places, sorted(places))
@@ -224,7 +265,9 @@ class LikeReleaseScript(unittest.TestCase):
                          echo[:2] + ['manifest.json', 'manifest.json.sig'] + echo[2:])
         self.assertEqual(sorted(ci.release_names(VERSION)),
                          sorted(echo + ['manifest.json', 'manifest.json.sig'] + ci.show_names(VERSION)
-                                + ci.signed_names()))
+                                + ci.signed_names() + [ci.panel_apk(VERSION)]))
+        # No Echo is offered the tablet app: the manifest it updates from does not name it.
+        self.assertEqual([n for n in ci.manifest_assets(VERSION) if 'panel' in n], [])
         # The two the workflow adds are made by ci-build.sh, and are not in the manifest.
         build = ci.read_text(os.path.join(HERE, 'ci-build.sh'))
         self.assertIn('sha256sum NOTICE reverbox-licenses.zip >> SHA256SUMS', build)
@@ -296,7 +339,7 @@ class LikeReleaseScript(unittest.TestCase):
         # Nothing goes on without every board's files.
         self.assertIn('needs: [settings, %s]' % ', '.join('show-' + b for b in ('athena', 'cronos618', 'checkers618')),
                       workflow)
-        self.assertIn('needs: [settings, package, show]', workflow)
+        self.assertIn('needs: [settings, package, show, panel]', workflow)
 
     def test_unsigned_asks_for_no_key_and_publishes_nothing(self):
         self.assertIn('if ($Unsigned) { $DryRun = $true }', self.script)
@@ -386,11 +429,31 @@ class Verify(Temp):
         super().setUp()
         self.folder, self.root = a_build(self.tmp), a_repo(self.tmp)
         self.pem, self.public = a_key(self.tmp)
+        an_apk(os.path.join(self.folder, ci.panel_apk(VERSION)), signature=True)
+        sdk = mock.patch.object(ci, 'sdk_tool', a_sdk())
+        sdk.start()
+        self.addCleanup(sdk.stop)
 
     def test_good_release_gets_the_full_sums(self):
         a_signed_manifest(self.folder, self.pem)
         ci.verify(self.folder, self.root, VERSION, public_key=self.public)
         self.assertEqual(list(ci.read_sums(os.path.join(self.folder, 'SHA256SUMS'))), ci.release_names(VERSION))
+        self.assertEqual(ci.read_sums(os.path.join(self.folder, 'SHA256SUMS'))[ci.panel_apk(VERSION)],
+                         ci.sha256(os.path.join(self.folder, ci.panel_apk(VERSION))))
+
+    def test_stops_without_the_tablet_app_as_the_build_made_it(self):
+        apk = os.path.join(self.folder, ci.panel_apk(VERSION))
+        a_signed_manifest(self.folder, self.pem)
+        os.remove(apk)
+        with self.assertRaisesRegex(ci.Problem, 'is missing'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+        an_apk(apk, {'AndroidManifest.xml': 'm', 'classes.dex': 'another'}, signature=True)
+        with self.assertRaisesRegex(ci.Problem, 'something else than'):
+            ci.verify(self.folder, self.root, VERSION, public_key=self.public)
+        an_apk(apk, signature=True)
+        with mock.patch.object(ci, 'sdk_tool', a_sdk(cert='0' * 64)):
+            with self.assertRaisesRegex(ci.Problem, 'signed with the certificate'):
+                ci.verify(self.folder, self.root, VERSION, public_key=self.public)
 
     def test_uses_the_repository_key_when_given_none(self):
         a_signed_manifest(self.folder, self.pem)
@@ -477,10 +540,150 @@ class Verify(Temp):
         self.assertEqual(glob.glob(os.path.join(self.tmp, 'throwaway*')), [])
 
 
+class Panel(Temp):
+    def check(self, **sdk):
+        apk = an_apk(os.path.join(self.tmp, ci.panel_apk(VERSION)), signature=True)
+        ci.check_panel(apk, VERSION, tool=a_sdk(**sdk))
+
+    def test_a_good_app_passes(self):
+        self.check()
+
+    def test_stops_without_the_app(self):
+        with self.assertRaisesRegex(ci.Problem, 'reverbox-panel-v2026.12.3.apk is missing'):
+            ci.check_panel(os.path.join(self.tmp, ci.panel_apk(VERSION)), VERSION, tool=a_sdk())
+
+    def test_stops_on_another_certificate(self):
+        second = '%s\nSigner #2 certificate SHA-256 digest: %s' % (ci.PANEL_CERT, '1' * 64)
+        for cert in ('0' * 64, second, 'none'):
+            with self.assertRaisesRegex(ci.Problem, 'signed with the certificate', msg=cert):
+                self.check(cert=cert)
+        self.assertEqual(ci.PANEL_CERT, '3210bce95df2bdec259937dea7178538d7700f70760b5f22b5fdd115bf0c6e98')
+
+    def test_stops_on_another_package_version_code_or_name(self):
+        for sdk, why in (({'package': 'app.techo5.panel'}, 'has the package name app.techo5.panel,'),
+                         ({'code': '528136'}, 'has the versionCode 528136, not 202612003'),
+                         ({'code': '202612004'}, 'versionCode'),
+                         ({'name': '0.1.528136'}, 'has the versionName 0.1.528136, not 2026.12.3'),
+                         ({'name': 'v2026.12.3'}, 'versionName'),
+                         ({'more': 'application-debuggable\n'}, 'debug build')):
+            with self.assertRaisesRegex(ci.Problem, why, msg=sdk):
+                self.check(**sdk)
+
+    def test_the_version_code_rises_over_months_and_years(self):
+        releases = ['v2026.12.999', 'v2027.1.1', 'v2027.1.3', 'v2027.1.999', 'v2027.2.1', 'v2027.9.999',
+                    'v2027.10.1', 'v2027.12.999', 'v2028.1.1']
+        codes = [ci.panel_code(v) for v in releases]
+        self.assertEqual(codes, sorted(set(codes)))
+        self.assertEqual(ci.panel_code('v2027.1.3'), 202701003)
+        self.assertGreater(ci.panel_code('v2027.1.1'), 528136)  # the app tablets have had until now
+        self.assertLess(ci.panel_code('v2099.12.999'), 2100000000)  # Android's highest
+        with self.assertRaisesRegex(ci.Problem, 'at most 999'):
+            ci.panel_code('v2027.1.1000')
+
+    def test_the_build_script_numbers_the_app_the_same(self):
+        sh = shutil.which('sh')
+        if not sh:
+            self.skipTest('no sh')
+        for version in ('v2026.12.999', 'v2027.1.3', 'v2027.10.1'):
+            done = subprocess.run([sh, 'panel/tools/build-apk.sh'], cwd=ROOT, capture_output=True, text=True,
+                                  env=dict(os.environ, RELEASE_VERSION=version, PRINT_VERSION='1'))
+            self.assertEqual(done.stdout.split(), [str(ci.panel_code(version)), version[1:]], done.stderr)
+
+    def test_the_build_makes_the_app_the_release_wants(self):
+        script = ci.read_text(os.path.join(HERE, 'ci-build-panel.sh'))
+        self.assertIn('\nPANEL_APP=%s\n' % ci.PANEL_APP, script)
+        self.assertIn('PANEL_APP_ID=$PANEL_APP ', script)
+        self.assertIn('UNSIGNED=1 ', script)
+        self.assertIn('"$CI_OUT/%s"' % ci.panel_unsigned('$VERSION'), script)
+        build = ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'build.yml'))
+        self.assertIn('bash tools/ci-build-panel.sh', build)
+        self.assertIn('go test -tags panel,reverbox ./...',
+                      ci.read_text(os.path.join(ROOT, '.github', 'workflows', 'check.yml')))
+
+    def test_a_release_without_a_version_the_app_can_number_does_not_start(self):
+        with self.assertRaisesRegex(ci.Problem, 'at most 999'):
+            ci.gate(a_repo(self.tmp, version='v2027.1.1000'), 'v2027.1.1000', gh=lambda *a: '',
+                    on_main=lambda _: True)
+
+
+class SignPanel(Temp):
+    KEYSTORE = base64.b64encode(b'a keystore').decode()
+
+    def setUp(self):
+        super().setUp()
+        self.folder = a_build(self.tmp)
+        self.out = os.path.join(self.folder, ci.panel_apk(VERSION))
+        self.calls = []
+        self.word = secrets.token_hex(16)
+
+    def sign(self, keystore=KEYSTORE, word=None, **sdk):
+        word = self.word if word is None else word
+        private = os.path.join(self.tmp, 'runner')
+        os.makedirs(private, exist_ok=True)
+        others = {name: 'x' for name in ci.SECRETS}
+        with mock.patch.dict(os.environ, dict(others, RUNNER_TEMP=private)):
+            try:
+                ci.sign_panel(self.folder, VERSION, keystore, word, tool=a_sdk(calls=self.calls, **sdk))
+            finally:
+                self.assertEqual(os.listdir(private), [], 'the keystore was left behind')
+
+    def test_signs_with_the_key_only_in_a_file_that_is_gone_afterwards(self):
+        self.sign(keystore=self.KEYSTORE[:8] + '\n' + self.KEYSTORE[8:])
+        seen = self.calls[0]
+        self.assertEqual(seen['key'], b'a keystore')
+        self.assertFalse(os.path.exists(seen['key_file']))
+        self.assertEqual(os.path.dirname(os.path.dirname(seen['key_file'])), os.path.join(self.tmp, 'runner'))
+        if os.name == 'posix':
+            self.assertEqual(seen['mode'], 0o600)
+        self.assertNotIn(self.word, ' '.join(seen['args']))
+        self.assertIn('env:' + ci.PANEL_PASSWORD, seen['args'])
+        self.assertEqual(sorted(set(seen['env']) & set(ci.SECRETS)), [ci.PANEL_PASSWORD])
+        self.assertEqual(ci.app_members(self.out), ci.app_members(
+            os.path.join(self.folder, ci.panel_unsigned(VERSION))))
+
+    def test_without_either_secret_it_says_which_to_set(self):
+        for keystore, word in (('', None), (self.KEYSTORE, ''), ('\n', None)):
+            with self.assertRaisesRegex(ci.Problem, 'REVERBOX_PANEL_KEYSTORE .*REVERBOX_PANEL_KEYSTORE_PASSWORD'):
+                self.sign(keystore, word)
+        self.assertEqual((self.calls, os.path.exists(self.out)), ([], False))
+
+    def test_stops_on_a_keystore_that_is_not_base64(self):
+        with self.assertRaisesRegex(ci.Problem, 'is not base64'):
+            self.sign(keystore='not base64!')
+        self.assertEqual(self.calls, [])
+
+    def test_an_error_does_not_show_the_password(self):
+        with self.assertRaises(ci.Problem) as caught:
+            self.sign(fail=True)
+        self.assertIn('***', str(caught.exception))
+        self.assertNotIn(self.word, str(caught.exception))
+
+    def test_an_app_that_does_not_pass_is_not_left_in_the_folder(self):
+        for sdk in ({'cert': '0' * 64}, {'code': '5'}, {'name': '1'}):
+            with self.assertRaises(ci.Problem, msg=sdk):
+                self.sign(**sdk)
+            self.assertFalse(os.path.exists(self.out), sdk)
+
+    def test_signs_only_the_app_the_build_made(self):
+        an_apk(os.path.join(self.folder, ci.panel_unsigned(VERSION)), {'classes.dex': 'put there later'})
+        with self.assertRaisesRegex(ci.Problem, 'does not match SHA256SUMS'):
+            self.sign()
+        self.assertEqual(self.calls, [])
+
+    def test_a_rehearsals_keystore_comes_from_keytool(self):
+        if not shutil.which('keytool'):
+            self.skipTest('no keytool')
+        keystore, word, cert = ci.throwaway_keystore(self.tmp)
+        self.assertGreater(len(base64.b64decode(keystore)), 1000)
+        self.assertRegex(cert, r'^[0-9a-f]{64}$')
+        self.assertNotEqual(cert, ci.PANEL_CERT)
+        self.assertEqual(glob.glob(os.path.join(self.tmp, 'throwaway*')), [])
+
+
 class FakeGitHub:
     def __init__(self, found=((1, 'dev', False),), dev='v2026.12.2', latest='v2026.12.2', wrong=''):
         self.found, self.dev, self.latest, self.wrong = list(found), dev, latest, wrong
-        self.calls, self.assets, self.body = [], {}, ''
+        self.calls, self.assets, self.body, self.sums = [], {}, '', ''
 
     def __call__(self, *args):
         self.calls.append(' '.join(args))
@@ -500,7 +703,7 @@ class FakeGitHub:
         if args[0] == 'api' and args[1].endswith('/releases/latest'):
             return self.latest + '\n'
         if args[:2] == ('release', 'download'):
-            return json.dumps({'version': self.dev})
+            return self.sums if 'SHA256SUMS' in args else json.dumps({'version': self.dev})
         return ''
 
     def did(self, word):
@@ -539,6 +742,16 @@ class Publish(Temp):
                 ci.publish(folder, root, VERSION, gh=g)
             self.assertEqual(g.calls, [])
 
+    def test_nothing_is_published_without_the_tablet_app(self):
+        g = FakeGitHub()
+        folder, root = a_build(self.tmp), a_repo(self.tmp)
+        a_signed_files(folder)
+        ci.write_sums(folder, ci.release_names(VERSION))
+        os.remove(os.path.join(folder, ci.panel_apk(VERSION)))
+        with self.assertRaisesRegex(ci.Problem, 'the tablet app reverbox-panel-v2026.12.3.apk is missing'):
+            ci.publish(folder, root, VERSION, gh=g)
+        self.assertEqual(g.calls, [])
+
     def test_published_release_is_left_alone(self):
         g = FakeGitHub(found=[(1, 'dev', False), (2, VERSION, False)])
         with self.assertRaisesRegex(ci.Problem, 'published already'):
@@ -575,21 +788,42 @@ class Publish(Temp):
         self.assertFalse(ci.newer('v2026.12.3', 'v2026.12.3'))
 
 
+def released(**github):
+    """A GitHub with the pre-release of VERSION, its tablet app and its SHA256SUMS."""
+    g = FakeGitHub(found=[(5, VERSION, False, True)], **github)
+    g.assets = {ci.panel_apk(VERSION): 'sha256:' + '1' * 64, 'SHA256SUMS': 'sha256:' + '2' * 64}
+    g.sums = '%s  %s\n' % ('1' * 64, ci.panel_apk(VERSION))
+    return g
+
+
 class Promote(Temp):
     def promote(self, github, tag=VERSION):
         with redirect_stdout(io.StringIO()):
             ci.promote(tag, gh=github)
 
     def test_releases_the_pre_release_to_everyone_and_changes_no_file(self):
-        g = FakeGitHub(found=[(5, VERSION, False, True)])
+        g = released()
         self.promote(g)
         patch = g.did('PATCH')
         self.assertEqual(patch, ['api -X PATCH repos/kewe87/reverbox/releases/5 -F prerelease=false '
                                  '-f make_latest=true'])
-        self.assertEqual(g.did('upload') + g.did('download') + g.did('POST') + g.did('DELETE'), [])
+        self.assertEqual(g.did('upload') + g.did('POST') + g.did('DELETE'), [])
+        self.assertEqual(g.did('release download'),
+                         ['release download v2026.12.3 --repo kewe87/reverbox -p SHA256SUMS -O -'])
+
+    def test_stops_without_the_tablet_app(self):
+        apk = ci.panel_apk(VERSION)
+        for change in (lambda g: g.assets.pop(apk), lambda g: g.assets.update({apk: 'sha256:' + '3' * 64}),
+                       lambda g: setattr(g, 'sums', '%s  reverbox-echod-arm\n' % ('1' * 64)),
+                       lambda g: g.assets.pop('SHA256SUMS')):
+            g = released()
+            change(g)
+            with self.assertRaisesRegex(ci.Problem, 'no tablet app %s' % apk):
+                self.promote(g)
+            self.assertEqual(g.did('PATCH'), [])
 
     def test_an_older_version_does_not_become_latest(self):
-        g = FakeGitHub(found=[(5, VERSION, False, True)], latest='v2027.1.1')
+        g = released(latest='v2027.1.1')
         self.promote(g)
         self.assertIn('prerelease=false', g.did('PATCH')[0])
         self.assertIn('make_latest=false', g.did('PATCH')[0])
@@ -648,6 +882,21 @@ class Compare(Temp):
             with zipfile.ZipFile(os.path.join(folder, 'l.zip'), 'w') as z:
                 z.writestr('NOTICE', text)
         self.assertIn('NOTICE: content differs', self.compare(a, b)[1])
+
+    def test_the_tablet_app_may_differ_by_its_signature_only(self):
+        release, build = os.path.join(self.tmp, 'release'), os.path.join(self.tmp, 'build')
+        unsigned = ci.panel_unsigned(VERSION)
+        an_apk(os.path.join(release, ci.panel_apk(VERSION)), signature=True)
+        an_apk(os.path.join(build, unsigned))
+        bad, out = self.compare(build, release)
+        self.assertEqual(bad, 0, out)
+        self.assertIn('identical but for the signature', out)
+        self.assertEqual(self.compare(release, build)[0], 0)
+        an_apk(os.path.join(build, unsigned), {'AndroidManifest.xml': 'm', 'classes.dex': 'other'})
+        bad, out = self.compare(build, release)
+        self.assertEqual(bad, 1, out)
+        self.assertIn('classes.dex: content differs', out)
+        self.assertNotIn('META-INF', out)
 
     def test_identical_and_missing(self):
         a, b = os.path.join(self.tmp, 'a'), os.path.join(self.tmp, 'b')
@@ -1036,14 +1285,18 @@ class Workflows(unittest.TestCase):
                 if not used.startswith('./'):
                     self.assertRegex(used, r'^actions/[\w-]+@[0-9a-f]{40}$', name)
 
-    def test_only_one_step_of_the_release_sees_the_key(self):
+    def test_only_the_step_that_signs_with_a_key_sees_it(self):
         release = self.read('release.yml')
-        self.assertEqual(release.count('secrets.'), 1)
+        self.assertEqual(release.count('secrets.'), 3)
         before, after = release.split('\n  sign:\n')
         self.assertNotIn('secrets.', before)
         self.assertIn('environment: release', after)
-        step = next(s for s in after.split('\n      - ') if 'secrets.' in s)
-        self.assertIn('ci-release.py sign ', step)
+        app, manifests = [s for s in after.split('\n      - ') if 'secrets.' in s]
+        self.assertIn('ci-release.py sign-panel ', app)
+        self.assertEqual(re.findall(r'secrets\.(\w+)', app), [ci.PANEL_KEYSTORE, ci.PANEL_PASSWORD])
+        self.assertIn('ci-release.py sign ', manifests)
+        self.assertEqual(re.findall(r'secrets\.(\w+)', manifests), ['REVERBOX_SIGN_KEY'])
+        self.assertLess(after.index('ci-release.py sign-panel '), after.index('ci-release.py publish '))
         self.assertNotIn('actions/cache', release)
         self.assertNotIn('pull_request', release)
         self.assertIn("tags: ['v*']", release)

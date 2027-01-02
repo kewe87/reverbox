@@ -7,11 +7,16 @@ comparison of two builds.
     python3 tools/ci-release.py gate --tag TAG          # may this tag be released?
     python3 tools/ci-release.py rehearse --dir DIR --mkmanifest BIN --mkrescue BIN
                                                         # sign with a throwaway key, publish nothing
-    python3 tools/ci-release.py sign|verify|publish ... # the release workflow's last job; publishes a pre-release
+    python3 tools/ci-release.py sign|sign-panel|verify|publish ...
+                                                        # the release workflow's last job; publishes a pre-release
     python3 tools/ci-release.py promote --tag TAG       # by the maintainer: release that pre-release to everyone
 
+Every release carries the tablet app, signed in sign-panel with its own key; publish and promote refuse a
+release without it.
+
 compare prints one line per file and, for archives that differ, the members that do. It needs Python 3
-only; the other commands also use git, gh or openssl, as they say.
+only; the other commands also use git, gh or openssl, as they say. The tablet app's steps use apksigner and
+aapt2 of the Android SDK (ANDROID_SDK_ROOT), and a rehearsal keytool.
 """
 import argparse
 import base64
@@ -20,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tarfile
@@ -50,6 +56,21 @@ PR2H_LICENCE = 'LICENCE.mediatek'
 # The Echo Show 8 2nd gen's installer takes these two as well, so the manifest names them. The Show 5's boot image
 # is the one its root filesystem carries.
 ATHENA_IMAGES = ('reverbox-system-athena-%s.img.gz', 'reverbox-boot-athena-%s.img')
+# The tablet app (panel/, tools/ci-build-panel.sh). The build makes it unsigned and holds no key; the release job
+# signs it with the app's own key, not the manifest's. The manifest never names it, so no Echo can take it for
+# software of its own.
+PANEL_APP = 'app.techo5.panel.webhome'
+# sha256 of the certificate every released APK is signed with. Android updates an app only over the same
+# certificate: with another one, every tablet would have to uninstall it and lose its settings.
+PANEL_CERT = '3210bce95df2bdec259937dea7178538d7700f70760b5f22b5fdd115bf0c6e98'
+# The app key's secrets of the environment "release": the PKCS12 keystore in base64, and its password.
+PANEL_KEYSTORE = 'REVERBOX_PANEL_KEYSTORE'
+PANEL_PASSWORD = 'REVERBOX_PANEL_KEYSTORE_PASSWORD'
+# What no program the release job runs gets to see.
+SECRETS = ('REVERBOX_SIGN_KEY', 'TECHO5_SIGN_KEY', 'GH_TOKEN', PANEL_KEYSTORE, PANEL_PASSWORD)
+PANEL_NAME = re.compile(r'reverbox-panel-(v[0-9.]+?)(-unsigned)?\.apk')
+# The zip entries a signature adds to an APK; the signature of schemes 2 and 3 is no entry at all.
+SIGNATURE_ENTRY = re.compile(r'META-INF/([^/]+\.(SF|RSA|DSA|EC)|MANIFEST\.MF)')
 # In the collapsed part of the release text, after the paragraph on the Echo 2nd gen's kernels.
 SHOW_PARAGRAPH = (
     'The Echo Show 5 1st and 2nd gen and the Echo Show 8 2nd gen run Linux 6.18.71 with TECHO5\'s patches (GPL-2.0). '
@@ -59,6 +80,12 @@ SHOW_PARAGRAPH = (
     'and those of the other programs as reverbox-show-third-party-sources.tar.gz. Their authors and licenses are '
     'in the attached `NOTICE-show`. `mt7668pr2h.bin` is MediaTek\'s firmware from linux-firmware, under the '
     'attached `LICENCE.mediatek`.')
+# And on the tablet app.
+PANEL_PARAGRAPH = (
+    'reverbox-panel-%%s.apk is the app for Android tablets ([how to install it](https://github.com/%s/blob/main/'
+    'docs/install-tablet.md)): [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) (MIT) with Reverbox\'s '
+    'changes, carrying the voice software of the Echo Shows. It is signed with the app\'s own key, certificate '
+    'SHA-256 `%s`; its license and NOTICE are inside, under assets/.' % (REPO, PANEL_CERT))
 # And after that one.
 LICENSE_PARAGRAPH = (
     'Authors and licenses of everything Reverbox carries are in the attached `NOTICE` and `reverbox-licenses.zip`. '
@@ -120,14 +147,36 @@ def echo_names(version):
             'reverbox-rescue-arm', program_zip(version), 'reverbox-third-party-sources.tar.gz'] + list(NOTICES)
 
 
+def panel_apk(version):
+    """The tablet app as the release carries it."""
+    return 'reverbox-panel-%s.apk' % version
+
+
+def panel_unsigned(version):
+    """The tablet app as the build makes it (tools/ci-build-panel.sh); it stays out of the release."""
+    return 'reverbox-panel-%s-unsigned.apk' % version
+
+
+def panel_code(version):
+    """The app's versionCode for a release, as panel/tools/build-apk.sh numbers it: year, month and count, so
+    that every later release has the higher number."""
+    if not VERSION.fullmatch(version):
+        raise Problem('%r is not a version such as v2027.1.2' % version)
+    year, month, count = (int(n) for n in version[1:].split('.'))
+    if count > 999:
+        raise Problem('%s: the tablet app numbers at most 999 releases a month' % version)
+    return year * 100000 + month * 1000 + count
+
+
 def unsigned_names(version):
     """The release's files as the build makes them, in the order SHA256SUMS lists them."""
-    return echo_names(version) + show_names(version)
+    return echo_names(version) + show_names(version) + [panel_unsigned(version)]
 
 
 def release_names(version):
-    names = unsigned_names(version)
-    return names[:2] + ['manifest.json', 'manifest.json.sig'] + names[2:] + signed_names()
+    names = echo_names(version) + show_names(version)
+    return (names[:2] + ['manifest.json', 'manifest.json.sig'] + names[2:] + signed_names()
+            + [panel_apk(version)])
 
 
 def manifest_assets(version):
@@ -153,14 +202,18 @@ def sha256(path):
     return h.hexdigest()
 
 
-def read_sums(path):
+def parse_sums(text, where):
     out = {}
-    for line in read_text(path).splitlines():
+    for line in text.splitlines():
         want, name = line.split(None, 1)
         if not re.fullmatch(r'[0-9a-f]{64}', want) or os.path.basename(name) != name:
-            raise Problem('unreadable line in %s: %s' % (path, line))
+            raise Problem('unreadable line in %s: %s' % (where, line))
         out[name] = want
     return out
+
+
+def read_sums(path):
+    return parse_sums(read_text(path), path)
 
 
 def write_sums(folder, names):
@@ -234,7 +287,8 @@ def release_body(root, version):
         '<a id="deutsch"></a>\n<a href="#user-content-english">%s</a> &nbsp; %s' % (gb, german),
         heading, de, '---',
         '<details><summary>\U0001F4C4 Sources and licenses / Quellen und Lizenzen</summary>',
-        kernel_paragraph(root), SHOW_PARAGRAPH, LICENSE_PARAGRAPH, '</details>')) + '\n'
+        kernel_paragraph(root), SHOW_PARAGRAPH, PANEL_PARAGRAPH % version, LICENSE_PARAGRAPH,
+        '</details>')) + '\n'
 
 
 def manifest_notes(root, version):
@@ -277,6 +331,7 @@ def gate(root, tag, repo=REPO, gh=gh, on_main=on_main):
     values = settings(os.path.join(root, 'tools', 'release.env'))
     if tag != values['VERSION']:
         raise Problem('the tag is %s but tools/release.env says %s' % (tag, values['VERSION']))
+    panel_code(tag)  # the tablet app has to be able to number it, before hours of building
     if not on_main(root):
         raise Problem('the commit of %s is not on main' % tag)
     notes_files(root, tag)
@@ -323,7 +378,7 @@ def sign(mkmanifest, mkrescue, folder, root, version, key):
     if not key or not key.strip():
         raise Problem('no signing key: REVERBOX_SIGN_KEY is empty')
     check_sums(folder, unsigned_names(version))
-    env = {k: v for k, v in os.environ.items() if k not in ('REVERBOX_SIGN_KEY', 'TECHO5_SIGN_KEY', 'GH_TOKEN')}
+    env = {k: v for k, v in os.environ.items() if k not in SECRETS}
     with tempfile.TemporaryDirectory() as private:  # mode 0700
         key_file = os.path.join(private, 'sign.key')
         with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
@@ -338,9 +393,91 @@ def sign(mkmanifest, mkrescue, folder, root, version, key):
         raise Problem('%s failed: %s' % (failed, said.strip()))
 
 
-def verify(folder, root, version, public_key=None, repo=REPO):
-    """The signature against the release key the repository names (or public_key, a rehearsal's), and
-    every file against the manifest; then SHA256SUMS over all files of the release."""
+def sdk_tool(name, args, env=None):
+    """What apksigner or aapt2, from the newest build-tools of the Android SDK, says."""
+    sdk = os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME')
+    if not sdk:
+        raise Problem('no Android SDK to run %s with: set ANDROID_SDK_ROOT' % name)
+    folder = os.path.join(sdk, 'build-tools')
+    versions = os.listdir(folder) if os.path.isdir(folder) else []
+    names = (name + '.exe', name + '.bat') if os.name == 'nt' else (name,)
+    for version in sorted(versions, key=lambda v: [int(n) for n in re.findall(r'\d+', v)], reverse=True):
+        for candidate in names:
+            path = os.path.join(folder, version, candidate)
+            if os.path.isfile(path):
+                return run([path] + args, env=env).decode('utf-8', 'replace')
+    raise Problem('no %s in the build-tools of %s' % (name, sdk))
+
+
+def check_panel(path, version, cert=PANEL_CERT, tool=None):
+    """The signed tablet app is this release's: signed with the app's certificate and no other, and under the
+    package name and version every tablet updates from."""
+    tool = tool or sdk_tool
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        raise Problem('the tablet app %s is missing; no release without it' % name)
+    certs = set(re.findall(r'certificate SHA-256 digest: *([0-9a-f]{64})', tool('apksigner',
+                                                                               ['verify', '--print-certs', path])))
+    if certs != {cert}:
+        raise Problem('%s is signed with the certificate %s, not %s: no tablet would take it'
+                      % (name, ', '.join(sorted(certs)) or '(none)', cert))
+    badging = tool('aapt2', ['dump', 'badging', path])
+    found = re.search(r"^package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'", badging, re.M)
+    if not found:
+        raise Problem('aapt2 says no package and version of %s' % name)
+    wanted = (PANEL_APP, str(panel_code(version)), version[1:])
+    for what, got, want in zip(('package name', 'versionCode', 'versionName'), found.groups(), wanted):
+        if got != want:
+            raise Problem('%s has the %s %s, not %s' % (name, what, got, want))
+    if re.search(r'^application-debuggable', badging, re.M):
+        raise Problem('%s is a debug build' % name)
+
+
+def app_members(path):
+    """{name: sha256} of an APK's entries, without those a signature adds."""
+    with zipfile.ZipFile(path) as z:
+        return {i.filename: hashlib.sha256(z.read(i)).hexdigest() for i in z.infolist()
+                if not SIGNATURE_ENTRY.fullmatch(i.filename)}
+
+
+def sign_panel(folder, version, keystore, password, cert=PANEL_CERT, tool=None):
+    """Signs the build's unsigned tablet app as the release's and checks the result. keystore is the PKCS12
+    keystore in base64; it is on disk only while apksigner reads it, under RUNNER_TEMP where there is one, and
+    its password is in no argument."""
+    tool = tool or sdk_tool
+    if not (keystore or '').strip() or not password:
+        raise Problem('no key for the tablet app, and no release without the app: set the secrets %s (the PKCS12 '
+                      'keystore, base64) and %s of the environment "release"' % (PANEL_KEYSTORE, PANEL_PASSWORD))
+    try:
+        data = base64.b64decode(''.join(keystore.split()), validate=True)
+    except ValueError:
+        raise Problem('%s is not base64' % PANEL_KEYSTORE)
+    check_sums(folder, unsigned_names(version))
+    env = {k: v for k, v in os.environ.items() if k not in SECRETS}
+    env[PANEL_PASSWORD] = password
+    out = os.path.join(folder, panel_apk(version))
+    with tempfile.TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP') or None) as private:  # mode 0700
+        key_file = os.path.join(private, 'panel.keystore')
+        with os.fdopen(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
+            f.write(data)
+        try:
+            tool('apksigner', ['sign', '--ks', key_file, '--ks-pass', 'env:' + PANEL_PASSWORD,
+                               '--v4-signing-enabled', 'false', '--out', out,
+                               os.path.join(folder, panel_unsigned(version))], env=env)
+        except Problem as e:
+            raise Problem('the tablet app was not signed: %s' % str(e).replace(password, '***'))
+    try:
+        check_panel(out, version, cert, tool)
+    except Problem:
+        if os.path.isfile(out):  # nothing later is to find an app that did not pass
+            os.remove(out)
+        raise
+
+
+def verify(folder, root, version, public_key=None, repo=REPO, cert=PANEL_CERT, tool=None):
+    """The signature against the release key the repository names (or public_key, a rehearsal's), every file
+    against the manifest, and the tablet app against its certificate (cert, a rehearsal's own) and the build;
+    then SHA256SUMS over all files of the release."""
     with open(os.path.join(folder, 'manifest.json'), 'rb') as f:
         raw = f.read()
     with open(os.path.join(folder, 'manifest.json.sig'), 'rb') as f:
@@ -377,6 +514,10 @@ def verify(folder, root, version, public_key=None, repo=REPO):
         raise Problem('the manifest\'s root filesystems are %s, not %s' % (rootfs, keys))
     for board, loader in SHOWS.items():
         verify_rescue(folder, board, loader, version, key)
+    apk = os.path.join(folder, panel_apk(version))
+    check_panel(apk, version, cert, tool)
+    if app_members(apk) != app_members(os.path.join(folder, panel_unsigned(version))):
+        raise Problem('%s holds something else than the app the build made' % panel_apk(version))
     before = read_sums(os.path.join(folder, 'SHA256SUMS'))
     for name in unsigned_names(version):
         if before.get(name) != sha256(os.path.join(folder, name)):
@@ -415,6 +556,22 @@ def throwaway_key(folder):
     return base64.b64encode(private[-32:]).decode(), base64.b64encode(public[-32:]).decode()
 
 
+def throwaway_keystore(folder):
+    """(base64 PKCS12 keystore, its password, sha256 of its certificate) of a new app key from the JDK's
+    keytool, for a rehearsal."""
+    path = os.path.join(folder, 'throwaway.p12')
+    password = secrets.token_urlsafe(24)
+    env = dict(os.environ, **{PANEL_PASSWORD: password})
+    named = ['-keystore', path, '-alias', 'panel', '-storepass:env', PANEL_PASSWORD]
+    run(['keytool', '-genkeypair', '-storetype', 'PKCS12', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '1',
+         '-dname', 'CN=rehearsal'] + named, env=env)
+    der = run(['keytool', '-exportcert'] + named, env=env)
+    with open(path, 'rb') as f:
+        keystore = base64.b64encode(f.read()).decode()
+    os.remove(path)
+    return keystore, password, hashlib.sha256(der).hexdigest()
+
+
 # ------------------------------------------------------------------------------------------ publishing
 
 def rank(version):
@@ -440,8 +597,17 @@ def promote(tag, repo=REPO, gh=gh):
         raise Problem('%s is a draft; publish makes the pre-release' % tag)
     if not published[0]['prerelease']:
         raise Problem('%s is released to everyone already' % tag)
+    listed = gh('api', '--paginate', 'repos/%s/releases/%d/assets' % (repo, published[0]['id']),
+                '--jq', '.[] | {name, digest}')
+    there = {a['name']: a['digest'] for a in (json.loads(l) for l in listed.splitlines() if l.strip())}
+    app = panel_apk(tag)
+    sums = parse_sums(gh('release', 'download', tag, '--repo', repo, '-p', 'SHA256SUMS', '-O', '-'),
+                      'the SHA256SUMS of %s' % tag) if 'SHA256SUMS' in there else {}
+    if app not in sums or there.get(app) != 'sha256:' + sums[app]:
+        raise Problem('%s has no tablet app %s as its SHA256SUMS lists it; a release without it is not complete'
+                      % (tag, app))
     try:
-        latest = gh('api', 'repos/%s/releases/latest' % repo, '--jq', '.tag_name').strip()
+        latest =gh('api', 'repos/%s/releases/latest' % repo, '--jq', '.tag_name').strip()
     except Problem as e:
         if '404' not in str(e):
             raise
@@ -457,6 +623,8 @@ def publish(folder, root, version, repo=REPO, gh=gh):
     channel last.
     Whatever fails before that leaves a draft."""
     names = release_names(version) + ['SHA256SUMS']
+    if not os.path.isfile(os.path.join(folder, panel_apk(version))):
+        raise Problem('the tablet app %s is missing; no release without it' % panel_apk(version))
     check_sums(folder, release_names(version))
     found = releases(repo, gh)
     refuse_published(found, version)
@@ -499,17 +667,25 @@ def publish(folder, root, version, repo=REPO, gh=gh):
 
 
 def rehearse(mkmanifest, mkrescue, folder, root, version):
-    """Everything the release job does to the files, with a key made here and nothing sent anywhere."""
+    """Everything the release job does to the files, with keys made here and nothing sent anywhere."""
     with tempfile.TemporaryDirectory() as tmp:
         seed, public = throwaway_key(tmp)
+        keystore, password, cert = throwaway_keystore(tmp)
+    sign_panel(folder, version, keystore, password, cert=cert)
     sign(mkmanifest, mkrescue, folder, root, version, seed)
-    verify(folder, root, version, public_key=public)
+    verify(folder, root, version, public_key=public, cert=cert)
     try:
         verify(folder, root, version)
     except Problem:
         pass
     else:
         raise Problem('the throwaway signature passed as the release key\'s')
+    try:
+        check_panel(os.path.join(folder, panel_apk(version)), version)
+    except Problem:
+        pass
+    else:
+        raise Problem('the throwaway certificate passed as the tablet app\'s')
     print(release_body(root, version))
     print('rehearsal: signed and verified %d files; nothing published' % len(release_names(version)))
 
@@ -517,8 +693,11 @@ def rehearse(mkmanifest, mkrescue, folder, root, version):
 # ------------------------------------------------------------------------------------------ comparison
 
 def archive_members(path):
-    """{name: (what it is, its content's sha256, content when gzip)} of a tar or zip, or None."""
+    """{name: (what it is, its content's sha256, content when gzip)} of a tar or zip, or None. An APK is a zip
+    without what its signature adds."""
     out = {}
+    if path.endswith('.apk'):
+        return {n: (0, digest, b'') for n, digest in app_members(path).items()}
     if path.endswith('.zip'):
         with zipfile.ZipFile(path) as z:
             for i in z.infolist():
@@ -560,9 +739,19 @@ def fetch_release(tag, name, folder, repo=REPO):
     return path
 
 
+def by_name(files):
+    """{name to compare under: (file name, sha256)}: a build's unsigned tablet app is the release's signed
+    one, and the signed one counts where a folder holds both."""
+    out = {}
+    for name in sorted(files, key=lambda n: (PANEL_NAME.fullmatch(n) is not None and '-unsigned' not in n, n)):
+        found = PANEL_NAME.fullmatch(name)
+        out['reverbox-panel-%s.apk' % found.group(1) if found else name] = (name, files[name])
+    return out
+
+
 def compare(first, second, out=print, members_shown=20):
     """Each file of the build in first against second (a folder or a release tag). Returns how many
-    differ or are missing."""
+    differ or are missing. The tablet app counts as the same when only its signature differs."""
     with tempfile.TemporaryDirectory() as tmp:
         tag = second if VERSION.fullmatch(second) and not os.path.isdir(second) else ''
         if tag:
@@ -571,23 +760,27 @@ def compare(first, second, out=print, members_shown=20):
             if not os.path.isdir(second):
                 raise Problem('%s is neither a folder nor a release tag' % second)
             theirs = {n: None for n in os.listdir(second) if os.path.isfile(os.path.join(second, n))}
-        ours = {n for n in os.listdir(first) if os.path.isfile(os.path.join(first, n))}
+        ours = by_name({n: None for n in os.listdir(first) if os.path.isfile(os.path.join(first, n))})
+        theirs = by_name(theirs)
         # The signature and the manifest it covers are made after the build; SHA256SUMS follows from the rest.
         skip = {'manifest.json', 'manifest.json.sig', 'SHA256SUMS', 'RELEASE-NOTES.md'}
         bad = 0
-        for name in sorted((ours | set(theirs)) - skip):
+        for name in sorted((set(ours) | set(theirs)) - skip):
             if name not in ours or name not in theirs:
                 out('%-42s only in the %s' % (name, 'first' if name in ours else 'second'))
                 bad += 1
                 continue
-            a = os.path.join(first, name)
+            a = os.path.join(first, ours[name][0])
+            other, want = theirs[name]
             mine = sha256(a)
-            want = theirs[name] or sha256(os.path.join(second, name))
-            if mine == want:
+            if mine == (want or sha256(os.path.join(second, other))):
                 out('%-42s identical' % name)
                 continue
+            b = fetch_release(tag, other, tmp) if tag else os.path.join(second, other)
+            if name.endswith('.apk') and app_members(a) == app_members(b):
+                out('%-42s identical but for the signature' % name)
+                continue
             bad += 1
-            b = fetch_release(tag, name, tmp) if tag else os.path.join(second, name)
             out('%-42s DIFFERS (%d and %d bytes)' % (name, os.path.getsize(a), os.path.getsize(b)))
             x, y = archive_members(a), archive_members(b)
             if x is None:
@@ -613,7 +806,7 @@ def main(argv=None):
     sub.add_parser('settings')
     sub.add_parser('gate').add_argument('--tag', required=True)
     sub.add_parser('promote').add_argument('--tag', required=True)
-    for name in ('rehearse', 'sign', 'verify', 'publish'):
+    for name in ('rehearse', 'sign', 'sign-panel', 'verify', 'publish'):
         p = sub.add_parser(name)
         p.add_argument('--dir', required=True)
         if name in ('rehearse', 'sign'):
@@ -642,6 +835,9 @@ def main(argv=None):
     elif a.command == 'sign':
         sign(a.mkmanifest, a.mkrescue, a.dir, ROOT, version, os.environ.get('REVERBOX_SIGN_KEY', ''))
         print('manifest.json signed')
+    elif a.command == 'sign-panel':
+        sign_panel(a.dir, version, os.environ.get(PANEL_KEYSTORE, ''), os.environ.get(PANEL_PASSWORD, ''))
+        print('%s signed with the app\'s certificate, versionCode %d' % (panel_apk(version), panel_code(version)))
     elif a.command == 'verify':
         verify(a.dir, ROOT, version)
         print('the signature is the release key\'s, and all %d files match' % len(release_names(version)))

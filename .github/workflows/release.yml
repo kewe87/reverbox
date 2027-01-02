@@ -1,11 +1,13 @@
 # A tag vYEAR.MONTH.COUNT on a commit of main releases itself: the files are built (build.yml, the kernels
 # afresh, nothing from a cache) and the checks run (check.yml), and only then the last job signs the manifest with
 # the release key and publishes a pre-release; `python3 tools/ci-release.py promote --tag <version>`, run by the
-# maintainer, releases it to everyone. The key is the secret REVERBOX_SIGN_KEY of the environment "release", and one
-# step of one job sees it. Before the tag, main has to have the version in tools/release.env
-# and the release texts docs/releases/<version>.en.md and .de.md. A run that fails leaves at most a draft; a
-# published release is never written over. To try it without a key, run build.yml: its last job does all of
-# this with a key of its own and publishes nothing.
+# maintainer, releases it to everyone. The keys are secrets of the environment "release": REVERBOX_SIGN_KEY for the
+# manifest; REVERBOX_PANEL_KEYSTORE (the PKCS12 keystore of the tablet app, base64) and
+# REVERBOX_PANEL_KEYSTORE_PASSWORD for the app. Each is seen by one step of one job, the one that signs with it.
+# Before the tag, main has to have the version in tools/release.env and the release texts
+# docs/releases/<version>.en.md and .de.md. A run that fails leaves at most a draft; a published release is never
+# written over. To try it without a key, run build.yml: its last job does all of this with keys of its own and
+# publishes nothing.
 name: release
 
 on:
@@ -76,6 +78,12 @@ jobs:
           (cd dist && echo "$WANT  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS)
           (cd echod && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkmanifest" ./cmd/mkmanifest)
           (cd show/echod && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/mkrescue" ./cmd/mkrescue)
+      # With the app's own key, not the manifest's. Without its secrets the run ends here and nothing is published.
+      - name: Sign the tablet app
+        env:
+          REVERBOX_PANEL_KEYSTORE: ${{ secrets.REVERBOX_PANEL_KEYSTORE }}
+          REVERBOX_PANEL_KEYSTORE_PASSWORD: ${{ secrets.REVERBOX_PANEL_KEYSTORE_PASSWORD }}
+        run: python3 tools/ci-release.py sign-panel --dir dist
       - name: Sign the manifests
         env:
           REVERBOX_SIGN_KEY: ${{ secrets.REVERBOX_SIGN_KEY }}

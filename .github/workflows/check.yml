@@ -74,6 +74,10 @@ jobs:
         run: |
           (cd show/echod && go vet -tags reverbox ./... && go test -tags reverbox ./...)
           (cd show && go vet ./... && go test ./...)
+      - name: Test the tablet's voice software and app
+        run: |
+          (cd show/echod && go vet -tags panel,reverbox ./... && go test -tags panel,reverbox ./...)
+          sh panel/tools/test.sh
       - name: Test the Echo Shows' tools
         run: |
           python3 tools/test_show.py
