@@ -31,7 +31,7 @@ ndk=$(sed -n 's/^NDK_VERSION=//p' "$ROOT/panel/tools/build-apk.sh")
 missing=()
 [ -d "$sdk/ndk/$ndk" ] || missing+=("ndk;$ndk")
 [ -f "$sdk/platforms/android-34/android.jar" ] || missing+=("platforms;android-34")
-ls "$sdk"/build-tools/*/apksigner >/dev/null 2>&1 || missing+=("build-tools;34.0.0")
+ls "$sdk"/build-tools/*/apksigner* >/dev/null 2>&1 || missing+=("build-tools;34.0.0")
 if [ ${#missing[@]} -gt 0 ]; then
 	# yes ends with a broken pipe once sdkmanager has its answers; what counts is what is there afterwards.
 	yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "${missing[@]}" >/dev/null || true
